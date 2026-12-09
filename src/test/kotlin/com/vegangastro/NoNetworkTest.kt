@@ -1,10 +1,12 @@
 package com.vegangastro
 
+import com.vegangastro.admin.NimbusOidcClient
 import com.vegangastro.discovery.Country
 import com.vegangastro.discovery.DisabledPlaceSource
 import com.vegangastro.discovery.DisabledScraper
 import com.vegangastro.discovery.HttpWebsiteScraper
 import com.vegangastro.discovery.OverpassPlaceSource
+import com.vegangastro.support.FakeOidcClient
 import com.vegangastro.support.FakePlaceSource
 import com.vegangastro.support.FakeScraper
 import com.vegangastro.support.TestModule
@@ -24,6 +26,7 @@ class NoNetworkTest {
     TestModule().use { t ->
       assertIs<FakePlaceSource>(t.placeSource)
       assertIs<FakeScraper>(t.scraper)
+      assertIs<FakeOidcClient>(t.oidc)
       assertNull(t.config.admin)
     }
   }
@@ -36,6 +39,7 @@ class NoNetworkTest {
     assertNull(safeHttp)
     assertSame(DisabledPlaceSource, defaultPlaceSource(config, safeHttp))
     assertSame(DisabledScraper, defaultScraper(config, safeHttp))
+    assertNull(defaultOidcClient(config))
     runBlocking {
       assertFailsWith<IllegalStateException> { DisabledPlaceSource.find(Country.CH, "Bern", null) }
       assertFailsWith<IllegalStateException> { DisabledScraper.scrape("https://roessli.ch") }
@@ -53,5 +57,6 @@ class NoNetworkTest {
     val safeHttp = assertNotNull(defaultSafeHttp(config))
     assertIs<OverpassPlaceSource>(defaultPlaceSource(config, safeHttp))
     assertIs<HttpWebsiteScraper>(defaultScraper(config, safeHttp))
+    assertIs<NimbusOidcClient>(defaultOidcClient(config))
   }
 }

@@ -7,12 +7,13 @@ import kotlinx.html.*
 
 /**
  * Impressum and privacy routes. The legal text is supplied by the site owner; until then a marked
- * placeholder. The privacy page also lists the data the app stores, following [readReceiptEnabled].
+ * placeholder. The privacy page also lists the data the app stores, following [readReceiptEnabled]
+ * and [adminEnabled] (the admin login cookie).
  */
-fun Application.configureLegal(readReceiptEnabled: Boolean) {
+fun Application.configureLegal(readReceiptEnabled: Boolean, adminEnabled: Boolean = false) {
   routing {
     get("/impressum") { call.respondHtml { legalPage("Impressum") } }
-    get("/privacy") { call.respondHtml { legalPage("Datenschutz / Privacy") { storedData(readReceiptEnabled) } } }
+    get("/privacy") { call.respondHtml { legalPage("Datenschutz / Privacy") { storedData(readReceiptEnabled, adminEnabled) } } }
   }
 }
 
@@ -25,7 +26,7 @@ private fun HTML.legalPage(title: String, extra: FlowContent.() -> Unit = {}) = 
   extra()
 }
 
-private fun FlowContent.storedData(readReceiptEnabled: Boolean) {
+private fun FlowContent.storedData(readReceiptEnabled: Boolean, adminEnabled: Boolean) {
   h2 { +"Gespeicherte Daten / Stored data" }
   ul {
     li { +"Die eingereichte E-Mail-Adresse und Sprache. / The submitted e-mail address and language." }
@@ -41,6 +42,15 @@ private fun FlowContent.storedData(readReceiptEnabled: Boolean) {
     li {
       +("Keine IP-Adresse und kein User-Agent der Besucherinnen und Besucher. / " +
         "No visitor IP address and no user agent.")
+    }
+    if (adminEnabled) {
+      li {
+        +("Besucherinnen und Besucher erhalten kein Cookie. Nur die Anmeldung im Admin-Bereich setzt ein technisch " +
+          "notwendiges Sitzungs-Cookie (verschlüsselt, höchstens 8 Stunden gültig). / Visitors receive no cookie. Only the " +
+          "login to the admin area sets a strictly necessary session cookie (encrypted, valid for at most 8 hours).")
+      }
+    } else {
+      li { +"Die Website setzt keine Cookies. / The website sets no cookies." }
     }
   }
 }

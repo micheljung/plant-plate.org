@@ -7,6 +7,7 @@ val sqldelightVersion = "2.4.1"
 val angusMailVersion = "2.0.5"
 val okhttpVersion = "5.5.1"
 val kotlinxSerializationVersion = "1.13.0"
+val nimbusOidcVersion = "11.39.1"
 
 plugins {
   application
@@ -51,11 +52,13 @@ dependencies {
   implementation("io.ktor:ktor-server-rate-limit-jvm:$ktorVersion")
   implementation("io.ktor:ktor-server-forwarded-header-jvm:$ktorVersion")
   implementation("io.ktor:ktor-server-status-pages-jvm:$ktorVersion")
+  implementation("io.ktor:ktor-server-sessions-jvm:$ktorVersion")
   implementation("app.cash.sqldelight:sqlite-driver:$sqldelightVersion")
   implementation("org.eclipse.angus:angus-mail:$angusMailVersion")
   implementation("ch.qos.logback:logback-classic:$logbackVersion")
   implementation("com.squareup.okhttp3:okhttp:$okhttpVersion")
   implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:$kotlinxSerializationVersion")
+  implementation("com.nimbusds:oauth2-oidc-sdk:$nimbusOidcVersion")
   testImplementation("io.ktor:ktor-server-test-host-jvm:$ktorVersion")
   testImplementation("org.jetbrains.kotlin:kotlin-test-junit:$kotlinVersion")
   testImplementation("com.squareup.okhttp3:mockwebserver3:$okhttpVersion")

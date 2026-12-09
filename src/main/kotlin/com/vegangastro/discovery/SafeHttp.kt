@@ -25,7 +25,8 @@ class UnacceptableResponseException(message: String) : IOException(message)
 class FetchedPage(val url: HttpUrl, val body: String)
 
 /**
- * The only outbound HTTP client of the app (discovery). Guards against SSRF in layers:
+ * The only outbound HTTP client of the app (discovery, and the OIDC issuer through [forIssuer]).
+ * Guards against SSRF in layers:
  * - `Proxy.NO_PROXY`: with a proxy, [Dns] would resolve the proxy host instead of the target;
  * - a [Dns] that keeps only addresses passing [AddressPolicy], so the socket connects only to vetted
  *   addresses (this also closes DNS rebinding);
@@ -149,6 +150,19 @@ class SafeHttp internal constructor(
   companion object {
     const val MAX_REDIRECTS = 3
     const val MAX_HTML_BYTES = 1L shl 20
+
+    /**
+     * The client for the OIDC issuer: the same guards, limited to the issuer's port. With
+     * [privateNetwork] (`OIDC_ALLOW_PRIVATE_ISSUER=true`) any address is allowed, for a Pocket ID on
+     * a private network or localhost; the scraper's [AddressPolicy] is not touched by this.
+     */
+    fun forIssuer(userAgent: String, issuer: HttpUrl, privateNetwork: Boolean): SafeHttp =
+      SafeHttp(
+        userAgent,
+        if (privateNetwork) { _ -> true } else AddressPolicy::isAllowed,
+        setOf(issuer.port),
+        { InetAddress.getAllByName(it).toList() },
+      )
 
     fun userAgent(publicBaseUrl: String): String {
       val version = SafeHttp::class.java.`package`?.implementationVersion ?: "dev"

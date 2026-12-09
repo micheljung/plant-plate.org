@@ -17,7 +17,7 @@ import java.nio.file.Files
 import java.time.Instant
 
 /**
- * A temp SQLite file, a [FakeMailer], [FakePlaceSource], [FakeScraper] and a fixed clock for
+ * A temp SQLite file, a [FakeMailer], [FakePlaceSource], [FakeScraper], [FakeOidcClient] and a fixed clock for
  * `module(...)` with `startWorker = false` and no outbound HTTP client. Tests drive the workers
  * themselves through [worker] and [discoveryWorker]. The module closes [db] when the application
  * stops, so DB assertions belong inside the `testApplication` block.
@@ -32,6 +32,7 @@ class TestModule(vararg overrides: Pair<String, String>) : AutoCloseable {
   val repo = RecipientRepository(db, clock, config.dailyQueueCap)
   val placeSource = FakePlaceSource()
   val scraper = FakeScraper()
+  val oidc = FakeOidcClient()
   val discoveryRepo = DiscoveryRepository(db, clock)
 
   fun worker(): OutreachWorker = OutreachWorker(repo, mailer, config, clock, SimpleMeterRegistry())
@@ -49,7 +50,10 @@ class TestModule(vararg overrides: Pair<String, String>) : AutoCloseable {
 
 fun ApplicationTestBuilder.install(t: TestModule) {
   application {
-    module(t.config, t.mailer, t.db, t.clock, startWorker = false, safeHttp = null, placeSource = t.placeSource, scraper = t.scraper)
+    module(
+      t.config, t.mailer, t.db, t.clock, startWorker = false, safeHttp = null, placeSource = t.placeSource, scraper = t.scraper,
+      oidcClient = t.oidc,
+    )
   }
 }
 

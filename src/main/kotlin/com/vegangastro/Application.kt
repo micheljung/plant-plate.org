@@ -1,5 +1,8 @@
 package com.vegangastro
 
+import com.vegangastro.admin.NimbusOidcClient
+import com.vegangastro.admin.OidcClient
+import com.vegangastro.admin.configureAdmin
 import com.vegangastro.config.AppConfig
 import com.vegangastro.config.ConfigException
 import com.vegangastro.db.Database
@@ -36,6 +39,7 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.slf4j.LoggerFactory
 import java.time.Clock
 import kotlin.system.exitProcess
@@ -71,6 +75,12 @@ fun defaultPlaceSource(config: AppConfig, safeHttp: SafeHttp?): PlaceSource =
 fun defaultScraper(config: AppConfig, safeHttp: SafeHttp?): Scraper =
   safeHttp?.let { HttpWebsiteScraper(it, config.extraJunkDomains) } ?: DisabledScraper
 
+/** The OIDC client exists only with admin configured; it contacts the issuer at the first login. */
+fun defaultOidcClient(config: AppConfig): OidcClient? = config.admin?.let { admin ->
+  val http = SafeHttp.forIssuer(SafeHttp.userAgent(config.publicBaseUrl), admin.issuer.toHttpUrl(), admin.allowPrivateIssuer)
+  NimbusOidcClient(admin, "${config.publicBaseUrl}/admin/callback", http)
+}
+
 fun Application.module(
   config: AppConfig,
   mailer: Mailer = defaultMailer(config),
@@ -80,6 +90,7 @@ fun Application.module(
   safeHttp: SafeHttp? = defaultSafeHttp(config),
   placeSource: PlaceSource = defaultPlaceSource(config, safeHttp),
   scraper: Scraper = defaultScraper(config, safeHttp),
+  oidcClient: OidcClient? = defaultOidcClient(config),
 ) {
   val registry = PrometheusMeterRegistry(PrometheusConfig.DEFAULT)
   configureMonitoring(registry)
@@ -95,9 +106,10 @@ fun Application.module(
   configureRouting()
   configureTemplating(config, repo)
   configureHealth(repo)
-  configureLegal(config.readReceiptEnabled)
+  configureLegal(config.readReceiptEnabled, adminEnabled = config.admin != null)
   configureTips()
   configureReadReceipt(config, repo)
+  configureAdmin(config, oidcClient, clock)
   val workerJob = if (startWorker) {
     val worker = OutreachWorker(repo, mailer, config, clock, registry)
     // Deliberately not a child of the application job: Ktor's disposeAndJoin would otherwise wait

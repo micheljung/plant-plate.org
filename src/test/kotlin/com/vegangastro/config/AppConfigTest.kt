@@ -74,6 +74,16 @@ class AppConfigTest {
   }
 
   @Test
+  fun privateIssuerIsAnExplicitOptIn() {
+    assertEquals(false, AppConfig.fromEnv(validEnv + oidcEnv).admin!!.allowPrivateIssuer)
+    assertEquals(true, AppConfig.fromEnv(validEnv + oidcEnv + ("OIDC_ALLOW_PRIVATE_ISSUER" to "true")).admin!!.allowPrivateIssuer)
+    assertEquals(
+      listOf("OIDC_ALLOW_PRIVATE_ISSUER must be true or false"),
+      problemsOf(validEnv + oidcEnv + ("OIDC_ALLOW_PRIVATE_ISSUER" to "yes")),
+    )
+  }
+
+  @Test
   fun aPartialOidcSetIsRejectedNamingTheMissingOnes() {
     val problems = problemsOf(validEnv + oidcEnv - "OIDC_CLIENT_SECRET" - "OIDC_ADMIN_GROUP")
     assertEquals(1, problems.size)
