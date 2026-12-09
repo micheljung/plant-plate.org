@@ -6,6 +6,8 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.classic.spi.IThrowableProxy
 import ch.qos.logback.core.read.ListAppender
 import com.vegangastro.admin.NimbusOidcClient
+import com.vegangastro.discovery.OsmPlace
+import com.vegangastro.discovery.ScrapeResult
 import com.vegangastro.mail.FailureKind
 import com.vegangastro.outreach.OutreachWorker
 import com.vegangastro.outreach.template.Placeholder
@@ -35,7 +37,7 @@ import kotlin.test.assertTrue
 
 /**
  * X1: neither the submitter's IP, nor a recipient address, nor an upload or pixel token, nor any
- * OIDC code, token or admin session value appears in any log event, including exception messages,
+ * OIDC code, token, admin session value or discovered candidate (name, website, address) appears in any log event, including exception messages,
  * causes and suppressed exceptions. Runs with `READ_RECEIPT_ENABLED=true`, so pixel loads are recorded.
  */
 class PrivacyLogTest {
@@ -150,6 +152,72 @@ class PrivacyLogTest {
           assertTrue(logs.list.any { "invalid ID token" in it.formattedMessage }, "token refusal logged")
           assertNoneLogged(secrets)
         }
+      }
+    }
+  }
+
+  /**
+   * A discovery job with fakes, a login, an approve (single and bulk) through the admin UI and a pixel
+   * load, all with `X-Forwarded-For` set: no candidate name, website or address, recipient address,
+   * pixel or upload token, login secret, session cookie or CSRF value appears in any log event.
+   */
+  @Test
+  fun noCandidateDataInAnyLogEventDuringDiscoveryAndApproval() {
+    val adminEnv = arrayOf(
+      "OIDC_ISSUER" to "https://id.vegan-gastro.test",
+      "OIDC_CLIENT_ID" to "vegan-gastro",
+      "OIDC_CLIENT_SECRET" to "secret-client-value",
+      "OIDC_ADMIN_GROUP" to "vegan-admins",
+    )
+    TestModule("TRUST_FORWARDED_HEADERS" to "true", "RATE_LIMIT_PER_HOUR" to "50", "READ_RECEIPT_ENABLED" to "true", *adminEnv).use { m ->
+      testApplication {
+        install(m)
+        val client = createClient { followRedirects = false }
+        val jar = CookieJar()
+        val forwarded = mapOf("X-Forwarded-For" to ip)
+        client.getWith(jar, "/admin/login")
+        val begun = m.oidc.begun.last()
+        client.getWith(jar, "/admin/callback?code=the-code&state=${begun.state}")
+        val csrf = csrfOf(client.getWith(jar, "/admin").bodyAsText())
+
+        val places = listOf(
+          OsmPlace("node/1", "Zum Goldenen Kohlrabi", "https://www.kohlrabi-wirtshaus.ch", "kontakt@kohlrabi-wirtshaus.ch"),
+          OsmPlace("node/2", "Cafe Quittenblau", "https://quittenblau.ch", null),
+          OsmPlace("node/3", "Trattoria Rucola Nera", "https://rucola-nera.ch", "chef@gmail.com"),
+        )
+        m.placeSource.places = places
+        m.scraper.results["https://quittenblau.ch/"] = ScrapeResult("info@quittenblau.ch", "de")
+        val started = client.postWith(jar, "/admin/jobs", csrf, fields = listOf("country" to "CH", "city" to "Bern"))
+        assertEquals(HttpStatusCode.SeeOther, started.status)
+        assertTrue(m.discoveryWorker().processNext())
+
+        val ids = m.discoveryRepo.listByJob(1).associate { it.osm_id to it.id }
+        assertEquals(3, ids.size)
+        assertEquals(HttpStatusCode.OK, client.postWith(jar, "/admin/candidates/${ids.getValue("node/1")}/approve", csrf).status)
+        val bulk = client.postWith(jar, "/admin/jobs/1/approve-safe", csrf, fields = listOf("id" to ids.getValue("node/2").toString()))
+        assertEquals(HttpStatusCode.OK, bulk.status)
+        assertEquals(HttpStatusCode.SeeOther, client.postWith(jar, "/admin/candidates/${ids.getValue("node/3")}/ignore", csrf).status)
+
+        val approved = listOf("kontakt@kohlrabi-wirtshaus.ch", "info@quittenblau.ch").map { assertNotNull(m.repo.findByAddress(it)) }
+        for (row in approved) {
+          assertEquals(HttpStatusCode.OK, client.get("/o/${row.pixel_token}.gif") { header("X-Forwarded-For", ip) }.status)
+        }
+        assertEquals(HttpStatusCode.OK, submit("visitor@sonnenblume.ch", headers = forwarded).status)
+
+        assertTrue(logs.list.any { "admin logged in" in it.formattedMessage }, "login logged")
+        val secrets = buildList {
+          add(ip)
+          add("the-code")
+          add("secret-client-value")
+          addAll(listOf(begun.state, begun.nonce, begun.verifier))
+          addAll(jar.cookies.values)
+          add(csrf)
+          addAll(places.flatMap { listOfNotNull(it.name, it.website, it.email, it.website?.removePrefix("https://")) })
+          add("info@quittenblau.ch")
+          add("visitor@sonnenblume.ch")
+          addAll(approved.flatMap { listOfNotNull(it.upload_token, it.pixel_token, it.address) })
+        }
+        assertNoneLogged(secrets)
       }
     }
   }

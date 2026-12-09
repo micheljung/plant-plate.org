@@ -8,7 +8,7 @@ import kotlinx.html.*
 /**
  * Impressum and privacy routes. The legal text is supplied by the site owner; until then a marked
  * placeholder. The privacy page also lists the data the app stores, following [readReceiptEnabled]
- * and [adminEnabled] (the admin login cookie).
+ * and [adminEnabled] (discovered candidates and the admin login cookie).
  */
 fun Application.configureLegal(readReceiptEnabled: Boolean, adminEnabled: Boolean = false) {
   routing {
@@ -44,6 +44,12 @@ private fun FlowContent.storedData(readReceiptEnabled: Boolean, adminEnabled: Bo
         "No visitor IP address and no user agent.")
     }
     if (adminEnabled) {
+      li {
+        +("Für die Suche nach Restaurants speichern wir öffentlich zugängliche Angaben (OpenStreetMap-Kennung, Name, Website, " +
+          "gefundene E-Mail-Adresse, Sprache, Status) zur Prüfung durch die Administration; ohne Freigabe wird nichts versendet. / " +
+          "To find restaurants we store publicly available details (OpenStreetMap id, name, website, found e-mail address, " +
+          "language, status) for review by the administrators; nothing is sent without approval.")
+      }
       li {
         +("Besucherinnen und Besucher erhalten kein Cookie. Nur die Anmeldung im Admin-Bereich setzt ein technisch " +
           "notwendiges Sitzungs-Cookie (verschlüsselt, höchstens 8 Stunden gültig). / Visitors receive no cookie. Only the " +

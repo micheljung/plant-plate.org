@@ -58,6 +58,29 @@ class LegalPagesTest {
   }
 
   @Test
+  fun privacyPageListsCandidateDataOnlyWithAdmin() {
+    val line = "To find restaurants we store publicly available details"
+    val admin = arrayOf(
+      "OIDC_ISSUER" to "https://id.vegan-gastro.test",
+      "OIDC_CLIENT_ID" to "vegan-gastro",
+      "OIDC_CLIENT_SECRET" to "secret",
+      "OIDC_ADMIN_GROUP" to "vegan-admins",
+    )
+    for ((module, enabled) in listOf(t to false, TestModule(*admin) to true)) {
+      try {
+        testApplication {
+          install(module)
+          val body = client.get("/privacy").bodyAsText()
+          assertEquals(enabled, line in body, "candidate line, admin=$enabled")
+          assertTrue("PLATZHALTER / PLACEHOLDER" in body)
+        }
+      } finally {
+        if (module !== t) module.close()
+      }
+    }
+  }
+
+  @Test
   fun everyPageHasTheFooter() = testApplication {
     install(t)
     assertFooter(client.get("/").bodyAsText(), "landing")

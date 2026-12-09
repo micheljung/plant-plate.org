@@ -8,11 +8,14 @@ A Ktor 3 (Kotlin/JVM) web server for vegan-gastro.com. The site lets visitors su
 restaurant's e-mail address and language; the app queues it in SQLite and a background worker
 sends that restaurant a templated request to offer a vegan menu. Each address is contacted only
 once (unique address, at-most-once sending). Sending is off by default (`SENDING_ENABLED=false`).
+With Pocket ID OIDC configured, an admin area (`/admin`) discovers restaurants through OSM/Overpass
+and an admin reviews the candidates before they are queued. DE/EN tips pages live at `/tips/{de,en}`;
+an opt-in first-open pixel exists (`READ_RECEIPT_ENABLED`, off by default).
 Not built yet: the upload endpoint behind `{{Upload-URL}}`, the public directory, bounce
 processing. Impressum/privacy pages are placeholders. Operations: `docs/RUNBOOK.md`.
 
 Stack: Ktor 3.5.x, Kotlin 2.4.x, Gradle 9.5.x (wrapper), SQLDelight + SQLite, Angus Mail (SMTP),
-micrometer + Prometheus, logback.
+OkHttp (discovery HTTP), Nimbus oauth2-oidc-sdk (admin login), micrometer + Prometheus, logback.
 Requires JDK 21 (set via `kotlin { jvmToolchain(21) }` in `build.gradle.kts`).
 
 ## Commands
@@ -29,7 +32,7 @@ docker build -t vegan-gastro .                    # multi-stage image, see docs/
 Tests live in `src/test/kotlin/`. The test stack is `ktor-server-test-host` +
 `kotlin-test-junit` — use `testApplication { }` for endpoint tests. `support/` holds the
 shared fixtures (`TestModule`, `TestConfig`, `FakeMailer`, `ScriptedSmtpStub`, `MutableClock`,
-`FailingDriver`, `FakeOidcClient`, `FakeOidcProvider` (loopback OIDC provider signing ID tokens with
+`FailingDriver`, `FakePlaceSource`, `FakeScraper`, `FakeOidcClient`, `FakeOidcProvider` (loopback OIDC provider signing ID tokens with
 an in-test key), `CookieJar`); tests call `module(..., startWorker = false)` and drive `processDue()` directly.
 There is no lint task; formatting follows `.editorconfig` (2-space indent).
 
@@ -39,7 +42,7 @@ Standard Ktor plugin-module layout under `src/main/kotlin/com/vegangastro/`. `Ap
 reads `AppConfig.fromEnv()` (exits 1 listing all problems), starts embedded Netty (5 s grace,
 10 s timeout) and `module(config, ...)` wires everything: metrics registry, repository,
 `failInterrupted()` at start, `configure*` plugin modules, the worker, and the shutdown hook
-(waits up to `SHUTDOWN_WAIT_SECONDS` for an in-flight send, then closes the DB).
+(cancels the outreach worker and discovery job and waits up to `SHUTDOWN_WAIT_SECONDS` for both, then closes the DB).
 
 - `config/AppConfig.kt` — all environment variables and defaults (table in `docs/RUNBOOK.md`)
 - `db/Database.kt` + `src/main/sqldelight/.../Recipient.sq` — SQLite via SQLDelight. Every
@@ -48,13 +51,17 @@ reads `AppConfig.fromEnv()` (exits 1 listing all problems), starts embedded Nett
 - `outreach/` — `EmailAddress` (normalisation and junk filter), `RecipientRepository`,
   `OutreachWorker` (retry, daily send cap, transport pause, breaker), `template/`
 - `mail/` — `Mailer` (`JakartaMailer`, `DisabledMailer`), `SmtpFailureClassifier`
+- `discovery/` — `PlaceSource` (`OverpassPlaceSource`), `Scraper` (`WebsiteScraper`), `SafeHttp` +
+  `AddressPolicy` (SSRF guard: public addresses only, ports 80/443), `DiscoveryWorker` (one search
+  job at a time), `DiscoveryRepository` (`search_job`, `candidate`), `ReviewHeuristic` (looks-safe flag);
+  runs only when admin is configured
 - `admin/` — `OidcClient.kt` (`NimbusOidcClient`: Pocket ID login, PKCE S256, ID-token validation)
   and `AdminAuth.kt` (`/admin/login`, `/admin/callback`, encrypted session cookies, the guard for
   `adminArea { }` routes with CSRF via `adminForm`/`adminPostForm`); no `/admin` route exists
   unless all four `OIDC_*` variables are set
 - `plugins/` — `Routing.kt` (static assets at `/static`), `Templating.kt` (kotlinx.html DSL pages:
   `GET /` landing page, `POST /submit`), `Health.kt` (`/health`), `Legal.kt` (`/impressum`,
-  `/privacy` placeholders), `Tips.kt` (`/tips/de`, `/tips/en` placeholders, the default
+  `/privacy` placeholders), `Admin.kt` (`/admin` search form, job and candidate review, approve into the queue), `Tips.kt` (`/tips/de`, `/tips/en` placeholders, the default
   `{{Website-URL}}` target), `ReadReceipt.kt` (`/o/<token>.gif` pixel), `RateLimiting.kt` (per-IP submit limit, forwarded headers, error
   pages), `Monitoring.kt` (Micrometer + Prometheus at `/metrics-micrometer`)
 - `tools/` — `InspectDb.kt` (`inspectDb` task) and `HealthCheck.kt` (Docker `HEALTHCHECK`)
@@ -63,9 +70,12 @@ To add a page or endpoint, add a `routing { }` block inside the relevant `config
 function (or create a new plugin module and call it from `Application.kt`). HTML is written
 in Kotlin via `call.respondHtml { }`, not in separate template files.
 
-Privacy rule: client IPs, full addresses, upload tokens, pixel tokens, OIDC codes, state, nonces,
-verifiers, ID tokens, admin subjects and session or CSRF values are never logged or stored in
-metrics (`PrivacyLogTest` enforces it); worker logs carry only row id, recipient domain and failure
+Privacy rule: stored data is the address, language, status, attempts and timestamps, `pixel_token`
+and `opened_at` (only with `READ_RECEIPT_ENABLED`), and discovered candidates (OSM id, name,
+website, found address, language, looks-safe flag, status) kept only for admin approval. Never
+logged or put in metrics: client IPs, full addresses, upload tokens, pixel tokens, OIDC codes, state, nonces,
+verifiers, ID tokens, admin subjects, session or CSRF values and candidate names, addresses and URLs
+(`PrivacyLogTest` enforces it); worker logs carry only row id, recipient domain and failure
 kind, admin login logs only a fixed reason. Visitors never get a cookie (`VisitorCookieTest`); the
 only cookies are the admin login and session cookies, `Path=/admin`. The read receipt (`/o/<pixel_token>.gif`, `ReadReceipt.kt`) is off by default:
 only with `READ_RECEIPT_ENABLED=true` does the mail's HTML part carry the pixel and its first load
