@@ -12,6 +12,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.Base64
+import java.util.HexFormat
 import kotlin.random.Random
 
 enum class SubmitResult { Queued, AlreadyContacted, QueueCapReached }
@@ -42,15 +43,17 @@ class RecipientRepository(
   /** Test seam: called with the failed try number (1-based) before each BUSY retry. */
   internal var onBusyRetry: (Int) -> Unit = {}
 
-  suspend fun submit(address: String, language: String): SubmitResult = io {
+  /** [cap] bounds the rows created today; callers other than visitors pass a lower one. */
+  suspend fun submit(address: String, language: String, cap: Int = dailyQueueCap): SubmitResult = io {
     val now = clock.millis()
     val inserted = queries.insertIfAllowed(
       address = address,
       language = language,
       token = newUploadToken(),
+      pixelToken = newPixelToken(),
       now = now,
       dayStart = utcDayStart(now),
-      queueCap = dailyQueueCap.toLong(),
+      queueCap = cap.toLong(),
     ).value
     when {
       inserted == 1L -> SubmitResult.Queued
@@ -100,6 +103,10 @@ class RecipientRepository(
     ).value == 1L
   }
 
+  /** Records the first load of the read-receipt pixel; false for an unknown token or a repeat load. */
+  suspend fun markOpened(token: String): Boolean =
+    io { queries.markOpened(now = clock.millis(), token = token).value == 1L }
+
   /** Startup: every `sending` row becomes `failed/interrupted` and is never resent. */
   suspend fun failInterrupted(): Long = io { queries.failInterrupted(now = clock.millis()).value }
 
@@ -136,6 +143,9 @@ class RecipientRepository(
     val bytes = ByteArray(16).also(random::nextBytes)
     return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
   }
+
+  /** 32 lowercase hex characters, the format of the migration backfill. */
+  private fun newPixelToken(): String = HexFormat.of().formatHex(ByteArray(16).also(random::nextBytes))
 
   companion object {
     private const val MAX_TRIES = 5
