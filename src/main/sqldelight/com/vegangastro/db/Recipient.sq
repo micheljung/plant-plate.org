@@ -1,0 +1,82 @@
+-- All times are epoch millis UTC. Every statement is IF NOT EXISTS so that Schema.create is
+-- re-runnable on a partly created file (see Database.open).
+CREATE TABLE IF NOT EXISTS recipient (
+  id INTEGER PRIMARY KEY,
+  address TEXT NOT NULL UNIQUE,
+  language TEXT NOT NULL CHECK (language IN ('de','en')),
+  upload_token TEXT NOT NULL UNIQUE,
+  status TEXT NOT NULL CHECK (status IN ('queued','sending','sent','failed')),
+  failure_kind TEXT CHECK (failure_kind IN ('pre_data_permanent','retry_exhausted','post_data','interrupted','internal')),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  sent_at INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS recipient_status_next_attempt ON recipient(status, next_attempt_at);
+
+CREATE INDEX IF NOT EXISTS recipient_created_at ON recipient(created_at);
+
+CREATE INDEX IF NOT EXISTS recipient_updated_at ON recipient(updated_at);
+
+-- Atomic dedupe + daily queue cap: the count subquery and the insert are one write statement.
+-- Returns 1 on insert, 0 on conflict or when the cap is reached.
+insertIfAllowed:
+INSERT INTO recipient (address, language, upload_token, status, attempts, next_attempt_at, created_at, updated_at)
+SELECT :address, :language, :token, 'queued', 0, :now, :now, :now
+WHERE (SELECT count(*) FROM recipient WHERE created_at >= :dayStart) < :queueCap
+ON CONFLICT(address) DO NOTHING;
+
+findByAddress:
+SELECT * FROM recipient WHERE address = ?;
+
+countSent:
+SELECT count(*) FROM recipient WHERE status = 'sent';
+
+countCreatedSince:
+SELECT count(*) FROM recipient WHERE created_at >= ?;
+
+-- D5: attempts that reached DATA (or might have) since `since`, by updated_at.
+countSendCapSince:
+SELECT count(*) FROM recipient
+WHERE updated_at >= ?
+  AND (
+    status IN ('sent','sending')
+    OR (status = 'failed' AND failure_kind IN ('post_data','interrupted'))
+  );
+
+selectDue:
+SELECT * FROM recipient
+WHERE status = 'queued' AND next_attempt_at <= :now
+ORDER BY next_attempt_at, id
+LIMIT :limit;
+
+healthCheck:
+SELECT count(*) FROM recipient;
+
+claim:
+UPDATE recipient SET status = 'sending', updated_at = :now
+WHERE id = :id AND status = 'queued';
+
+revertToQueued:
+UPDATE recipient SET status = 'queued', updated_at = :now
+WHERE id = :id AND status = 'sending';
+
+markSent:
+UPDATE recipient SET status = 'sent', sent_at = :now, updated_at = :now
+WHERE id = :id AND status = 'sending';
+
+markRetry:
+UPDATE recipient SET status = 'queued', attempts = attempts + 1, next_attempt_at = :nextAttemptAt, updated_at = :now
+WHERE id = :id AND status = 'sending';
+
+-- Also used from 'queued' for render/MIME-build failures raised before claim.
+markFailed:
+UPDATE recipient
+SET status = 'failed', failure_kind = :kind, attempts = attempts + :attemptDelta, updated_at = :now
+WHERE id = :id AND status IN ('queued','sending');
+
+failInterrupted:
+UPDATE recipient SET status = 'failed', failure_kind = 'interrupted', updated_at = :now
+WHERE status = 'sending';

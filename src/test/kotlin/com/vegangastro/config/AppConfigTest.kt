@@ -1,0 +1,187 @@
+package com.vegangastro.config
+
+import com.vegangastro.defaultMailer
+import com.vegangastro.mail.DisabledMailer
+import com.vegangastro.mail.JakartaMailer
+import java.time.Duration
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+
+class AppConfigTest {
+  private val validEnv = mapOf(
+    "PUBLIC_BASE_URL" to "https://vegan-gastro.com",
+    "WEBSITE_URL" to "https://vegan-gastro.com/ideen",
+    "DIRECTORY_URL" to "https://vegan-gastro.com/verzeichnis",
+    "UPLOAD_BASE_URL" to "https://vegan-gastro.com/upload",
+    "SENDER_NAME" to "Michel",
+    "INITIATIVE_NAME" to "vegan-gastro.com",
+  )
+
+  private val requiredNames = validEnv.keys
+  private val urlNames = listOf("PUBLIC_BASE_URL", "WEBSITE_URL", "DIRECTORY_URL", "UPLOAD_BASE_URL")
+
+  private fun problemsOf(env: Map<String, String>): List<String> =
+    assertFailsWith<ConfigException> { AppConfig.fromEnv(env) }.problems
+
+  @Test
+  fun validEnvUsesDefaults() {
+    val config = AppConfig.fromEnv(validEnv)
+    assertEquals(8080, config.port)
+    assertEquals("./data/vegan-gastro.db", config.dbPath)
+    assertFalse(config.sendingEnabled)
+    assertEquals(SmtpSecurity.STARTTLS, config.smtp.security)
+    assertEquals(587, config.smtp.port)
+    assertEquals(5, config.rateLimitPerHour)
+    assertEquals(100, config.dailyQueueCap)
+    assertEquals(50, config.dailySendCap)
+    assertEquals(5, config.maxAttempts)
+    assertEquals(Duration.ofSeconds(300), config.retryBase)
+    assertEquals(Duration.ofSeconds(21600), config.retryMax)
+    assertEquals(Duration.ofSeconds(60), config.transportPause)
+    assertEquals(5, config.breakerThreshold)
+    assertEquals(Duration.ofSeconds(3600), config.breakerPause)
+    assertEquals(Duration.ofSeconds(86400), config.breakerMaxPause)
+    assertEquals(Duration.ofSeconds(15), config.workerPoll)
+    assertEquals(Duration.ofSeconds(40), config.shutdownWait)
+    assertFalse(config.trustForwardedHeaders)
+    assertEquals(1, config.trustedProxyCount)
+    assertEquals(emptySet(), config.extraJunkDomains)
+  }
+
+  @Test
+  fun missingRequiredValuesAreAllReportedInOneException() {
+    val problems = problemsOf(emptyMap())
+    for (name in requiredNames) {
+      assertTrue(problems.any { it.startsWith("$name ") }, "expected a problem for $name in $problems")
+    }
+  }
+
+  @Test
+  fun blankRequiredValuesCountAsMissing() {
+    for (name in requiredNames) {
+      val problems = problemsOf(validEnv + (name to "   "))
+      assertEquals(listOf("$name is required"), problems)
+    }
+  }
+
+  @Test
+  fun nonHttpsUrlsAreRejected() {
+    for (name in urlNames) {
+      for (bad in listOf("http://vegan-gastro.com", "ftp://vegan-gastro.com", "vegan-gastro.com", "https://")) {
+        val problems = problemsOf(validEnv + (name to bad))
+        assertEquals(1, problems.size, "$name=$bad gave $problems")
+        assertTrue(problems.single().startsWith("$name must be an https:// URL"))
+      }
+    }
+  }
+
+  @Test
+  fun httpLocalhostUrlsAreAccepted() {
+    val env = validEnv + urlNames.associateWith { "http://localhost:8080/x" }
+    val config = AppConfig.fromEnv(env)
+    assertEquals("http://localhost:8080/x", config.publicBaseUrl)
+  }
+
+  @Test
+  fun trustedProxyCountBelowOneIsRejected() {
+    for (bad in listOf("0", "-1", "abc")) {
+      assertEquals(
+        listOf("TRUSTED_PROXY_COUNT must be an integer >= 1"),
+        problemsOf(validEnv + ("TRUSTED_PROXY_COUNT" to bad)),
+      )
+    }
+    assertEquals(2, AppConfig.fromEnv(validEnv + ("TRUSTED_PROXY_COUNT" to "2")).trustedProxyCount)
+  }
+
+  @Test
+  fun smtpSecurityNoneIsRejectedForNonLocalHost() {
+    val problems = problemsOf(validEnv + mapOf("SMTP_SECURITY" to "none", "SMTP_HOST" to "smtp.example.net"))
+    assertEquals(listOf("SMTP_SECURITY=none is allowed only for a localhost SMTP_HOST"), problems)
+  }
+
+  @Test
+  fun smtpSecurityNoneIsAcceptedForLocalhost() {
+    val config = AppConfig.fromEnv(validEnv + mapOf("SMTP_SECURITY" to "none", "SMTP_HOST" to "localhost"))
+    assertEquals(SmtpSecurity.NONE, config.smtp.security)
+  }
+
+  @Test
+  fun unknownSmtpSecurityIsRejected() {
+    assertEquals(
+      listOf("SMTP_SECURITY must be starttls, ssl or none"),
+      problemsOf(validEnv + ("SMTP_SECURITY" to "tls")),
+    )
+  }
+
+  @Test
+  fun everyProblemKindIsListedTogether() {
+    val env = mapOf(
+      "PUBLIC_BASE_URL" to "http://vegan-gastro.com",
+      "TRUSTED_PROXY_COUNT" to "0",
+      "SMTP_SECURITY" to "none",
+      "SMTP_HOST" to "smtp.example.net",
+    )
+    val e = assertFailsWith<ConfigException> { AppConfig.fromEnv(env) }
+    val expected = listOf(
+      "PUBLIC_BASE_URL must be an https:// URL",
+      "WEBSITE_URL is required",
+      "DIRECTORY_URL is required",
+      "UPLOAD_BASE_URL is required",
+      "SENDER_NAME is required",
+      "INITIATIVE_NAME is required",
+      "TRUSTED_PROXY_COUNT must be an integer >= 1",
+      "SMTP_SECURITY=none is allowed only for a localhost SMTP_HOST",
+    )
+    for (fragment in expected) {
+      assertTrue(e.message!!.contains(fragment), "missing '$fragment' in ${e.message}")
+    }
+    assertEquals(expected.size, e.problems.size)
+  }
+
+  @Test
+  fun smtpUserRequiresPassword() {
+    assertEquals(
+      listOf("SMTP_PASSWORD is required when SMTP_USER is set"),
+      problemsOf(validEnv + ("SMTP_USER" to "mailer")),
+    )
+    AppConfig.fromEnv(validEnv + mapOf("SMTP_USER" to "mailer", "SMTP_PASSWORD" to "pw"))
+  }
+
+  @Test
+  fun sendingEnabledRequiresSmtpHostAndFrom() {
+    val problems = problemsOf(validEnv + ("SENDING_ENABLED" to "true"))
+    assertEquals(
+      listOf("SMTP_HOST is required when SENDING_ENABLED=true", "SMTP_FROM is required when SENDING_ENABLED=true"),
+      problems,
+    )
+  }
+
+  @Test
+  fun sendingIsDisabledUnlessExplicitlyEnabled() {
+    assertSame(DisabledMailer, defaultMailer(AppConfig.fromEnv(validEnv)))
+    assertSame(DisabledMailer, defaultMailer(AppConfig.fromEnv(validEnv + ("SENDING_ENABLED" to "false"))))
+    val enabled = AppConfig.fromEnv(
+      validEnv + mapOf("SENDING_ENABLED" to "true", "SMTP_HOST" to "smtp.example.net", "SMTP_FROM" to "hi@vegan-gastro.com"),
+    )
+    assertTrue(enabled.sendingEnabled)
+    assertIs<JakartaMailer>(defaultMailer(enabled))
+  }
+
+  @Test
+  fun invalidBooleanIsRejected() {
+    assertEquals(listOf("SENDING_ENABLED must be true or false"), problemsOf(validEnv + ("SENDING_ENABLED" to "yes")))
+  }
+
+  @Test
+  fun toStringMasksPassword() {
+    val config = AppConfig.fromEnv(validEnv + mapOf("SMTP_USER" to "mailer", "SMTP_PASSWORD" to "s3cr3t-pw"))
+    val text = config.toString()
+    assertFalse(text.contains("s3cr3t-pw"))
+    assertTrue(text.contains("password=***"))
+  }
+}
