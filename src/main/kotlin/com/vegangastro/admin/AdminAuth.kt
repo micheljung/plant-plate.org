@@ -74,7 +74,7 @@ val ApplicationCall.adminForm: Parameters get() = attributes[AdminFormKey]
  * behind a TLS-terminating proxy, whatever the forwarded headers say). Codes, tokens, claims and
  * cookie values are never logged.
  */
-fun Application.configureAdmin(config: AppConfig, oidcClient: OidcClient?, clock: Clock) {
+fun Application.configureAdmin(config: AppConfig, oidcClient: OidcClient?, clock: Clock, pages: Route.() -> Unit) {
   val admin = config.admin ?: return
   val oidc = oidcClient ?: return
   val publicHost = URI(config.publicBaseUrl).host.lowercase()
@@ -191,7 +191,7 @@ fun Application.configureAdmin(config: AppConfig, oidcClient: OidcClient?, clock
       }
 
       adminArea(guard) {
-        get { call.respondHtml { adminLandingPage(call.adminSession) } }
+        pages()
         post("/logout") {
           call.sessions.clear<AdminSession>()
           call.respondHtml { loggedOutPage() }
@@ -240,8 +240,8 @@ fun FlowContent.adminPostForm(action: String, session: AdminSession, content: FO
   }
 }
 
-private fun HTML.adminLandingPage(session: AdminSession) = page("Admin") {
-  h1 { +"Admin" }
+/** Who is logged in, and the logout button; at the top of every admin page. */
+fun FlowContent.adminHeader(session: AdminSession) {
   p {
     +"Angemeldet als / Logged in as "
     code { +session.subject }

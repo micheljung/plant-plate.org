@@ -27,14 +27,21 @@ class CookieJar {
 suspend fun HttpClient.getWith(jar: CookieJar, path: String): HttpResponse =
   get(path) { if (jar.cookies.isNotEmpty()) header(HttpHeaders.Cookie, jar.header()) }.also(jar::take)
 
-/** A form POST with the jar's cookies, an optional `csrf` field and an `Origin` header (null: none). */
+/** A form POST with the jar's cookies, an optional `csrf` field, further [fields] and an `Origin` header (null: none). */
 suspend fun HttpClient.postWith(
   jar: CookieJar,
   path: String,
   csrf: String?,
   origin: String? = "https://vegan-gastro.test",
+  fields: List<Pair<String, String>> = emptyList(),
 ): HttpResponse =
-  submitForm(path, parameters { csrf?.let { append("csrf", it) } }) {
+  submitForm(
+    path,
+    parameters {
+      csrf?.let { append("csrf", it) }
+      fields.forEach { (name, value) -> append(name, value) }
+    },
+  ) {
     if (jar.cookies.isNotEmpty()) header(HttpHeaders.Cookie, jar.header())
     origin?.let { header(HttpHeaders.Origin, it) }
   }.also(jar::take)

@@ -63,12 +63,16 @@ internal fun sameOrigin(origin: String?, referer: String?, publicHost: String): 
   return host.lowercase() == publicHost
 }
 
-/** The shared shell of every HTML page: head, the page content and the legal footer. */
-internal fun HTML.page(title: String, language: String = "de", content: FlowContent.() -> Unit) {
+/**
+ * The shared shell of every HTML page: head, the page content and the legal footer. With
+ * [refreshSeconds] the browser reloads the page by itself (plain meta refresh, no script).
+ */
+internal fun HTML.page(title: String, language: String = "de", refreshSeconds: Int? = null, content: FlowContent.() -> Unit) {
   lang = language
   head {
     meta(charset = "utf-8")
     meta(name = "viewport", content = "width=device-width, initial-scale=1")
+    refreshSeconds?.let { meta { httpEquiv = "refresh"; this.content = it.toString() } }
     title { +title }
   }
   body {
