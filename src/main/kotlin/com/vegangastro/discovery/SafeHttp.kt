@@ -46,7 +46,7 @@ class SafeHttp internal constructor(
   private val allowedPorts: Set<Int>,
   resolve: (String) -> List<InetAddress>,
 ) {
-  constructor(userAgent: String) : this(userAgent, AddressPolicy::isAllowed, setOf(80, 443), { InetAddress.getAllByName(it).toList() })
+  constructor(userAgent: String) : this(userAgent, AddressPolicy::isAllowed, ALLOWED_PORTS, { InetAddress.getAllByName(it).toList() })
 
   internal val client: OkHttpClient = OkHttpClient.Builder()
     .proxy(Proxy.NO_PROXY)
@@ -147,8 +147,20 @@ class SafeHttp internal constructor(
     client.dispatcher.cancelAll()
   }
 
+  /**
+   * Stop: releases the dispatcher threads and pooled connections both clients share. Idempotent; a
+   * call made afterwards fails instead of starting a thread.
+   */
+  fun shutdown() {
+    client.dispatcher.executorService.shutdown()
+    client.connectionPool.evictAll()
+  }
+
   companion object {
     const val MAX_REDIRECTS = 3
+
+    /** Ports of the public client (scraping and Overpass); `OVERPASS_URL` is validated against them. */
+    val ALLOWED_PORTS = setOf(80, 443)
     const val MAX_HTML_BYTES = 1L shl 20
 
     /**

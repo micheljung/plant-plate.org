@@ -132,7 +132,8 @@ fun Application.module(
   // this handler, hence its own timeout, shared by both workers so the total stays SHUTDOWN_WAIT_SECONDS.
   // Discovery is cancelled first, so its scrapes see the cancellation before cancelAll() fails their
   // sockets. A send that outlives the wait is abandoned: its markSent then hits the closed database
-  // and the row becomes failed/interrupted at the next start (at-most-once).
+  // and the row becomes failed/interrupted at the next start (at-most-once). The HTTP client's
+  // threads and connections are released last, once nothing waits on them.
   monitor.subscribe(ApplicationStopping) {
     discoveryJob?.cancel()
     safeHttp?.cancelAll()
@@ -145,6 +146,7 @@ fun Application.module(
         log.error("{} did not stop within {} s; closing the database anyway", active.joinToString(" and "), config.shutdownWait.seconds)
       }
     }
+    safeHttp?.shutdown()
     database.close()
   }
 }

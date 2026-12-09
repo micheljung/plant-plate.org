@@ -36,13 +36,13 @@ be >= 1; booleans are `true` or `false`.
 | `BREAKER_PAUSE_SECONDS` | `3600` | no | First breaker pause; doubles per consecutive trip. |
 | `BREAKER_MAX_PAUSE_SECONDS` | `86400` | no | Upper bound of the breaker pause. |
 | `WORKER_POLL_SECONDS` | `15` | no | Worker poll interval. |
-| `SHUTDOWN_WAIT_SECONDS` | `40` | no | How long shutdown waits for an in-flight send. |
+| `SHUTDOWN_WAIT_SECONDS` | `40` | no | How long shutdown waits for an in-flight send and a running discovery job together (one shared wait, not one each). |
 | `OIDC_ISSUER` | unset | with admin | Pocket ID issuer URL (`https://`). Set all four `OIDC_*` variables or none: with none, every `/admin` route returns 404 and discovery is off. |
 | `OIDC_CLIENT_ID` | unset | with admin | OIDC client id. |
 | `OIDC_CLIENT_SECRET` | unset | with admin | OIDC client secret (masked in logs). |
 | `OIDC_ADMIN_GROUP` | unset | with admin | Group name that grants admin access (read from the `groups` claim). |
 | `OIDC_ALLOW_PRIVATE_ISSUER` | `false` | no | `true` lets the app reach an issuer on a private network address (for example Pocket ID in the same Docker network). Only the issuer host is allowed this; scraping stays public-only. |
-| `OVERPASS_URL` | `https://overpass-api.de/api/interpreter` | no | Overpass endpoint for place discovery. `https://` only, ports 80/443 only. |
+| `OVERPASS_URL` | `https://overpass-api.de/api/interpreter` | no | Overpass endpoint for place discovery. Must be a public `https://` endpoint on port 443 (or 80); localhost and private or numeric-only addresses are refused at start, and a host name resolving to a private address fails every search. A self-hosted Overpass on a private network is not supported. |
 | `DISCOVERY_MAX_PLACES` | `300` | no | Upper bound of places one search job stores. |
 | `ADMIN_QUEUE_RESERVE` | `0` | no | Slots of `DAILY_QUEUE_CAP` that admin approvals leave for visitors. Must be below `DAILY_QUEUE_CAP`; checked only when admin is configured. |
 | `READ_RECEIPT_ENABLED` | `false` | no | `true` adds a 1x1 image `/o/<token>.gif` to each mail's HTML part (never the text part); its first load stores `opened_at`, nothing else. While `false`, mails carry no image and loads record nothing. Get a legal check (TDDDG §25 / ePrivacy) before enabling; opens are unreliable (image blocking, Apple Mail pre-fetch). |
@@ -86,25 +86,33 @@ approving it.
 scopes `openid profile groups`. Create a group, add the admins, and put its name in
 `OIDC_ADMIN_GROUP`. A user outside the group gets 403 and no session.
 
-**Sessions** live in encrypted cookies with random keys per process: after a restart admins log in
-again. Cookies are valid for at most 8 hours, are limited to `/admin`, and visitors never get one.
+**Sessions** live in encrypted, stateless cookies with random keys per process: a restart revokes
+every session and admins log in again. Cookies are valid for at most 8 hours, are limited to
+`/admin`, and visitors never get one. The server keeps no session list, so logout only clears the
+cookie in that browser, and removing a user from the admin group takes effect only when their
+session expires (up to 8 hours) or at the next restart.
 
 **Search.** The admin picks a country (CH or DE), a city and optionally a region. The app asks
 Overpass for restaurants, cafes and fast food places inside the matching administrative area
 (`name` or `name:de`). CH matches municipalities (`admin_level` 8); DE matches levels 4, 6 and 8.
 The region, if given, must be a higher area (canton or state) containing the city. A German state
-name such as `Hessen` matches level 4 and searches the whole state; the result is cut at
-`DISCOVERY_MAX_PLACES`. One search runs at a time. The address comes from the OSM `email` or
-`contact:email` tag first; only if it is missing is the website scraped (public hosts only, with
-SSRF protection).
+name such as `Hessen` matches level 4 and searches the whole state, and an ambiguous city name
+without a region (several `Neustadt` in DE) searches all matching areas together; either way the
+result is cut at `DISCOVERY_MAX_PLACES`. One search runs at a time. The address comes from the OSM
+`email` or `contact:email` tag first; only if it is missing is the website scraped (public hosts
+only, with SSRF protection). Places are stored once, by OSM id: a place already stored keeps its
+address, even if OSM gains an e-mail tag later.
 
 **Overpass etiquette and attribution.** Searches start only when an admin submits the form, one
-query at a time, with a `User-Agent` naming the site. For heavy use run your own Overpass
-instance (`OVERPASS_URL`). The data is OpenStreetMap, licensed under the ODbL; the admin pages
-carry the attribution and the link to the copyright page.
+query at a time, with a `User-Agent` naming the site. For heavy use point `OVERPASS_URL` at
+another public Overpass endpoint over https; an instance on a private network or localhost is not
+supported (the SSRF guard refuses it). The data is OpenStreetMap, licensed under the ODbL; the
+admin pages carry the attribution and the link to the copyright page.
 
-**Approval flow.** Each candidate is `pending`, then `approved` or `ignored`. The admin can edit
-the address and language first. Candidates with a foreign-looking or missing address are listed
+**Approval flow.** Each candidate is `pending`, then `approved`, `duplicate` (the address was
+already queued or contacted) or `ignored`. The admin can edit the address and language first; an
+edit is final, so a scrape still running or a later search finding the same place never replaces
+it. Candidates with a foreign-looking or missing address are listed
 apart and need a single, explicit approval; "approve all safe" queues the whole safe list. Approving
 queues the address in the `recipient` table through the same dedupe as `/submit`, so an address
 that is already queued or contacted is never sent twice. The candidate status is informational; the

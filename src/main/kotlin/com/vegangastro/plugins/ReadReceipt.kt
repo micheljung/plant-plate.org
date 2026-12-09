@@ -1,13 +1,12 @@
 package com.vegangastro.plugins
 
 import com.vegangastro.config.AppConfig
-import com.vegangastro.db.DatabaseClosedException
-import com.vegangastro.outreach.DatabaseBusyException
 import com.vegangastro.outreach.RecipientRepository
 import io.ktor.http.*
 import io.ktor.server.application.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
+import kotlinx.coroutines.CancellationException
 
 private val pixelFile = Regex("^([0-9a-f]{32})\\.gif$")
 
@@ -31,11 +30,13 @@ fun Application.configureReadReceipt(config: AppConfig, repo: RecipientRepositor
     get("/o/{file}") {
       val token = pixelFile.matchEntire(call.parameters["file"] ?: "")?.groupValues?.get(1)
       if (config.readReceiptEnabled && token != null) {
-        // Busy or closed must not reach the StatusPages 503 page: the mail client gets the GIF.
         try {
           repo.markOpened(token)
-        } catch (e: DatabaseBusyException) {
-        } catch (e: DatabaseClosedException) {
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          // Any storage error (busy, closed, I/O) must not reach the StatusPages error page: the
+          // mail client always gets the GIF, and nothing about the request is logged.
         }
       }
       call.response.header(HttpHeaders.CacheControl, "no-store")

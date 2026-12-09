@@ -86,6 +86,10 @@ failInterrupted:
 UPDATE recipient SET status = 'failed', failure_kind = 'interrupted', updated_at = :now
 WHERE status = 'sending';
 
+-- Read-only check before markOpened, so unknown, repeated or flooded tokens never write.
+findUnopenedByPixelToken:
+SELECT id FROM recipient WHERE pixel_token = ? AND opened_at IS NULL;
+
 -- First load of the read-receipt pixel. Leaves updated_at alone: countSendCapSince counts sent
 -- rows by updated_at, so an open must not move a row into today's send cap.
 markOpened:

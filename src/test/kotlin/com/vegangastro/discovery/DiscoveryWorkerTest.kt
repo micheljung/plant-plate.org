@@ -185,10 +185,61 @@ class DiscoveryWorkerTest {
   }
 
   @Test
+  fun anEditMadeWhileTheScrapeRunsKeepsTheEditedAddress() = runBlocking {
+    t.placeSource.places = listOf(place(1))
+    val entered = CompletableDeferred<Unit>()
+    val release = CompletableDeferred<Unit>()
+    t.scraper.behaviour = {
+      entered.complete(Unit)
+      release.await()
+      ScrapeResult("scraped@place1.ch", "en")
+    }
+    val id = repo.insertJob(Country.CH, "Bern", null)
+    val worker = launch(Dispatchers.Default) { t.discoveryWorker().processNext() }
+    withTimeout(5_000) { entered.await() }
+    val candidate = repo.listByJob(id).single()
+    assertTrue(repo.editCandidate(candidate.id, "edited@place1.ch", "de", looksSafe = true))
+    release.complete(Unit)
+    worker.join()
+
+    val row = repo.listByJob(id).single()
+    assertEquals("edited@place1.ch" to "de", row.address to row.language)
+    assertEquals(1L, row.looks_safe)
+    assertEquals(t.clock.millis(), row.scraped_at)
+    assertEquals("done" to 1L, job(id).status to job(id).scraped)
+  }
+
+  @Test
+  fun anEditedPlaceIsNotRescrapedByALaterSearch() = runBlocking {
+    // The first job is stopped before the scrape, so the place stays pending and unscraped.
+    t.placeSource.places = listOf(place(1))
+    val first = repo.insertJob(Country.CH, "Bern", null)
+    t.scraper.behaviour = { awaitCancellation() }
+    val worker = launch(Dispatchers.Default) { t.discoveryWorker().processNext() }
+    withTimeout(5_000) { while (t.scraper.calls.isEmpty()) delay(10) }
+    worker.cancel()
+    worker.join()
+    repo.failRunningJobs()
+    val candidate = repo.listByJob(first).single()
+    assertNull(candidate.scraped_at)
+    assertTrue(repo.editCandidate(candidate.id, "edited@place1.ch", "de", looksSafe = true))
+
+    t.scraper.behaviour = null
+    t.scraper.results["https://place1.ch/"] = ScrapeResult("scraped@place1.ch", "en")
+    val second = repo.insertJob(Country.CH, "Bern", null)
+    t.discoveryWorker().processNext()
+    assertEquals(1, t.scraper.calls.size, "the edited place is not scraped again")
+    assertEquals(emptyList(), repo.listByJob(second))
+    val row = repo.listByJob(first).single()
+    assertEquals("edited@place1.ch" to "de", row.address to row.language)
+    assertEquals("done" to 1L, job(second).status to job(second).scraped)
+  }
+
+  @Test
   fun osmDataIsSanitised() {
     val place = DiscoveryWorker.sanitize(OsmPlace("node/1", " Bär\u0000en\n" + "x".repeat(300), "roessli.ch", null))
     assertEquals(200, place.name!!.length)
-    assertFalse(place.name!!.any { it.isISOControl() })
+    assertFalse(place.name.any { it.isISOControl() })
     assertEquals("http://roessli.ch/", place.website)
     assertNull(DiscoveryWorker.sanitize(OsmPlace("node/2", null, "javascript:alert(1)", null)).website)
     assertNull(DiscoveryWorker.sanitize(OsmPlace("node/3", null, "ftp://roessli.ch", null)).website)

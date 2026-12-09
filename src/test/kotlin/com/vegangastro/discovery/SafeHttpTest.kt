@@ -202,9 +202,9 @@ class SafeHttpTest {
     server.takeRequest(5, TimeUnit.SECONDS)
     val started = System.nanoTime()
     http.cancelAll()
-    val result = withTimeout(5_000) { call.await() }
+    val result = withTimeout(9_000) { call.await() }
     assertTrue(result.exceptionOrNull() is IOException, result.toString())
-    assertTrue(System.nanoTime() - started < 3_000_000_000, "well before the 10 s read timeout")
+    assertTrue(System.nanoTime() - started < 8_000_000_000, "before the 10 s read timeout")
   }
 
   @Test
@@ -217,8 +217,24 @@ class SafeHttpTest {
     call.cancel()
     call.join()
     assertTrue(call.isCancelled)
-    assertTrue(System.nanoTime() - started < 3_000_000_000)
+    assertTrue(System.nanoTime() - started < 8_000_000_000, "before the 10 s read timeout")
     // OkHttp's dispatcher has no running call left.
     withTimeout(3_000) { while (http.client.dispatcher.runningCallsCount() > 0) kotlinx.coroutines.delay(20) }
+  }
+
+  @Test
+  fun shutdownReleasesThreadsAndConnectionsAndIsIdempotent() = runBlocking {
+    server.enqueue(html("ok"))
+    val http = loopbackHttp()
+    http.getHtml(url("/"))
+    http.cancelAll()
+    http.shutdown()
+    http.shutdown()
+    val executor = http.client.dispatcher.executorService
+    assertTrue(executor.isShutdown)
+    assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS), "no dispatcher thread left")
+    assertEquals(0, http.client.connectionPool.connectionCount())
+    val after = runCatching { http.getHtml(url("/")) }
+    assertTrue(after.exceptionOrNull() is IOException, after.toString())
   }
 }

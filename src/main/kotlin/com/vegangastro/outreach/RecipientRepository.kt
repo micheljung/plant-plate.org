@@ -103,9 +103,15 @@ class RecipientRepository(
     ).value == 1L
   }
 
-  /** Records the first load of the read-receipt pixel; false for an unknown token or a repeat load. */
-  suspend fun markOpened(token: String): Boolean =
-    io { queries.markOpened(now = clock.millis(), token = token).value == 1L }
+  /**
+   * Records the first load of the read-receipt pixel; false for an unknown token or a repeat load.
+   * A read-only lookup comes first, so only a first load of a real token writes (the pixel URL is
+   * public and may be hammered).
+   */
+  suspend fun markOpened(token: String): Boolean {
+    if (io { queries.findUnopenedByPixelToken(token).executeAsOneOrNull() } == null) return false
+    return io { queries.markOpened(now = clock.millis(), token = token).value == 1L }
+  }
 
   /** Startup: every `sending` row becomes `failed/interrupted` and is never resent. */
   suspend fun failInterrupted(): Long = io { queries.failInterrupted(now = clock.millis()).value }

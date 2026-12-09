@@ -132,10 +132,35 @@ class AppConfigTest {
     val config = AppConfig.fromEnv(validEnv + mapOf("OVERPASS_URL" to "https://overpass.example.org/api/interpreter/", "DISCOVERY_MAX_PLACES" to "50"))
     assertEquals("https://overpass.example.org/api/interpreter", config.overpassUrl)
     assertEquals(50, config.discoveryMaxPlaces)
-    assertEquals(
-      listOf("OVERPASS_URL must be an https:// URL (http:// is allowed only for localhost)"),
-      problemsOf(validEnv + ("OVERPASS_URL" to "http://overpass.example.org")),
-    )
+    assertEquals("https://overpass.example.org:80/api", AppConfig.fromEnv(validEnv + ("OVERPASS_URL" to "https://overpass.example.org:80/api")).overpassUrl)
+    assertEquals("https://[2a01:4f8::1]/api", AppConfig.fromEnv(validEnv + ("OVERPASS_URL" to "https://[2a01:4f8::1]/api")).overpassUrl)
+    assertEquals("https://8.8.8.8/api", AppConfig.fromEnv(validEnv + ("OVERPASS_URL" to "https://8.8.8.8/api")).overpassUrl)
+    // Everything SafeHttp would refuse at the first search fails at start instead.
+    for (bad in listOf(
+      "http://overpass.example.org",
+      "http://localhost:12345/api",
+      "ftp://overpass.example.org",
+      "https://overpass.example.org:8443/api",
+      "https://localhost/api",
+      "https://LOCALHOST/api",
+      "https://overpass.localhost/api",
+      "https://127.0.0.1/api",
+      "https://10.0.0.5/api",
+      "https://192.168.1.10/api",
+      "https://[::1]/api",
+      "https://[fd00::1]/api",
+      "https://2130706433/api",
+      "not a url",
+    )) {
+      assertEquals(
+        listOf(
+          "OVERPASS_URL must be a public https:// URL on port 443 or 80 " +
+            "(no localhost, private or numeric-only address); a private Overpass instance is not supported",
+        ),
+        problemsOf(validEnv + ("OVERPASS_URL" to bad)),
+        bad,
+      )
+    }
     assertEquals(listOf("DISCOVERY_MAX_PLACES must be an integer >= 1"), problemsOf(validEnv + ("DISCOVERY_MAX_PLACES" to "0")))
   }
 
