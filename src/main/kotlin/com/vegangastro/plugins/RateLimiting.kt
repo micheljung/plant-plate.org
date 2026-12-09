@@ -1,0 +1,120 @@
+package com.vegangastro.plugins
+
+import com.vegangastro.config.AppConfig
+import com.vegangastro.db.DatabaseClosedException
+import com.vegangastro.outreach.DatabaseBusyException
+import io.ktor.http.*
+import io.ktor.server.application.*
+import io.ktor.server.html.*
+import io.ktor.server.plugins.*
+import io.ktor.server.plugins.forwardedheaders.*
+import io.ktor.server.plugins.ratelimit.*
+import io.ktor.server.plugins.statuspages.*
+import kotlin.time.Duration.Companion.hours
+
+val SubmitRateLimit = RateLimitName("submit")
+
+/**
+ * Per-client rate limit for `POST /submit` (routes opt in via `rateLimit(SubmitRateLimit)`).
+ * The client's address lives only in the limiter's in-memory buckets: never in the DB, logs or
+ * metrics. Forwarded headers are trusted only with `TRUST_FORWARDED_HEADERS=true`, and then only
+ * the entry added by the outermost of `TRUSTED_PROXY_COUNT` proxies is used.
+ */
+fun Application.configureRateLimiting(config: AppConfig) {
+  if (config.trustForwardedHeaders) {
+    install(XForwardedHeaders) { skipLastProxies(config.trustedProxyCount - 1) }
+  }
+  install(RateLimit) {
+    register(SubmitRateLimit) {
+      rateLimiter(limit = config.rateLimitPerHour, refillPeriod = 1.hours)
+      requestKey { call -> clientKey(call.request.origin.remoteAddress) }
+    }
+  }
+  install(StatusPages) {
+    status(HttpStatusCode.TooManyRequests) { call, status ->
+      call.respondHtml(status) { tooManyRequestsPage() }
+    }
+    exception<DatabaseClosedException> { call, _ -> call.respondHtml(HttpStatusCode.ServiceUnavailable) { unavailablePage() } }
+    exception<DatabaseBusyException> { call, _ -> call.respondHtml(HttpStatusCode.ServiceUnavailable) { unavailablePage() } }
+  }
+}
+
+/**
+ * The rate-limit bucket for a remote address. Parses IP literals only, so no DNS lookup can
+ * happen: brackets and a port are stripped, `::ffff:a.b.c.d` becomes `a.b.c.d` and IPv6 collapses
+ * to its /64. Anything else (e.g. `localhost` from the test engine) is returned unchanged.
+ */
+fun clientKey(raw: String): String {
+  val host = stripPort(raw.trim()) ?: return raw
+  parseIpv4(host)?.let { return it.joinToString(".") }
+  val v6 = parseIpv6(host) ?: return raw
+  val mapped = (0 until 10).all { v6[it] == 0 } && v6[10] == 0xff && v6[11] == 0xff
+  if (mapped) return (12 until 16).joinToString(".") { v6[it].toString() }
+  val groups = (0 until 4).joinToString(":") { Integer.toHexString((v6[2 * it] shl 8) or v6[2 * it + 1]) }
+  return "$groups::/64"
+}
+
+/** `[v6]` or `[v6]:port` -> `v6`; `a.b.c.d:port` -> `a.b.c.d`; null when brackets are malformed. */
+private fun stripPort(s: String): String? {
+  if (s.startsWith("[")) {
+    val end = s.indexOf(']')
+    if (end < 0) return null
+    val rest = s.substring(end + 1)
+    if (rest.isNotEmpty() && !(rest.startsWith(":") && rest.length > 1 && rest.drop(1).all(Char::isDigit))) return null
+    return s.substring(1, end)
+  }
+  if (s.count { it == ':' } == 1) {
+    val port = s.substringAfter(':')
+    if (port.isNotEmpty() && port.all(Char::isDigit)) return s.substringBefore(':')
+  }
+  return s
+}
+
+/** Dotted-quad IPv4 literal -> 4 octets, or null. */
+private fun parseIpv4(s: String): IntArray? {
+  val parts = s.split('.')
+  if (parts.size != 4) return null
+  return IntArray(4) { i ->
+    val p = parts[i]
+    if (p.isEmpty() || p.length > 3 || !p.all(Char::isDigit)) return null
+    p.toInt().takeIf { it <= 255 } ?: return null
+  }
+}
+
+/** IPv6 literal (optional `%zone`, optional trailing dotted quad, `::` compression) -> 16 octets, or null. */
+private fun parseIpv6(input: String): IntArray? {
+  val s = input.substringBefore('%')
+  if (':' !in s) return null
+  val halves = s.split("::")
+  if (halves.size > 2) return null
+
+  fun groups(part: String): List<Int>? {
+    if (part.isEmpty()) return emptyList()
+    val out = mutableListOf<Int>()
+    val tokens = part.split(':')
+    tokens.forEachIndexed { i, t ->
+      if (i == tokens.lastIndex && '.' in t) {
+        val v4 = parseIpv4(t) ?: return null
+        out += (v4[0] shl 8) or v4[1]
+        out += (v4[2] shl 8) or v4[3]
+      } else {
+        if (t.isEmpty() || t.length > 4 || !t.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }) return null
+        out += t.toInt(16)
+      }
+    }
+    return out
+  }
+
+  val head = groups(halves[0]) ?: return null
+  val tail = if (halves.size == 2) groups(halves[1]) ?: return null else emptyList()
+  // An embedded IPv4 is only allowed at the very end.
+  if (halves.size == 2 && halves[0].contains('.')) return null
+  val all = if (halves.size == 2) {
+    if (head.size + tail.size > 7) return null
+    head + List(8 - head.size - tail.size) { 0 } + tail
+  } else {
+    if (head.size != 8) return null
+    head
+  }
+  return IntArray(16) { i -> if (i % 2 == 0) all[i / 2] shr 8 else all[i / 2] and 0xff }
+}

@@ -1,0 +1,160 @@
+package com.vegangastro.config
+
+import java.net.URI
+import java.time.Duration
+
+class ConfigException(val problems: List<String>) :
+  RuntimeException("Invalid configuration:\n" + problems.joinToString("\n") { "  - $it" })
+
+enum class SmtpSecurity { STARTTLS, SSL, NONE }
+
+data class SmtpConfig(
+  val host: String,
+  val port: Int,
+  val user: String?,
+  val password: String?,
+  val from: String,
+  val security: SmtpSecurity,
+) {
+  override fun toString(): String =
+    "SmtpConfig(host=$host, port=$port, user=$user, password=${if (password == null) "null" else "***"}, " +
+      "from=$from, security=$security)"
+}
+
+data class AppConfig(
+  val port: Int,
+  val dbPath: String,
+  val publicBaseUrl: String,
+  val sendingEnabled: Boolean,
+  val smtp: SmtpConfig,
+  val rateLimitPerHour: Int,
+  val dailyQueueCap: Int,
+  val dailySendCap: Int,
+  val maxAttempts: Int,
+  val retryBase: Duration,
+  val retryMax: Duration,
+  val transportPause: Duration,
+  val breakerThreshold: Int,
+  val breakerPause: Duration,
+  val breakerMaxPause: Duration,
+  val workerPoll: Duration,
+  val shutdownWait: Duration,
+  val websiteUrl: String,
+  val directoryUrl: String,
+  val uploadBaseUrl: String,
+  val senderName: String,
+  val initiativeName: String,
+  val extraJunkDomains: Set<String>,
+  val trustForwardedHeaders: Boolean,
+  val trustedProxyCount: Int,
+) {
+  companion object {
+    private val localHosts = setOf("localhost", "127.0.0.1", "::1", "[::1]")
+
+    fun fromEnv(env: Map<String, String> = System.getenv()): AppConfig {
+      val problems = mutableListOf<String>()
+
+      fun value(name: String): String? = env[name]?.trim()?.takeIf { it.isNotEmpty() }
+
+      fun required(name: String): String =
+        value(name) ?: "".also { problems += "$name is required" }
+
+      fun int(name: String, default: Int): Int {
+        val raw = value(name) ?: return default
+        val parsed = raw.toIntOrNull()
+        if (parsed == null || parsed < 1) {
+          problems += "$name must be an integer >= 1"
+          return default
+        }
+        return parsed
+      }
+
+      fun seconds(name: String, default: Long): Duration =
+        Duration.ofSeconds(int(name, default.toInt()).toLong())
+
+      fun bool(name: String, default: Boolean): Boolean =
+        when (value(name)?.lowercase()) {
+          null -> default
+          "true" -> true
+          "false" -> false
+          else -> default.also { problems += "$name must be true or false" }
+        }
+
+      fun url(name: String): String {
+        val raw = required(name)
+        if (raw.isEmpty()) return raw
+        val uri = runCatching { URI(raw) }.getOrNull()
+        val host = uri?.host?.lowercase()
+        val ok = when {
+          host == null -> false
+          uri.scheme == "https" -> true
+          uri.scheme == "http" -> host in localHosts
+          else -> false
+        }
+        if (!ok) problems += "$name must be an https:// URL (http:// is allowed only for localhost)"
+        return raw.trimEnd('/')
+      }
+
+      val sendingEnabled = bool("SENDING_ENABLED", false)
+      val smtpHost = value("SMTP_HOST") ?: ""
+      val smtpFrom = value("SMTP_FROM") ?: ""
+      if (sendingEnabled) {
+        if (smtpHost.isEmpty()) problems += "SMTP_HOST is required when SENDING_ENABLED=true"
+        if (smtpFrom.isEmpty()) problems += "SMTP_FROM is required when SENDING_ENABLED=true"
+      }
+      val security = when (value("SMTP_SECURITY")?.lowercase()) {
+        null, "starttls" -> SmtpSecurity.STARTTLS
+        "ssl" -> SmtpSecurity.SSL
+        "none" -> SmtpSecurity.NONE
+        else -> SmtpSecurity.STARTTLS.also { problems += "SMTP_SECURITY must be starttls, ssl or none" }
+      }
+      if (security == SmtpSecurity.NONE && smtpHost.isNotEmpty() && smtpHost.lowercase() !in localHosts) {
+        problems += "SMTP_SECURITY=none is allowed only for a localhost SMTP_HOST"
+      }
+      if (value("SMTP_USER") != null && value("SMTP_PASSWORD") == null) {
+        problems += "SMTP_PASSWORD is required when SMTP_USER is set"
+      }
+      val config = AppConfig(
+        port = int("PORT", 8080),
+        dbPath = value("DB_PATH") ?: "./data/vegan-gastro.db",
+        publicBaseUrl = url("PUBLIC_BASE_URL"),
+        sendingEnabled = sendingEnabled,
+        smtp = SmtpConfig(
+          host = smtpHost,
+          port = int("SMTP_PORT", 587),
+          user = value("SMTP_USER"),
+          password = value("SMTP_PASSWORD"),
+          from = smtpFrom,
+          security = security,
+        ),
+        rateLimitPerHour = int("RATE_LIMIT_PER_HOUR", 5),
+        dailyQueueCap = int("DAILY_QUEUE_CAP", 100),
+        dailySendCap = int("DAILY_SEND_CAP", 50),
+        maxAttempts = int("MAX_ATTEMPTS", 5),
+        retryBase = seconds("RETRY_BASE_SECONDS", 300),
+        retryMax = seconds("RETRY_MAX_SECONDS", 21600),
+        transportPause = seconds("TRANSPORT_PAUSE_SECONDS", 60),
+        breakerThreshold = int("BREAKER_THRESHOLD", 5),
+        breakerPause = seconds("BREAKER_PAUSE_SECONDS", 3600),
+        breakerMaxPause = seconds("BREAKER_MAX_PAUSE_SECONDS", 86400),
+        workerPoll = seconds("WORKER_POLL_SECONDS", 15),
+        shutdownWait = seconds("SHUTDOWN_WAIT_SECONDS", 40),
+        websiteUrl = url("WEBSITE_URL"),
+        directoryUrl = url("DIRECTORY_URL"),
+        uploadBaseUrl = url("UPLOAD_BASE_URL"),
+        senderName = required("SENDER_NAME"),
+        initiativeName = required("INITIATIVE_NAME"),
+        extraJunkDomains = value("EXTRA_JUNK_DOMAINS")
+          ?.split(',')
+          ?.map { it.trim().lowercase() }
+          ?.filter { it.isNotEmpty() }
+          ?.toSet()
+          ?: emptySet(),
+        trustForwardedHeaders = bool("TRUST_FORWARDED_HEADERS", false),
+        trustedProxyCount = int("TRUSTED_PROXY_COUNT", 1),
+      )
+      if (problems.isNotEmpty()) throw ConfigException(problems)
+      return config
+    }
+  }
+}

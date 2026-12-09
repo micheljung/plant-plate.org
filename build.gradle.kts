@@ -3,10 +3,13 @@ val kotlinVersion = "2.4.10"
 val logbackVersion = "1.5.18"
 val prometeusVersion = "1.15.7"
 val kotlinxHtmlVersion = "0.11.0"
+val sqldelightVersion = "2.4.1"
+val angusMailVersion = "2.0.5"
 
 plugins {
   application
   kotlin("jvm") version "2.4.10"
+  id("app.cash.sqldelight") version "2.4.1"
 }
 
 group = "com.vegangastro"
@@ -22,6 +25,15 @@ kotlin {
   jvmToolchain(21)
 }
 
+sqldelight {
+  databases {
+    create("VeganGastroDb") {
+      packageName.set("com.vegangastro.db")
+      dialect("app.cash.sqldelight:sqlite-3-38-dialect:$sqldelightVersion")
+    }
+  }
+}
+
 repositories {
   mavenCentral()
 }
@@ -34,7 +46,19 @@ dependencies {
   implementation("org.jetbrains.kotlinx:kotlinx-html-jvm:$kotlinxHtmlVersion")
   implementation("io.ktor:ktor-server-html-builder:$ktorVersion")
   implementation("io.ktor:ktor-server-netty-jvm:$ktorVersion")
+  implementation("io.ktor:ktor-server-rate-limit-jvm:$ktorVersion")
+  implementation("io.ktor:ktor-server-forwarded-header-jvm:$ktorVersion")
+  implementation("io.ktor:ktor-server-status-pages-jvm:$ktorVersion")
+  implementation("app.cash.sqldelight:sqlite-driver:$sqldelightVersion")
+  implementation("org.eclipse.angus:angus-mail:$angusMailVersion")
   implementation("ch.qos.logback:logback-classic:$logbackVersion")
   testImplementation("io.ktor:ktor-server-test-host-jvm:$ktorVersion")
   testImplementation("org.jetbrains.kotlin:kotlin-test-junit:$kotlinVersion")
+}
+
+tasks.register<JavaExec>("inspectDb") {
+  group = "application"
+  description = "Prints address, status, failure_kind and attempts of every recipient (--args=<dbPath>)"
+  classpath = sourceSets["main"].runtimeClasspath
+  mainClass.set("com.vegangastro.tools.InspectDbKt")
 }

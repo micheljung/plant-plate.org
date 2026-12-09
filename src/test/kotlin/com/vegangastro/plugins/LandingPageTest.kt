@@ -1,0 +1,78 @@
+package com.vegangastro.plugins
+
+import com.vegangastro.outreach.SubmitResult
+import com.vegangastro.outreach.TerminalFailure
+import com.vegangastro.support.TestModule
+import com.vegangastro.support.install
+import io.ktor.client.request.*
+import io.ktor.client.statement.*
+import io.ktor.http.*
+import io.ktor.server.testing.*
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+/** AC 1 and AC 13. */
+class LandingPageTest {
+  private val t = TestModule()
+
+  @AfterTest
+  fun tearDown() = t.close()
+
+  private fun tag(body: String, name: String, nameAttr: String): String =
+    assertNotNull(Regex("<$name\\b[^>]*name=\"$nameAttr\"[^>]*>").find(body), "<$name name=$nameAttr>").value
+
+  @Test
+  fun formHasAddressLanguageAndHoneypot() = testApplication {
+    install(t)
+    val response = client.get("/")
+    assertEquals(HttpStatusCode.OK, response.status)
+    val body = response.bodyAsText()
+
+    tag(body, "input", "emailAddress")
+    tag(body, "select", "language")
+    assertTrue("<option value=\"de\">Deutsch</option>" in body, body)
+    assertTrue("<option value=\"en\">English</option>" in body, body)
+
+    val honeypot = tag(body, "input", "website")
+    assertTrue("tabindex=\"-1\"" in honeypot, honeypot)
+    assertTrue("autocomplete=\"off\"" in honeypot, honeypot)
+    val wrapper = assertNotNull(Regex("<div[^>]*>\\s*<label>[^<]*<input[^>]*name=\"website\"").find(body)).value
+    assertTrue("aria-hidden=\"true\"" in wrapper && "left: -10000px" in wrapper, wrapper)
+
+    assertTrue("action=\"/submit\"" in body && "method=\"post\"" in body)
+    assertTrue("href=\"/impressum\"" in body && "href=\"/privacy\"" in body)
+  }
+
+  @Test
+  fun previewsShowRawTokensInBothLanguages() = testApplication {
+    install(t)
+    val body = client.get("/").bodyAsText()
+    assertEquals(2, Regex("Vorschau / Preview").findAll(body).count())
+    assertTrue("lang=\"de\"" in body && "lang=\"en\"" in body)
+    assertTrue("Eine Idee für Ihre Speisekarte" in body && "An idea for your menu" in body)
+    for (token in listOf("{{Website-URL}}", "{{Verzeichnis-URL}}", "{{Upload-URL}}", "{{Absendername}}", "{{Initiativenname}}")) {
+      assertTrue(token in body, token)
+    }
+    for (value in listOf(t.config.websiteUrl, t.config.directoryUrl, t.config.uploadBaseUrl, t.config.senderName)) {
+      assertTrue(value !in body, value)
+    }
+  }
+
+  @Test
+  fun counterEqualsSentRows() = testApplication {
+    install(t)
+    suspend fun counter() = assertNotNull(Regex("id=\"sent-count\">(\\d+)<").find(client.get("/").bodyAsText())).groupValues[1]
+    assertEquals("0", counter())
+
+    for (a in listOf("a@r1.ch", "b@r2.ch", "c@r3.ch", "d@r4.ch")) assertEquals(SubmitResult.Queued, t.repo.submit(a, "de"))
+    suspend fun id(a: String) = assertNotNull(t.repo.findByAddress(a)).id
+    t.repo.claim(id("a@r1.ch")); t.repo.markSent(id("a@r1.ch"))
+    t.repo.claim(id("b@r2.ch")); t.repo.markSent(id("b@r2.ch"))
+    t.repo.claim(id("c@r3.ch")) // sending: not counted
+    t.repo.markFailed(id("d@r4.ch"), TerminalFailure.PostData) // failed: not counted
+    assertEquals("2", counter())
+  }
+}
