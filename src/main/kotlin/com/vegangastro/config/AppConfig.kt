@@ -24,14 +24,18 @@ data class SmtpConfig(
 /**
  * Admin login through OIDC (Pocket ID): `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` and
  * `OIDC_ADMIN_GROUP`, all four or none. Discovery runs only when this is set.
+ * [allowPrivateIssuer] (`OIDC_ALLOW_PRIVATE_ISSUER`, default false) lets the server reach an issuer
+ * on a private address or localhost; otherwise the issuer must resolve to a public address.
  */
 data class AdminConfig(
   val issuer: String,
   val clientId: String,
   val clientSecret: String,
   val group: String,
+  val allowPrivateIssuer: Boolean = false,
 ) {
-  override fun toString(): String = "AdminConfig(issuer=$issuer, clientId=$clientId, clientSecret=***, group=$group)"
+  override fun toString(): String =
+    "AdminConfig(issuer=$issuer, clientId=$clientId, clientSecret=***, group=$group, allowPrivateIssuer=$allowPrivateIssuer)"
 }
 
 data class AppConfig(
@@ -159,6 +163,7 @@ data class AppConfig(
           clientId = value("OIDC_CLIENT_ID")!!,
           clientSecret = value("OIDC_CLIENT_SECRET")!!,
           group = value("OIDC_ADMIN_GROUP")!!,
+          allowPrivateIssuer = bool("OIDC_ALLOW_PRIVATE_ISSUER", false),
         )
         else -> null.also {
           problems += "${oidcNames.joinToString()} must be set together or not at all (missing: ${missingOidc.joinToString()})"

@@ -5,19 +5,26 @@ import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.classic.spi.IThrowableProxy
 import ch.qos.logback.core.read.ListAppender
+import com.vegangastro.admin.NimbusOidcClient
 import com.vegangastro.mail.FailureKind
 import com.vegangastro.outreach.OutreachWorker
 import com.vegangastro.outreach.template.Placeholder
 import com.vegangastro.outreach.template.TemplateRenderer
+import com.vegangastro.support.CookieJar
+import com.vegangastro.support.FakeOidcProvider
 import com.vegangastro.support.QUEUED_TEXT
 import com.vegangastro.support.TestModule
+import com.vegangastro.support.csrfOf
+import com.vegangastro.support.getWith
 import com.vegangastro.support.install
+import com.vegangastro.support.postWith
 import com.vegangastro.support.submit
 import io.ktor.client.request.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
 import io.ktor.server.testing.*
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.slf4j.LoggerFactory
 import java.io.IOException
 import kotlin.test.AfterTest
@@ -27,9 +34,9 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * X1: neither the submitter's IP, nor a recipient address, nor an upload or pixel token appears in
- * any log event, including exception messages, causes and suppressed exceptions. Runs with
- * `READ_RECEIPT_ENABLED=true`, so pixel loads are recorded.
+ * X1: neither the submitter's IP, nor a recipient address, nor an upload or pixel token, nor any
+ * OIDC code, token or admin session value appears in any log event, including exception messages,
+ * causes and suppressed exceptions. Runs with `READ_RECEIPT_ENABLED=true`, so pixel loads are recorded.
  */
 class PrivacyLogTest {
   private val ip = "203.0.113.77"
@@ -90,7 +97,64 @@ class PrivacyLogTest {
     }
     assertNotNull(assertNotNull(t.repo.findByAddress(addresses[1])).opened_at)
 
-    val secrets = listOf(ip) + addresses + tokens + pixelTokens
+    assertNoneLogged(listOf(ip) + addresses + tokens + pixelTokens)
+  }
+
+  /**
+   * Admin login through the Nimbus client and the fake provider: neither the code, state, nonce,
+   * PKCE verifier, ID token, client secret, session cookie, CSRF token nor the subject appears in
+   * any log event, for a successful login, refused logins, a refused POST and a logout.
+   */
+  @Test
+  fun noOidcSecretOrSessionValueInAnyLogEvent() {
+    FakeOidcProvider().use { provider ->
+      TestModule(*provider.env()).use { m ->
+        testApplication {
+          application {
+            module(
+              m.config, m.mailer, m.db, m.clock, startWorker = false, safeHttp = null, placeSource = m.placeSource, scraper = m.scraper,
+              oidcClient = NimbusOidcClient(provider.adminConfig(), "${m.config.publicBaseUrl}/admin/callback", provider.http()),
+            )
+          }
+          val client = createClient { followRedirects = false }
+          val secrets = mutableListOf(provider.clientSecret, "admin-subject-1")
+
+          suspend fun login(jar: CookieJar, tamper: (String) -> String = { it }): HttpResponse {
+            val authorize = client.getWith(jar, "/admin/login").headers[HttpHeaders.Location]!!.toHttpUrl()
+            secrets += listOf(authorize.queryParameter("state")!!, authorize.queryParameter("nonce")!!, authorize.queryParameter("code_challenge")!!)
+            secrets += jar.cookies.values
+            val callback = provider.authorize(authorize.toString()).toHttpUrl()
+            secrets += callback.queryParameter("code")!!
+            return client.getWith(jar, "${callback.encodedPath}?${tamper(callback.encodedQuery!!)}")
+          }
+
+          val jar = CookieJar()
+          assertEquals(HttpStatusCode.Found, login(jar).status)
+          val csrf = csrfOf(client.getWith(jar, "/admin").bodyAsText())
+          secrets += listOf(csrf) + jar.cookies.values
+          assertEquals(HttpStatusCode.Forbidden, client.postWith(jar, "/admin/logout", csrf = csrf.reversed()).status)
+          assertEquals(HttpStatusCode.OK, client.postWith(jar, "/admin/logout", csrf = csrf).status)
+          assertEquals(HttpStatusCode.BadRequest, login(CookieJar()) { it.replace("state=", "state=x") }.status)
+          provider.claims = { audience("someone-else") }
+          assertEquals(HttpStatusCode.Forbidden, login(CookieJar()).status)
+          provider.claims = { claim("groups", listOf("other-group")) }
+          assertEquals(HttpStatusCode.Forbidden, login(CookieJar()).status)
+
+          secrets += provider.idTokens
+          secrets += provider.tokenRequests.mapNotNull { r ->
+            r.body!!.utf8().split('&').firstOrNull { it.startsWith("code_verifier=") }?.substringAfter('=')
+          }
+          assertEquals(3, provider.idTokens.size, "the tampered state never reached the token endpoint")
+          assertTrue(logs.list.any { "admin logged in" in it.formattedMessage }, "login logged")
+          assertTrue(logs.list.any { "not in the admin group" in it.formattedMessage }, "group refusal logged")
+          assertTrue(logs.list.any { "invalid ID token" in it.formattedMessage }, "token refusal logged")
+          assertNoneLogged(secrets)
+        }
+      }
+    }
+  }
+
+  private fun assertNoneLogged(secrets: List<String>) {
     assertTrue(logs.list.isNotEmpty())
     for (event in logs.list) {
       val texts = buildList {

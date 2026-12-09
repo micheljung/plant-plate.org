@@ -29,7 +29,8 @@ docker build -t vegan-gastro .                    # multi-stage image, see docs/
 Tests live in `src/test/kotlin/`. The test stack is `ktor-server-test-host` +
 `kotlin-test-junit` — use `testApplication { }` for endpoint tests. `support/` holds the
 shared fixtures (`TestModule`, `TestConfig`, `FakeMailer`, `ScriptedSmtpStub`, `MutableClock`,
-`FailingDriver`); tests call `module(..., startWorker = false)` and drive `processDue()` directly.
+`FailingDriver`, `FakeOidcClient`, `FakeOidcProvider` (loopback OIDC provider signing ID tokens with
+an in-test key), `CookieJar`); tests call `module(..., startWorker = false)` and drive `processDue()` directly.
 There is no lint task; formatting follows `.editorconfig` (2-space indent).
 
 ## Architecture
@@ -47,6 +48,10 @@ reads `AppConfig.fromEnv()` (exits 1 listing all problems), starts embedded Nett
 - `outreach/` — `EmailAddress` (normalisation and junk filter), `RecipientRepository`,
   `OutreachWorker` (retry, daily send cap, transport pause, breaker), `template/`
 - `mail/` — `Mailer` (`JakartaMailer`, `DisabledMailer`), `SmtpFailureClassifier`
+- `admin/` — `OidcClient.kt` (`NimbusOidcClient`: Pocket ID login, PKCE S256, ID-token validation)
+  and `AdminAuth.kt` (`/admin/login`, `/admin/callback`, encrypted session cookies, the guard for
+  `adminArea { }` routes with CSRF via `adminForm`/`adminPostForm`); no `/admin` route exists
+  unless all four `OIDC_*` variables are set
 - `plugins/` — `Routing.kt` (static assets at `/static`), `Templating.kt` (kotlinx.html DSL pages:
   `GET /` landing page, `POST /submit`), `Health.kt` (`/health`), `Legal.kt` (`/impressum`,
   `/privacy` placeholders), `Tips.kt` (`/tips/de`, `/tips/en` placeholders, the default
@@ -58,9 +63,11 @@ To add a page or endpoint, add a `routing { }` block inside the relevant `config
 function (or create a new plugin module and call it from `Application.kt`). HTML is written
 in Kotlin via `call.respondHtml { }`, not in separate template files.
 
-Privacy rule: client IPs, full addresses, upload tokens and pixel tokens are never logged or
-stored in metrics (`PrivacyLogTest` enforces it); worker logs carry only row id, recipient domain
-and failure kind. The read receipt (`/o/<pixel_token>.gif`, `ReadReceipt.kt`) is off by default:
+Privacy rule: client IPs, full addresses, upload tokens, pixel tokens, OIDC codes, state, nonces,
+verifiers, ID tokens, admin subjects and session or CSRF values are never logged or stored in
+metrics (`PrivacyLogTest` enforces it); worker logs carry only row id, recipient domain and failure
+kind, admin login logs only a fixed reason. Visitors never get a cookie (`VisitorCookieTest`); the
+only cookies are the admin login and session cookies, `Path=/admin`. The read receipt (`/o/<pixel_token>.gif`, `ReadReceipt.kt`) is off by default:
 only with `READ_RECEIPT_ENABLED=true` does the mail's HTML part carry the pixel and its first load
 store `opened_at` (never an IP, user agent or count); with it off, the route still returns the GIF
 and records nothing. The `/privacy` page states which mode is active.

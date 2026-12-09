@@ -57,7 +57,7 @@ fun Application.configureTemplating(config: AppConfig, repo: RecipientRepository
  * `Origin` decides when present (`null` is refused: our own form never sends it); otherwise
  * `Referer`; with neither header the request is allowed.
  */
-private fun sameOrigin(origin: String?, referer: String?, publicHost: String): Boolean {
+internal fun sameOrigin(origin: String?, referer: String?, publicHost: String): Boolean {
   val source = origin ?: referer ?: return true
   val host = runCatching { URI(source.trim()).host }.getOrNull() ?: return false
   return host.lowercase() == publicHost
