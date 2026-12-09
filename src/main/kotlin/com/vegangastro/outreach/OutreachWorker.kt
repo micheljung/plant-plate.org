@@ -139,7 +139,7 @@ class OutreachWorker(
     val rendered = renderer(
       template,
       mapOf(
-        Placeholder.WEBSITE_URL to config.websiteUrl,
+        Placeholder.WEBSITE_URL to (config.websiteUrl ?: "${config.publicBaseUrl}/tips/${template.language}"),
         Placeholder.DIRECTORY_URL to config.directoryUrl,
         Placeholder.UPLOAD_URL to "${config.uploadBaseUrl}/${row.upload_token}",
         Placeholder.SENDER_NAME to config.senderName,

@@ -9,13 +9,13 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class AppConfigTest {
   private val validEnv = mapOf(
     "PUBLIC_BASE_URL" to "https://vegan-gastro.com",
-    "WEBSITE_URL" to "https://vegan-gastro.com/ideen",
     "DIRECTORY_URL" to "https://vegan-gastro.com/verzeichnis",
     "UPLOAD_BASE_URL" to "https://vegan-gastro.com/upload",
     "SENDER_NAME" to "Michel",
@@ -59,6 +59,7 @@ class AppConfigTest {
     for (name in requiredNames) {
       assertTrue(problems.any { it.startsWith("$name ") }, "expected a problem for $name in $problems")
     }
+    assertTrue(problems.none { it.startsWith("WEBSITE_URL") }, "WEBSITE_URL is optional: $problems")
   }
 
   @Test
@@ -78,6 +79,16 @@ class AppConfigTest {
         assertTrue(problems.single().startsWith("$name must be an https:// URL"))
       }
     }
+  }
+
+  @Test
+  fun websiteUrlIsOptionalAndUsedVerbatimWhenSet() {
+    assertNull(AppConfig.fromEnv(validEnv).websiteUrl)
+    assertNull(AppConfig.fromEnv(validEnv + ("WEBSITE_URL" to "  ")).websiteUrl)
+    assertEquals(
+      "https://vegan-gastro.com/ideen",
+      AppConfig.fromEnv(validEnv + ("WEBSITE_URL" to "https://vegan-gastro.com/ideen/")).websiteUrl,
+    )
   }
 
   @Test
@@ -129,7 +140,6 @@ class AppConfigTest {
     val e = assertFailsWith<ConfigException> { AppConfig.fromEnv(env) }
     val expected = listOf(
       "PUBLIC_BASE_URL must be an https:// URL",
-      "WEBSITE_URL is required",
       "DIRECTORY_URL is required",
       "UPLOAD_BASE_URL is required",
       "SENDER_NAME is required",

@@ -14,6 +14,7 @@ import com.vegangastro.plugins.configureMonitoring
 import com.vegangastro.plugins.configureRateLimiting
 import com.vegangastro.plugins.configureRouting
 import com.vegangastro.plugins.configureTemplating
+import com.vegangastro.plugins.configureTips
 import io.ktor.server.application.*
 import io.ktor.server.engine.*
 import io.ktor.server.netty.*
@@ -69,6 +70,7 @@ fun Application.module(
   configureTemplating(config, repo)
   configureHealth(repo)
   configureLegal()
+  configureTips()
   val workerJob = if (startWorker) {
     val worker = OutreachWorker(repo, mailer, config, clock, registry)
     // Deliberately not a child of the application job: Ktor's disposeAndJoin would otherwise wait

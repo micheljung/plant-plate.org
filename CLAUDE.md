@@ -49,7 +49,8 @@ reads `AppConfig.fromEnv()` (exits 1 listing all problems), starts embedded Nett
 - `mail/` — `Mailer` (`JakartaMailer`, `DisabledMailer`), `SmtpFailureClassifier`
 - `plugins/` — `Routing.kt` (static assets at `/static`), `Templating.kt` (kotlinx.html DSL pages:
   `GET /` landing page, `POST /submit`), `Health.kt` (`/health`), `Legal.kt` (`/impressum`,
-  `/privacy` placeholders), `RateLimiting.kt` (per-IP submit limit, forwarded headers, error
+  `/privacy` placeholders), `Tips.kt` (`/tips/de`, `/tips/en` placeholders, the default
+  `{{Website-URL}}` target), `RateLimiting.kt` (per-IP submit limit, forwarded headers, error
   pages), `Monitoring.kt` (Micrometer + Prometheus at `/metrics-micrometer`)
 - `tools/` — `InspectDb.kt` (`inspectDb` task) and `HealthCheck.kt` (Docker `HEALTHCHECK`)
 

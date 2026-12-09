@@ -118,6 +118,38 @@ class OutreachWorkerTest {
   }
 
   @Test
+  fun websiteUrlDefaultsToTheTipsPageInTheMailLanguage() = runBlocking<Unit> {
+    queue("info@a.ch")
+    queue("info@b.ch", language = "en")
+    worker().processDue()
+
+    val de = mailer.sent.single { it.to == "info@a.ch" }
+    val en = mailer.sent.single { it.to == "info@b.ch" }
+    for (part in listOf(de.textBody, de.htmlBody)) {
+      assertTrue("https://vegan-gastro.test/tips/de" in part)
+      assertFalse("/tips/en" in part)
+    }
+    for (part in listOf(en.textBody, en.htmlBody)) {
+      assertTrue("https://vegan-gastro.test/tips/en" in part)
+      assertFalse("/tips/de" in part)
+    }
+  }
+
+  @Test
+  fun websiteUrlIsUsedVerbatimWhenSet() = runBlocking<Unit> {
+    queue("info@a.ch")
+    queue("info@b.ch", language = "en")
+    worker(testConfig("WEBSITE_URL" to "https://ideas.example.org/vegan")).processDue()
+
+    assertEquals(2, mailer.sent.size)
+    for (mail in mailer.sent) {
+      assertTrue("""href="https://ideas.example.org/vegan"""" in mail.htmlBody)
+      assertTrue("https://ideas.example.org/vegan" in mail.textBody)
+      assertFalse("/tips/" in mail.textBody + mail.htmlBody)
+    }
+  }
+
+  @Test
   fun internalFailureMarksFailedInternalWithoutConsumingAnAttempt() = runBlocking<Unit> {
     queue("info@a.ch", "info@b.ch")
     mailer.thenFail(FailureKind.Internal)

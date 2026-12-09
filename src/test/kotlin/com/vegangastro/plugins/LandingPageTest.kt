@@ -56,9 +56,11 @@ class LandingPageTest {
     for (token in listOf("{{Website-URL}}", "{{Verzeichnis-URL}}", "{{Upload-URL}}", "{{Absendername}}", "{{Initiativenname}}")) {
       assertTrue(token in body, token)
     }
-    for (value in listOf(t.config.websiteUrl, t.config.directoryUrl, t.config.uploadBaseUrl, t.config.senderName)) {
+    for (value in listOfNotNull(t.config.websiteUrl, t.config.directoryUrl, t.config.uploadBaseUrl, t.config.senderName)) {
       assertTrue(value !in body, value)
     }
+    // With WEBSITE_URL unset the mail links the tips page; the preview still shows the token.
+    assertTrue("/tips/" !in body, "tips URL in place of {{Website-URL}}")
   }
 
   @Test

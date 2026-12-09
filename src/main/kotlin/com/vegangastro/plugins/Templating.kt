@@ -64,8 +64,8 @@ private fun sameOrigin(origin: String?, referer: String?, publicHost: String): B
 }
 
 /** The shared shell of every HTML page: head, the page content and the legal footer. */
-internal fun HTML.page(title: String, content: FlowContent.() -> Unit) {
-  lang = "de"
+internal fun HTML.page(title: String, language: String = "de", content: FlowContent.() -> Unit) {
+  lang = language
   head {
     meta(charset = "utf-8")
     meta(name = "viewport", content = "width=device-width, initial-scale=1")
