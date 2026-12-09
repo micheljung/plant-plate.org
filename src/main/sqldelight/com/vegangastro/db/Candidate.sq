@@ -1,6 +1,7 @@
 -- A place found by discovery. Candidates never enter the queue themselves: approval goes through
 -- recipient.insertIfAllowed, so the recipient table stays the only dedupe registry. All times are
--- epoch millis UTC; scraped_at stays NULL until the website was scraped.
+-- epoch millis UTC. scraped_at stays NULL until the address source is settled: set at insert when the
+-- OSM tags carry an e-mail address, otherwise by setScrapeResult once the website was scraped.
 CREATE TABLE IF NOT EXISTS candidate (
   id INTEGER PRIMARY KEY,
   job_id INTEGER NOT NULL REFERENCES search_job(id),
@@ -18,11 +19,18 @@ CREATE TABLE IF NOT EXISTS candidate (
 
 CREATE INDEX IF NOT EXISTS candidate_job ON candidate(job_id, id);
 
--- Dedupe across jobs by OSM id. Returns 1 on insert, 0 if the place is already known.
+-- Dedupe across jobs by OSM id. Returns the new id, or no row if the place is already known.
 insertCandidate:
-INSERT INTO candidate (job_id, osm_id, name, website, address, language, looks_safe, status, created_at, updated_at)
-VALUES (:jobId, :osmId, :name, :website, :address, :language, :looksSafe, 'pending', :now, :now)
-ON CONFLICT(osm_id) DO NOTHING;
+INSERT INTO candidate (job_id, osm_id, name, website, address, language, looks_safe, status, scraped_at, created_at, updated_at)
+VALUES (:jobId, :osmId, :name, :website, :address, :language, :looksSafe, 'pending', :scrapedAt, :now, :now)
+ON CONFLICT(osm_id) DO NOTHING
+RETURNING id;
+
+-- A known place that a stopped job left unscraped moves to the new job, which scrapes it.
+adoptUnscraped:
+UPDATE candidate SET job_id = :jobId, updated_at = :now
+WHERE osm_id = :osmId AND status = 'pending' AND scraped_at IS NULL
+RETURNING id;
 
 setScrapeResult:
 UPDATE candidate

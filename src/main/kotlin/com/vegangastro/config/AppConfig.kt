@@ -21,6 +21,19 @@ data class SmtpConfig(
       "from=$from, security=$security)"
 }
 
+/**
+ * Admin login through OIDC (Pocket ID): `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` and
+ * `OIDC_ADMIN_GROUP`, all four or none. Discovery runs only when this is set.
+ */
+data class AdminConfig(
+  val issuer: String,
+  val clientId: String,
+  val clientSecret: String,
+  val group: String,
+) {
+  override fun toString(): String = "AdminConfig(issuer=$issuer, clientId=$clientId, clientSecret=***, group=$group)"
+}
+
 data class AppConfig(
   val port: Int,
   val dbPath: String,
@@ -50,6 +63,13 @@ data class AppConfig(
   val trustedProxyCount: Int,
   /** `READ_RECEIPT_ENABLED`: the HTML part carries a first-open pixel and `/o/<token>.gif` records it. */
   val readReceiptEnabled: Boolean,
+  /** Null unless all four OIDC variables are set; admin routes and discovery exist only then. */
+  val admin: AdminConfig?,
+  /** `ADMIN_QUEUE_RESERVE`: admin approvals stop at `dailyQueueCap - adminQueueReserve` rows a day. */
+  val adminQueueReserve: Int,
+  val overpassUrl: String,
+  /** `DISCOVERY_MAX_PLACES`: upper bound of places one search job stores. */
+  val discoveryMaxPlaces: Int,
 ) {
   companion object {
     private val localHosts = setOf("localhost", "127.0.0.1", "::1", "[::1]")
@@ -67,6 +87,16 @@ data class AppConfig(
         val parsed = raw.toIntOrNull()
         if (parsed == null || parsed < 1) {
           problems += "$name must be an integer >= 1"
+          return default
+        }
+        return parsed
+      }
+
+      fun nonNegativeInt(name: String, default: Int): Int {
+        val raw = value(name) ?: return default
+        val parsed = raw.toIntOrNull()
+        if (parsed == null || parsed < 0) {
+          problems += "$name must be an integer >= 0"
           return default
         }
         return parsed
@@ -120,6 +150,26 @@ data class AppConfig(
       if (value("SMTP_USER") != null && value("SMTP_PASSWORD") == null) {
         problems += "SMTP_PASSWORD is required when SMTP_USER is set"
       }
+      val oidcNames = listOf("OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET", "OIDC_ADMIN_GROUP")
+      val missingOidc = oidcNames.filter { value(it) == null }
+      val admin = when (missingOidc.size) {
+        oidcNames.size -> null
+        0 -> AdminConfig(
+          issuer = checkedUrl("OIDC_ISSUER", value("OIDC_ISSUER")!!),
+          clientId = value("OIDC_CLIENT_ID")!!,
+          clientSecret = value("OIDC_CLIENT_SECRET")!!,
+          group = value("OIDC_ADMIN_GROUP")!!,
+        )
+        else -> null.also {
+          problems += "${oidcNames.joinToString()} must be set together or not at all (missing: ${missingOidc.joinToString()})"
+        }
+      }
+      val dailyQueueCap = int("DAILY_QUEUE_CAP", 100)
+      val adminQueueReserve = nonNegativeInt("ADMIN_QUEUE_RESERVE", 0)
+      // Checked only with admin configured: otherwise the reserve is unused and must not block boot.
+      if (admin != null && adminQueueReserve >= dailyQueueCap) {
+        problems += "ADMIN_QUEUE_RESERVE ($adminQueueReserve) must be below DAILY_QUEUE_CAP ($dailyQueueCap); lower it"
+      }
       val config = AppConfig(
         port = int("PORT", 8080),
         dbPath = value("DB_PATH") ?: "./data/vegan-gastro.db",
@@ -134,7 +184,7 @@ data class AppConfig(
           security = security,
         ),
         rateLimitPerHour = int("RATE_LIMIT_PER_HOUR", 5),
-        dailyQueueCap = int("DAILY_QUEUE_CAP", 100),
+        dailyQueueCap = dailyQueueCap,
         dailySendCap = int("DAILY_SEND_CAP", 50),
         maxAttempts = int("MAX_ATTEMPTS", 5),
         retryBase = seconds("RETRY_BASE_SECONDS", 300),
@@ -159,6 +209,10 @@ data class AppConfig(
         trustForwardedHeaders = bool("TRUST_FORWARDED_HEADERS", false),
         trustedProxyCount = int("TRUSTED_PROXY_COUNT", 1),
         readReceiptEnabled = bool("READ_RECEIPT_ENABLED", false),
+        admin = admin,
+        adminQueueReserve = adminQueueReserve,
+        overpassUrl = checkedUrl("OVERPASS_URL", value("OVERPASS_URL") ?: "https://overpass-api.de/api/interpreter"),
+        discoveryMaxPlaces = int("DISCOVERY_MAX_PLACES", 300),
       )
       if (problems.isNotEmpty()) throw ConfigException(problems)
       return config

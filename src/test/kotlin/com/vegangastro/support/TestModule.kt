@@ -2,6 +2,8 @@ package com.vegangastro.support
 
 import com.vegangastro.config.AppConfig
 import com.vegangastro.db.Database
+import com.vegangastro.discovery.DiscoveryRepository
+import com.vegangastro.discovery.DiscoveryWorker
 import com.vegangastro.module
 import com.vegangastro.outreach.OutreachWorker
 import com.vegangastro.outreach.RecipientRepository
@@ -15,8 +17,9 @@ import java.nio.file.Files
 import java.time.Instant
 
 /**
- * A temp SQLite file, a [FakeMailer] and a fixed clock for `module(...)` with `startWorker = false`.
- * Tests drive the worker themselves through [worker]. The module closes [db] when the application
+ * A temp SQLite file, a [FakeMailer], [FakePlaceSource], [FakeScraper] and a fixed clock for
+ * `module(...)` with `startWorker = false` and no outbound HTTP client. Tests drive the workers
+ * themselves through [worker] and [discoveryWorker]. The module closes [db] when the application
  * stops, so DB assertions belong inside the `testApplication` block.
  */
 class TestModule(vararg overrides: Pair<String, String>) : AutoCloseable {
@@ -27,8 +30,13 @@ class TestModule(vararg overrides: Pair<String, String>) : AutoCloseable {
   val mailer = FakeMailer()
   val db: Database = Database.open(path)
   val repo = RecipientRepository(db, clock, config.dailyQueueCap)
+  val placeSource = FakePlaceSource()
+  val scraper = FakeScraper()
+  val discoveryRepo = DiscoveryRepository(db, clock)
 
   fun worker(): OutreachWorker = OutreachWorker(repo, mailer, config, clock, SimpleMeterRegistry())
+
+  fun discoveryWorker(): DiscoveryWorker = DiscoveryWorker(discoveryRepo, placeSource, scraper, config)
 
   /** Total number of recipient rows. */
   suspend fun rowCount(): Long = repo.countCreatedSince(0)
@@ -40,7 +48,9 @@ class TestModule(vararg overrides: Pair<String, String>) : AutoCloseable {
 }
 
 fun ApplicationTestBuilder.install(t: TestModule) {
-  application { module(t.config, t.mailer, t.db, t.clock, startWorker = false) }
+  application {
+    module(t.config, t.mailer, t.db, t.clock, startWorker = false, safeHttp = null, placeSource = t.placeSource, scraper = t.scraper)
+  }
 }
 
 suspend fun ApplicationTestBuilder.submit(
