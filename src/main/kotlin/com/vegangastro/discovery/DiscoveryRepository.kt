@@ -83,6 +83,17 @@ class DiscoveryRepository(private val db: Database, private val clock: Clock) {
 
   suspend fun findCandidate(id: Long): Candidate? = db.io { candidates.findCandidate(id).executeAsOneOrNull() }
 
+  /** Corrects a pending candidate's address and language; false if it is no longer pending. */
+  suspend fun editCandidate(id: Long, address: String, language: String, looksSafe: Boolean): Boolean =
+    db.io { candidates.editCandidate(address, language, if (looksSafe) 1L else 0L, clock.millis(), id).value == 1L }
+
+  /**
+   * `pending` -> [status] (`approved`, `duplicate` or `ignored`); false if it is no longer pending.
+   * Informational only: the recipient table decides whether an address is queued.
+   */
+  suspend fun setStatus(id: Long, status: String): Boolean =
+    db.io { candidates.setStatus(status, clock.millis(), id).value == 1L }
+
   companion object {
     const val INTERRUPTED = "interrupted by restart"
   }

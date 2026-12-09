@@ -20,6 +20,7 @@ import com.vegangastro.mail.JakartaMailer
 import com.vegangastro.mail.Mailer
 import com.vegangastro.outreach.OutreachWorker
 import com.vegangastro.outreach.RecipientRepository
+import com.vegangastro.plugins.configureAdminReview
 import com.vegangastro.plugins.configureHealth
 import com.vegangastro.plugins.configureLegal
 import com.vegangastro.plugins.configureMonitoring
@@ -109,7 +110,10 @@ fun Application.module(
   configureLegal(config.readReceiptEnabled, adminEnabled = config.admin != null)
   configureTips()
   configureReadReceipt(config, repo)
-  configureAdmin(config, oidcClient, clock)
+  val discoveryWorker = config.admin?.let { DiscoveryWorker(discoveryRepo, placeSource, scraper, config) }
+  configureAdmin(config, oidcClient, clock) {
+    discoveryWorker?.let { configureAdminReview(config, repo, discoveryRepo, it, clock) }
+  }
   val workerJob = if (startWorker) {
     val worker = OutreachWorker(repo, mailer, config, clock, registry)
     // Deliberately not a child of the application job: Ktor's disposeAndJoin would otherwise wait
@@ -118,7 +122,6 @@ fun Application.module(
   } else {
     null
   }
-  val discoveryWorker = config.admin?.let { DiscoveryWorker(discoveryRepo, placeSource, scraper, config) }
   // Not a child of the application job either, for the same reason.
   val discoveryJob = if (startWorker && discoveryWorker != null) {
     CoroutineScope(Dispatchers.Default).launch { discoveryWorker.run() }

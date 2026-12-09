@@ -48,8 +48,9 @@ ORDER BY candidate.id;
 findCandidate:
 SELECT * FROM candidate WHERE id = ?;
 
+-- An admin correction; looks_safe is re-evaluated by the caller for the new address.
 editCandidate:
-UPDATE candidate SET address = :address, language = :language, updated_at = :now
+UPDATE candidate SET address = :address, language = :language, looks_safe = :looksSafe, updated_at = :now
 WHERE id = :id AND status = 'pending';
 
 setStatus:
