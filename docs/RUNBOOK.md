@@ -11,7 +11,7 @@ be >= 1; booleans are `true` or `false`.
 | Variable | Default | Required | Meaning |
 |---|---|---|---|
 | `PUBLIC_BASE_URL` | none | yes | Public `https://` origin of the site (`http://` only for localhost). Used by the `Origin`/`Referer` check on `POST /submit`. |
-| `WEBSITE_URL` | none | yes | `{{Website-URL}}` in the e-mail. `https://` URL. |
+| `WEBSITE_URL` | `$PUBLIC_BASE_URL/tips/<lang>` | no | `{{Website-URL}}` in the e-mail. `https://` URL, used verbatim when set. Unset, each mail links the built-in tips page in its own language (`/tips/de`, `/tips/en`). |
 | `DIRECTORY_URL` | none | yes | `{{Verzeichnis-URL}}` in the e-mail. `https://` URL. |
 | `UPLOAD_BASE_URL` | none | yes | Base of `{{Upload-URL}}` in the e-mail. `https://` URL. |
 | `SENDER_NAME` | none | yes | `{{Absendername}}` in the e-mail. |
@@ -46,7 +46,7 @@ be >= 1; booleans are `true` or `false`.
 ```bash
 docker build -t vegan-gastro .
 docker run -d --name vegan-gastro -p 8080:8080 -v vegan-gastro-data:/data \
-  -e PUBLIC_BASE_URL=https://vegan-gastro.com -e WEBSITE_URL=... -e DIRECTORY_URL=... \
+  -e PUBLIC_BASE_URL=https://vegan-gastro.com -e DIRECTORY_URL=... \
   -e UPLOAD_BASE_URL=... -e SENDER_NAME=... -e INITIATIVE_NAME=... vegan-gastro
 ```
 

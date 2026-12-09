@@ -7,7 +7,6 @@ fun testConfig(vararg overrides: Pair<String, String>): AppConfig =
   AppConfig.fromEnv(
     mapOf(
       "PUBLIC_BASE_URL" to "https://vegan-gastro.test",
-      "WEBSITE_URL" to "https://vegan-gastro.test/ideen",
       "DIRECTORY_URL" to "https://vegan-gastro.test/verzeichnis",
       "UPLOAD_BASE_URL" to "https://vegan-gastro.test/upload",
       "SENDER_NAME" to "Anna",

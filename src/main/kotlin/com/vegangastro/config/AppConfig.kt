@@ -39,7 +39,8 @@ data class AppConfig(
   val breakerMaxPause: Duration,
   val workerPoll: Duration,
   val shutdownWait: Duration,
-  val websiteUrl: String,
+  /** `WEBSITE_URL`; null means each mail links the tips page in its own language. */
+  val websiteUrl: String?,
   val directoryUrl: String,
   val uploadBaseUrl: String,
   val senderName: String,
@@ -80,8 +81,7 @@ data class AppConfig(
           else -> default.also { problems += "$name must be true or false" }
         }
 
-      fun url(name: String): String {
-        val raw = required(name)
+      fun checkedUrl(name: String, raw: String): String {
         if (raw.isEmpty()) return raw
         val uri = runCatching { URI(raw) }.getOrNull()
         val host = uri?.host?.lowercase()
@@ -94,6 +94,10 @@ data class AppConfig(
         if (!ok) problems += "$name must be an https:// URL (http:// is allowed only for localhost)"
         return raw.trimEnd('/')
       }
+
+      fun url(name: String): String = checkedUrl(name, required(name))
+
+      fun optionalUrl(name: String): String? = value(name)?.let { checkedUrl(name, it) }
 
       val sendingEnabled = bool("SENDING_ENABLED", false)
       val smtpHost = value("SMTP_HOST") ?: ""
@@ -139,7 +143,7 @@ data class AppConfig(
         breakerMaxPause = seconds("BREAKER_MAX_PAUSE_SECONDS", 86400),
         workerPoll = seconds("WORKER_POLL_SECONDS", 15),
         shutdownWait = seconds("SHUTDOWN_WAIT_SECONDS", 40),
-        websiteUrl = url("WEBSITE_URL"),
+        websiteUrl = optionalUrl("WEBSITE_URL"),
         directoryUrl = url("DIRECTORY_URL"),
         uploadBaseUrl = url("UPLOAD_BASE_URL"),
         senderName = required("SENDER_NAME"),
