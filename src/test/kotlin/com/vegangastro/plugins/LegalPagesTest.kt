@@ -38,6 +38,26 @@ class LegalPagesTest {
   }
 
   @Test
+  fun privacyPageFollowsTheReadReceiptSwitch() {
+    val off = "Wir erfassen nicht, ob eine E-Mail geöffnet wurde. / We do not record whether an e-mail was opened."
+    val on = "The time the e-mail was first opened, recorded through an image in the e-mail."
+    for ((module, enabled) in listOf(t to false, TestModule("READ_RECEIPT_ENABLED" to "true") to true)) {
+      try {
+        testApplication {
+          install(module)
+          val body = client.get("/privacy").bodyAsText()
+          assertTrue("Gespeicherte Daten / Stored data" in body)
+          assertTrue("No visitor IP address and no user agent." in body)
+          assertEquals(enabled, on in body, "on line, enabled=$enabled")
+          assertEquals(!enabled, off in body, "off line, enabled=$enabled")
+        }
+      } finally {
+        if (module !== t) module.close()
+      }
+    }
+  }
+
+  @Test
   fun everyPageHasTheFooter() = testApplication {
     install(t)
     assertFooter(client.get("/").bodyAsText(), "landing")

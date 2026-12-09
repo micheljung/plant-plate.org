@@ -67,6 +67,23 @@ class TemplateRendererTest {
   }
 
   @Test
+  fun pixelUrlAddsOneImageToTheHtmlPartOnly() {
+    val mail = TemplateRenderer.render(GermanTemplate, values + (Placeholder.PIXEL_URL to "https://vegan-gastro.test/o/abc.gif"))
+    assertEquals(1, Regex("<img").findAll(mail.html).count())
+    assertTrue("""<img alt="" src="https://vegan-gastro.test/o/abc.gif" width="1" height="1">""" in mail.html, mail.html)
+    assertTrue(mail.html.indexOf("<img") > mail.html.lastIndexOf("</p>"), "pixel after the last paragraph")
+    assertFalse("/o/" in mail.text)
+    assertEquals(TemplateRenderer.render(GermanTemplate, values).text, mail.text)
+  }
+
+  @Test
+  fun noPixelUrlMeansNoImage() {
+    for (template in listOf(GermanTemplate, EnglishTemplate)) {
+      assertFalse("<img" in TemplateRenderer.render(template, values).html, template.language)
+    }
+  }
+
+  @Test
   fun previewShowsRawTokensInLabelledBox() {
     val page = createHTML().html { body { preview(GermanTemplate) } }
     assertTrue("Vorschau / Preview" in page)

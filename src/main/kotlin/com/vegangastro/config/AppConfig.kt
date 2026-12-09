@@ -48,6 +48,8 @@ data class AppConfig(
   val extraJunkDomains: Set<String>,
   val trustForwardedHeaders: Boolean,
   val trustedProxyCount: Int,
+  /** `READ_RECEIPT_ENABLED`: the HTML part carries a first-open pixel and `/o/<token>.gif` records it. */
+  val readReceiptEnabled: Boolean,
 ) {
   companion object {
     private val localHosts = setOf("localhost", "127.0.0.1", "::1", "[::1]")
@@ -156,6 +158,7 @@ data class AppConfig(
           ?: emptySet(),
         trustForwardedHeaders = bool("TRUST_FORWARDED_HEADERS", false),
         trustedProxyCount = int("TRUSTED_PROXY_COUNT", 1),
+        readReceiptEnabled = bool("READ_RECEIPT_ENABLED", false),
       )
       if (problems.isNotEmpty()) throw ConfigException(problems)
       return config

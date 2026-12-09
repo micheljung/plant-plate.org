@@ -150,6 +150,33 @@ class OutreachWorkerTest {
   }
 
   @Test
+  fun readReceiptOnGivesEachHtmlPartItsOwnPixelAndTheTextPartNone() = runBlocking<Unit> {
+    queue("info@a.ch")
+    queue("info@b.ch", language = "en")
+    worker(testConfig("READ_RECEIPT_ENABLED" to "true")).processDue()
+
+    assertEquals(2, mailer.sent.size)
+    val pixels = mailer.sent.map { mail ->
+      assertFalse("/o/" in mail.textBody)
+      val url = assertNotNull(Regex("<img[^>]* src=\"([^\"]+)\"").find(mail.htmlBody)).groupValues[1]
+      assertEquals("https://vegan-gastro.test/o/${row(mail.to).pixel_token}.gif", url)
+      assertTrue(Regex("https://vegan-gastro\\.test/o/[0-9a-f]{32}\\.gif").matches(url), url)
+      url
+    }
+    assertEquals(2, pixels.toSet().size)
+  }
+
+  @Test
+  fun readReceiptOffByDefaultAddsNoPixel() = runBlocking<Unit> {
+    queue("info@a.ch")
+    worker().processDue()
+
+    val mail = mailer.sent.single()
+    assertFalse("/o/" in mail.htmlBody || "<img" in mail.htmlBody)
+    assertFalse("/o/" in mail.textBody)
+  }
+
+  @Test
   fun internalFailureMarksFailedInternalWithoutConsumingAnAttempt() = runBlocking<Unit> {
     queue("info@a.ch", "info@b.ch")
     mailer.thenFail(FailureKind.Internal)

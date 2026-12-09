@@ -9,6 +9,7 @@ import kotlinx.html.div
 import kotlinx.html.h2
 import kotlinx.html.head
 import kotlinx.html.html
+import kotlinx.html.img
 import kotlinx.html.meta
 import kotlinx.html.p
 import kotlinx.html.section
@@ -24,7 +25,8 @@ class UnresolvedPlaceholderException : IllegalStateException("unresolved {{…}}
 object TemplateRenderer {
   /**
    * Substitutes `{{name}}` with `values[name]` everywhere and renders subject, plain text and HTML
-   * (escaped by kotlinx.html). Throws [UnresolvedPlaceholderException] if any `{{` remains.
+   * (escaped by kotlinx.html). A [Placeholder.PIXEL_URL] value adds a 1x1 image at the end of the
+   * HTML body; the text part never carries it. Throws [UnresolvedPlaceholderException] if any `{{` remains.
    */
   fun render(template: OutreachTemplate, values: Map<String, String>): RenderedMail {
     fun sub(s: String) = values.entries.fold(s) { acc, (name, value) -> acc.replace("{{$name}}", value) }
@@ -56,6 +58,12 @@ object TemplateRenderer {
       }
       body {
         paragraphs.forEach { parts -> p { parts.forEach { inline(it, linkTargets = true) } } }
+        values[Placeholder.PIXEL_URL]?.let { url ->
+          img(src = url, alt = "") {
+            width = "1"
+            height = "1"
+          }
+        }
       }
     }
     if (listOf(subject, text, html).any { "{{" in it }) throw UnresolvedPlaceholderException()

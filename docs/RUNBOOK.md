@@ -37,6 +37,7 @@ be >= 1; booleans are `true` or `false`.
 | `BREAKER_MAX_PAUSE_SECONDS` | `86400` | no | Upper bound of the breaker pause. |
 | `WORKER_POLL_SECONDS` | `15` | no | Worker poll interval. |
 | `SHUTDOWN_WAIT_SECONDS` | `40` | no | How long shutdown waits for an in-flight send. |
+| `READ_RECEIPT_ENABLED` | `false` | no | `true` adds a 1x1 image `/o/<token>.gif` to each mail's HTML part (never the text part); its first load stores `opened_at`, nothing else. While `false`, mails carry no image and loads record nothing. Get a legal check (TDDDG §25 / ePrivacy) before enabling; opens are unreliable (image blocking, Apple Mail pre-fetch). |
 | `EXTRA_JUNK_DOMAINS` | empty | no | Comma-separated recipient domains to reject in addition to the built-in list. |
 | `TRUST_FORWARDED_HEADERS` | `false` | no | Trust `X-Forwarded-For` for the client IP (see Proxy). |
 | `TRUSTED_PROXY_COUNT` | `1` | no | Number of trusted proxies in front of the app (>= 1). |

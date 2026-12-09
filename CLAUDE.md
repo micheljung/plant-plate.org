@@ -50,7 +50,7 @@ reads `AppConfig.fromEnv()` (exits 1 listing all problems), starts embedded Nett
 - `plugins/` — `Routing.kt` (static assets at `/static`), `Templating.kt` (kotlinx.html DSL pages:
   `GET /` landing page, `POST /submit`), `Health.kt` (`/health`), `Legal.kt` (`/impressum`,
   `/privacy` placeholders), `Tips.kt` (`/tips/de`, `/tips/en` placeholders, the default
-  `{{Website-URL}}` target), `RateLimiting.kt` (per-IP submit limit, forwarded headers, error
+  `{{Website-URL}}` target), `ReadReceipt.kt` (`/o/<token>.gif` pixel), `RateLimiting.kt` (per-IP submit limit, forwarded headers, error
   pages), `Monitoring.kt` (Micrometer + Prometheus at `/metrics-micrometer`)
 - `tools/` — `InspectDb.kt` (`inspectDb` task) and `HealthCheck.kt` (Docker `HEALTHCHECK`)
 
@@ -58,9 +58,12 @@ To add a page or endpoint, add a `routing { }` block inside the relevant `config
 function (or create a new plugin module and call it from `Application.kt`). HTML is written
 in Kotlin via `call.respondHtml { }`, not in separate template files.
 
-Privacy rule: client IPs, full addresses and upload tokens are never logged or stored in
-metrics (`PrivacyLogTest` enforces it); worker logs carry only row id, recipient domain and
-failure kind.
+Privacy rule: client IPs, full addresses, upload tokens and pixel tokens are never logged or
+stored in metrics (`PrivacyLogTest` enforces it); worker logs carry only row id, recipient domain
+and failure kind. The read receipt (`/o/<pixel_token>.gif`, `ReadReceipt.kt`) is off by default:
+only with `READ_RECEIPT_ENABLED=true` does the mail's HTML part carry the pixel and its first load
+store `opened_at` (never an IP, user agent or count); with it off, the route still returns the GIF
+and records nothing. The `/privacy` page states which mode is active.
 
 ## Outreach e-mail template
 
