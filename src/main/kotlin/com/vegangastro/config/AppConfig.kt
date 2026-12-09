@@ -1,5 +1,8 @@
 package com.vegangastro.config
 
+import com.vegangastro.discovery.AddressPolicy
+import com.vegangastro.discovery.SafeHttp
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.URI
 import java.time.Duration
 
@@ -133,6 +136,26 @@ data class AppConfig(
 
       fun url(name: String): String = checkedUrl(name, required(name))
 
+      // The rule SafeHttp applies to every Overpass call, checked here so a bad value fails at start
+      // instead of at the first search. A host name resolving to a private address is still refused
+      // at runtime by SafeHttp's Dns: a private Overpass is not supported.
+      fun overpassUrl(raw: String): String {
+        val url = raw.toHttpUrlOrNull()
+        val host = url?.host?.lowercase()
+        val literal = host?.let { AddressPolicy.literalAddress(it) }
+        val ok = url != null && host != null &&
+          url.scheme == "https" &&
+          url.port in SafeHttp.ALLOWED_PORTS &&
+          host != "localhost" && !host.endsWith(".localhost") &&
+          !AddressPolicy.isAmbiguousNumericHost(host) &&
+          (literal == null || AddressPolicy.isAllowed(literal))
+        if (!ok) {
+          problems += "OVERPASS_URL must be a public https:// URL on port 443 or 80 " +
+            "(no localhost, private or numeric-only address); a private Overpass instance is not supported"
+        }
+        return raw.trimEnd('/')
+      }
+
       fun optionalUrl(name: String): String? = value(name)?.let { checkedUrl(name, it) }
 
       val sendingEnabled = bool("SENDING_ENABLED", false)
@@ -216,7 +239,7 @@ data class AppConfig(
         readReceiptEnabled = bool("READ_RECEIPT_ENABLED", false),
         admin = admin,
         adminQueueReserve = adminQueueReserve,
-        overpassUrl = checkedUrl("OVERPASS_URL", value("OVERPASS_URL") ?: "https://overpass-api.de/api/interpreter"),
+        overpassUrl = overpassUrl(value("OVERPASS_URL") ?: "https://overpass-api.de/api/interpreter"),
         discoveryMaxPlaces = int("DISCOVERY_MAX_PLACES", 300),
       )
       if (problems.isNotEmpty()) throw ConfigException(problems)

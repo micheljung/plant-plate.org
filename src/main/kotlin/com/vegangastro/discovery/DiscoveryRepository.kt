@@ -74,6 +74,7 @@ class DiscoveryRepository(private val db: Database, private val clock: Clock) {
   suspend fun adoptUnscraped(jobId: Long, osmId: String): Long? =
     db.io { candidates.adoptUnscraped(jobId, clock.millis(), osmId).executeAsOneOrNull() }
 
+  /** Stores a scrape's outcome unless the place is no longer pending or was already settled (e.g. edited). */
   suspend fun setScrapeResult(id: Long, address: String?, language: String, looksSafe: Boolean) {
     db.io { candidates.setScrapeResult(address, language, if (looksSafe) 1L else 0L, clock.millis(), id) }
   }
@@ -83,9 +84,20 @@ class DiscoveryRepository(private val db: Database, private val clock: Clock) {
 
   suspend fun findCandidate(id: Long): Candidate? = db.io { candidates.findCandidate(id).executeAsOneOrNull() }
 
-  /** Corrects a pending candidate's address and language; false if it is no longer pending. */
+  /**
+   * Corrects a pending candidate's address and language; false if it is no longer pending. Marks the
+   * place as scraped, so a running or later scrape never replaces the correction.
+   */
   suspend fun editCandidate(id: Long, address: String, language: String, looksSafe: Boolean): Boolean =
-    db.io { candidates.editCandidate(address, language, if (looksSafe) 1L else 0L, clock.millis(), id).value == 1L }
+    db.io {
+      candidates.editCandidate(
+        address = address,
+        language = language,
+        looksSafe = if (looksSafe) 1L else 0L,
+        now = clock.millis(),
+        id = id,
+      ).value == 1L
+    }
 
   /**
    * `pending` -> [status] (`approved`, `duplicate` or `ignored`); false if it is no longer pending.

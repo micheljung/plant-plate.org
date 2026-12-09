@@ -1,7 +1,8 @@
 -- A place found by discovery. Candidates never enter the queue themselves: approval goes through
 -- recipient.insertIfAllowed, so the recipient table stays the only dedupe registry. All times are
 -- epoch millis UTC. scraped_at stays NULL until the address source is settled: set at insert when the
--- OSM tags carry an e-mail address, otherwise by setScrapeResult once the website was scraped.
+-- OSM tags carry an e-mail address, otherwise by setScrapeResult once the website was scraped, or by
+-- an admin edit (so neither an in-flight scrape nor a later adoption overwrites the correction).
 CREATE TABLE IF NOT EXISTS candidate (
   id INTEGER PRIMARY KEY,
   job_id INTEGER NOT NULL REFERENCES search_job(id),
@@ -32,10 +33,11 @@ UPDATE candidate SET job_id = :jobId, updated_at = :now
 WHERE osm_id = :osmId AND status = 'pending' AND scraped_at IS NULL
 RETURNING id;
 
+-- No-op once the address source is settled, e.g. by an admin edit made while the scrape ran.
 setScrapeResult:
 UPDATE candidate
 SET address = :address, language = :language, looks_safe = :looksSafe, scraped_at = :now, updated_at = :now
-WHERE id = :id AND status = 'pending';
+WHERE id = :id AND status = 'pending' AND scraped_at IS NULL;
 
 -- in_registry: the address is already in the recipient table (queued or contacted).
 listByJob:
@@ -48,9 +50,11 @@ ORDER BY candidate.id;
 findCandidate:
 SELECT * FROM candidate WHERE id = ?;
 
--- An admin correction; looks_safe is re-evaluated by the caller for the new address.
+-- An admin correction; looks_safe is re-evaluated by the caller for the new address. Settles the
+-- address source, so the place is never scraped over the edit.
 editCandidate:
-UPDATE candidate SET address = :address, language = :language, looks_safe = :looksSafe, updated_at = :now
+UPDATE candidate SET address = :address, language = :language, looks_safe = :looksSafe,
+  scraped_at = coalesce(scraped_at, :now), updated_at = :now
 WHERE id = :id AND status = 'pending';
 
 setStatus:

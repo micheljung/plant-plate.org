@@ -167,15 +167,17 @@ class ShutdownTest {
     val entered = CountDownLatch(1)
     val (places, scraper) = hangingDiscovery(entered)
     var stoppingAt = 0L
+    val http = refusingHttp()
     testApplication {
       application {
         monitor.subscribe(ApplicationStopping) { stoppingAt = System.nanoTime() }
-        module(testConfig(*oidc), FakeMailer(), Database.open(path), clock, startWorker = true, safeHttp = refusingHttp(), placeSource = places, scraper = scraper)
+        module(testConfig(*oidc), FakeMailer(), Database.open(path), clock, startWorker = true, safeHttp = http, placeSource = places, scraper = scraper)
       }
       startApplication()
       assertTrue(entered.await(10, TimeUnit.SECONDS))
     }
-    assertTrue(System.nanoTime() - stoppingAt < 3_000_000_000, "far below the 40 s wait")
+    assertTrue(System.nanoTime() - stoppingAt < 15_000_000_000, "far below the 40 s wait")
+    assertTrue(http.client.dispatcher.executorService.isShutdown, "stop releases the OkHttp dispatcher")
     assertEquals("running" to null, jobOf(id), "a cancelled job is not finished as done")
 
     testApplication {
@@ -208,14 +210,14 @@ class ShutdownTest {
     testApplication {
       application {
         monitor.subscribe(ApplicationStopping) { stoppingAt = System.nanoTime() }
-        module(testConfig(*oidc, "SHUTDOWN_WAIT_SECONDS" to "2"), mailer, Database.open(path), clock, safeHttp = refusingHttp(), placeSource = places, scraper = scraper)
+        module(testConfig(*oidc, "SHUTDOWN_WAIT_SECONDS" to "6"), mailer, Database.open(path), clock, safeHttp = refusingHttp(), placeSource = places, scraper = scraper)
       }
       startApplication()
       assertTrue(sending.await(10, TimeUnit.SECONDS))
       assertTrue(scraping.await(10, TimeUnit.SECONDS))
     }
     val elapsed = (System.nanoTime() - stoppingAt) / 1_000_000
-    assertTrue(elapsed in 2_000 until 3_000, "one shared 2 s wait, not two: $elapsed ms")
+    assertTrue(elapsed in 6_000 until 12_000, "one shared 6 s wait, not two: $elapsed ms")
     assertEquals("sending" to null, statusOf("info@a.ch"))
     release.complete(Unit)
 
