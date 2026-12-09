@@ -12,6 +12,7 @@ import com.vegangastro.plugins.configureHealth
 import com.vegangastro.plugins.configureLegal
 import com.vegangastro.plugins.configureMonitoring
 import com.vegangastro.plugins.configureRateLimiting
+import com.vegangastro.plugins.configureReadReceipt
 import com.vegangastro.plugins.configureRouting
 import com.vegangastro.plugins.configureTemplating
 import com.vegangastro.plugins.configureTips
@@ -69,8 +70,9 @@ fun Application.module(
   configureRouting()
   configureTemplating(config, repo)
   configureHealth(repo)
-  configureLegal()
+  configureLegal(config.readReceiptEnabled)
   configureTips()
+  configureReadReceipt(config, repo)
   val workerJob = if (startWorker) {
     val worker = OutreachWorker(repo, mailer, config, clock, registry)
     // Deliberately not a child of the application job: Ktor's disposeAndJoin would otherwise wait

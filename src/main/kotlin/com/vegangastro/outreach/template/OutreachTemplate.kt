@@ -28,4 +28,7 @@ object Placeholder {
   const val UPLOAD_URL = "Upload-URL"
   const val SENDER_NAME = "Absendername"
   const val INITIATIVE_NAME = "Initiativenname"
+
+  /** Not used in template text: when present, [TemplateRenderer] appends a 1x1 image to the HTML part only. */
+  const val PIXEL_URL = "Pixel-URL"
 }

@@ -76,5 +76,9 @@ class LandingPageTest {
     t.repo.claim(id("c@r3.ch")) // sending: not counted
     t.repo.markFailed(id("d@r4.ch"), TerminalFailure.PostData) // failed: not counted
     assertEquals("2", counter())
+    // A pixel load changes neither the status nor the counter.
+    assertTrue(t.repo.markOpened(assertNotNull(t.repo.findByAddress("a@r1.ch")?.pixel_token)))
+    assertTrue(t.repo.markOpened(assertNotNull(t.repo.findByAddress("c@r3.ch")?.pixel_token)))
+    assertEquals("2", counter())
   }
 }

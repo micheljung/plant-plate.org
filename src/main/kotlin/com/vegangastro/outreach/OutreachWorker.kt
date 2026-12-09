@@ -28,8 +28,8 @@ import java.time.Duration
  * `WORKER_POLL_SECONDS`; tests call [processDue] directly.
  *
  * Logging rule: log lines carry only the row id, recipient domain, [FailureKind], SMTP command verb,
- * reply code and enhanced code; never a throwable, its message, the full address or the upload
- * token. Unexpected throwables are logged by class name only.
+ * reply code and enhanced code; never a throwable, its message, the full address, the upload
+ * token or the pixel token. Unexpected throwables are logged by class name only.
  */
 class OutreachWorker(
   private val repo: RecipientRepository,
@@ -136,16 +136,16 @@ class OutreachWorker(
 
   private fun render(row: Recipient): OutgoingMail {
     val template = if (row.language == "en") EnglishTemplate else GermanTemplate
-    val rendered = renderer(
-      template,
-      mapOf(
-        Placeholder.WEBSITE_URL to (config.websiteUrl ?: "${config.publicBaseUrl}/tips/${template.language}"),
-        Placeholder.DIRECTORY_URL to config.directoryUrl,
-        Placeholder.UPLOAD_URL to "${config.uploadBaseUrl}/${row.upload_token}",
-        Placeholder.SENDER_NAME to config.senderName,
-        Placeholder.INITIATIVE_NAME to config.initiativeName,
-      ),
+    val values = mapOf(
+      Placeholder.WEBSITE_URL to (config.websiteUrl ?: "${config.publicBaseUrl}/tips/${template.language}"),
+      Placeholder.DIRECTORY_URL to config.directoryUrl,
+      Placeholder.UPLOAD_URL to "${config.uploadBaseUrl}/${row.upload_token}",
+      Placeholder.SENDER_NAME to config.senderName,
+      Placeholder.INITIATIVE_NAME to config.initiativeName,
     )
+    val pixel = row.pixel_token?.takeIf { config.readReceiptEnabled }
+      ?.let { Placeholder.PIXEL_URL to "${config.publicBaseUrl}/o/$it.gif" }
+    val rendered = renderer(template, if (pixel == null) values else values + pixel)
     return OutgoingMail(to = row.address, subject = rendered.subject, textBody = rendered.text, htmlBody = rendered.html)
   }
 

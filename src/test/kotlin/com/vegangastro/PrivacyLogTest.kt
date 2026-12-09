@@ -13,7 +13,9 @@ import com.vegangastro.support.QUEUED_TEXT
 import com.vegangastro.support.TestModule
 import com.vegangastro.support.install
 import com.vegangastro.support.submit
+import io.ktor.client.request.*
 import io.ktor.client.statement.*
+import io.ktor.http.*
 import io.ktor.server.testing.*
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import org.slf4j.LoggerFactory
@@ -25,12 +27,13 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * X1: neither the submitter's IP, nor a recipient address, nor an upload token appears in any log
- * event, including exception messages, causes and suppressed exceptions.
+ * X1: neither the submitter's IP, nor a recipient address, nor an upload or pixel token appears in
+ * any log event, including exception messages, causes and suppressed exceptions. Runs with
+ * `READ_RECEIPT_ENABLED=true`, so pixel loads are recorded.
  */
 class PrivacyLogTest {
   private val ip = "203.0.113.77"
-  private val t = TestModule("TRUST_FORWARDED_HEADERS" to "true", "RATE_LIMIT_PER_HOUR" to "50")
+  private val t = TestModule("TRUST_FORWARDED_HEADERS" to "true", "RATE_LIMIT_PER_HOUR" to "50", "READ_RECEIPT_ENABLED" to "true")
   private val root = LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME) as Logger
   private val logs = ListAppender<ILoggingEvent>().also {
     it.start()
@@ -59,6 +62,7 @@ class PrivacyLogTest {
       assertTrue(QUEUED_TEXT in response.bodyAsText())
     }
     val tokens = addresses.map { assertNotNull(t.repo.findByAddress(it)).upload_token }
+    val pixelTokens = addresses.map { assertNotNull(assertNotNull(t.repo.findByAddress(it)).pixel_token) }
 
     // Row order is (next_attempt_at, id): the first render fails, the others are sent in order.
     var renders = 0
@@ -81,7 +85,12 @@ class PrivacyLogTest {
     assertTrue(logs.list.any { "policy rejections across domains" in it.formattedMessage }, "breaker tripped")
     assertTrue(logs.list.any { "render failed" in it.formattedMessage }, "render failure logged")
 
-    val secrets = listOf(ip) + addresses + tokens
+    for (pixel in pixelTokens + "0".repeat(32)) {
+      assertEquals(HttpStatusCode.OK, client.get("/o/$pixel.gif") { header("X-Forwarded-For", ip) }.status)
+    }
+    assertNotNull(assertNotNull(t.repo.findByAddress(addresses[1])).opened_at)
+
+    val secrets = listOf(ip) + addresses + tokens + pixelTokens
     assertTrue(logs.list.isNotEmpty())
     for (event in logs.list) {
       val texts = buildList {

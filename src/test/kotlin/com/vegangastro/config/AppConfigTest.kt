@@ -51,6 +51,17 @@ class AppConfigTest {
     assertFalse(config.trustForwardedHeaders)
     assertEquals(1, config.trustedProxyCount)
     assertEquals(emptySet(), config.extraJunkDomains)
+    assertFalse(config.readReceiptEnabled)
+  }
+
+  @Test
+  fun readReceiptIsEnabledOnlyExplicitly() {
+    assertTrue(AppConfig.fromEnv(validEnv + ("READ_RECEIPT_ENABLED" to "true")).readReceiptEnabled)
+    assertFalse(AppConfig.fromEnv(validEnv + ("READ_RECEIPT_ENABLED" to "false")).readReceiptEnabled)
+    assertEquals(
+      listOf("READ_RECEIPT_ENABLED must be true or false"),
+      problemsOf(validEnv + ("READ_RECEIPT_ENABLED" to "on")),
+    )
   }
 
   @Test
