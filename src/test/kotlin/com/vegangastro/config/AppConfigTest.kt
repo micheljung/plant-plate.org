@@ -52,6 +52,81 @@ class AppConfigTest {
     assertEquals(1, config.trustedProxyCount)
     assertEquals(emptySet(), config.extraJunkDomains)
     assertFalse(config.readReceiptEnabled)
+    assertNull(config.admin)
+    assertEquals(0, config.adminQueueReserve)
+    assertEquals("https://overpass-api.de/api/interpreter", config.overpassUrl)
+    assertEquals(300, config.discoveryMaxPlaces)
+  }
+
+  private val oidcEnv = mapOf(
+    "OIDC_ISSUER" to "https://id.vegan-gastro.com",
+    "OIDC_CLIENT_ID" to "vegan-gastro",
+    "OIDC_CLIENT_SECRET" to "oidc-s3cr3t",
+    "OIDC_ADMIN_GROUP" to "vegan-admins",
+  )
+
+  @Test
+  fun allFourOidcVariablesEnableAdmin() {
+    assertEquals(
+      AdminConfig("https://id.vegan-gastro.com", "vegan-gastro", "oidc-s3cr3t", "vegan-admins"),
+      AppConfig.fromEnv(validEnv + oidcEnv).admin,
+    )
+  }
+
+  @Test
+  fun aPartialOidcSetIsRejectedNamingTheMissingOnes() {
+    val problems = problemsOf(validEnv + oidcEnv - "OIDC_CLIENT_SECRET" - "OIDC_ADMIN_GROUP")
+    assertEquals(1, problems.size)
+    assertTrue(problems[0].contains("missing: OIDC_CLIENT_SECRET, OIDC_ADMIN_GROUP"), problems[0])
+  }
+
+  @Test
+  fun oidcIssuerMustBeHttps() {
+    assertEquals(
+      listOf("OIDC_ISSUER must be an https:// URL (http:// is allowed only for localhost)"),
+      problemsOf(validEnv + oidcEnv + ("OIDC_ISSUER" to "http://id.vegan-gastro.com")),
+    )
+  }
+
+  @Test
+  fun toStringMasksTheOidcClientSecret() {
+    val text = AppConfig.fromEnv(validEnv + oidcEnv).toString()
+    assertFalse(text.contains("oidc-s3cr3t"))
+    assertTrue(text.contains("clientSecret=***"))
+  }
+
+  @Test
+  fun adminQueueReserveMustBeANonNegativeIntegerWhetherOrNotAdminIsSet() {
+    for (env in listOf(validEnv, validEnv + oidcEnv)) {
+      assertEquals(listOf("ADMIN_QUEUE_RESERVE must be an integer >= 0"), problemsOf(env + ("ADMIN_QUEUE_RESERVE" to "-1")))
+      assertEquals(listOf("ADMIN_QUEUE_RESERVE must be an integer >= 0"), problemsOf(env + ("ADMIN_QUEUE_RESERVE" to "x")))
+    }
+  }
+
+  @Test
+  fun reserveBelowTheQueueCapIsCheckedOnlyWithAdminSet() {
+    // Admin unset: the reserve is unused and never blocks boot, even above a small cap.
+    assertEquals(2, AppConfig.fromEnv(validEnv + ("DAILY_QUEUE_CAP" to "2")).dailyQueueCap)
+    assertEquals(5, AppConfig.fromEnv(validEnv + mapOf("DAILY_QUEUE_CAP" to "2", "ADMIN_QUEUE_RESERVE" to "5")).adminQueueReserve)
+    // Admin set: the reserve must stay below the cap.
+    assertEquals(
+      listOf("ADMIN_QUEUE_RESERVE (2) must be below DAILY_QUEUE_CAP (2); lower it"),
+      problemsOf(validEnv + oidcEnv + mapOf("DAILY_QUEUE_CAP" to "2", "ADMIN_QUEUE_RESERVE" to "2")),
+    )
+    assertEquals(1, AppConfig.fromEnv(validEnv + oidcEnv + mapOf("DAILY_QUEUE_CAP" to "2", "ADMIN_QUEUE_RESERVE" to "1")).adminQueueReserve)
+    assertEquals(0, AppConfig.fromEnv(validEnv + oidcEnv + ("DAILY_QUEUE_CAP" to "1")).adminQueueReserve)
+  }
+
+  @Test
+  fun discoverySettingsAreValidated() {
+    val config = AppConfig.fromEnv(validEnv + mapOf("OVERPASS_URL" to "https://overpass.example.org/api/interpreter/", "DISCOVERY_MAX_PLACES" to "50"))
+    assertEquals("https://overpass.example.org/api/interpreter", config.overpassUrl)
+    assertEquals(50, config.discoveryMaxPlaces)
+    assertEquals(
+      listOf("OVERPASS_URL must be an https:// URL (http:// is allowed only for localhost)"),
+      problemsOf(validEnv + ("OVERPASS_URL" to "http://overpass.example.org")),
+    )
+    assertEquals(listOf("DISCOVERY_MAX_PLACES must be an integer >= 1"), problemsOf(validEnv + ("DISCOVERY_MAX_PLACES" to "0")))
   }
 
   @Test

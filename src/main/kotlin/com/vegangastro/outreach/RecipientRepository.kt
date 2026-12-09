@@ -120,24 +120,7 @@ class RecipientRepository(
     }
   }
 
-  private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { retryOnBusy(block) }
-
-  /** busy_timeout covers ordinary lock waits; BUSY/BUSY_SNAPSHOT/LOCKED get up to [MAX_TRIES] tries. */
-  private suspend fun <T> retryOnBusy(block: () -> T): T {
-    var tries = 0
-    while (true) {
-      db.ensureOpen()
-      try {
-        return block()
-      } catch (e: SQLException) {
-        if (!isBusy(e)) throw e
-        tries++
-        if (tries >= MAX_TRIES) throw DatabaseBusyException(e)
-        onBusyRetry(tries)
-        delay(Random.nextLong(10, 51))
-      }
-    }
-  }
+  private suspend fun <T> io(block: () -> T): T = db.io(onBusyRetry, block)
 
   private fun newUploadToken(): String {
     val bytes = ByteArray(16).also(random::nextBytes)
@@ -148,16 +131,41 @@ class RecipientRepository(
   private fun newPixelToken(): String = HexFormat.of().formatHex(ByteArray(16).also(random::nextBytes))
 
   companion object {
-    private const val MAX_TRIES = 5
-    private const val SQLITE_BUSY = 5
-    private const val SQLITE_LOCKED = 6
     private val random = SecureRandom()
 
     fun utcDayStart(epochMillis: Long): Long =
       LocalDate.ofInstant(Instant.ofEpochMilli(epochMillis), ZoneOffset.UTC)
         .atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-
-    /** sqlite-jdbc puts the extended result code in [SQLException.getErrorCode]; the low byte is the primary code. */
-    private fun isBusy(e: SQLException): Boolean = (e.errorCode and 0xff) in setOf(SQLITE_BUSY, SQLITE_LOCKED)
   }
 }
+
+private const val MAX_TRIES = 5
+private const val SQLITE_BUSY = 5
+private const val SQLITE_LOCKED = 6
+
+/**
+ * Runs one statement on [Dispatchers.IO]; shared by every repository. busy_timeout covers ordinary
+ * lock waits; BUSY/BUSY_SNAPSHOT/LOCKED get up to [MAX_TRIES] tries, then [DatabaseBusyException].
+ * [onBusyRetry] is called with the failed try number (1-based) before each retry.
+ */
+internal suspend fun <T> Database.io(onBusyRetry: (Int) -> Unit = {}, block: () -> T): T =
+  withContext(Dispatchers.IO) { retryOnBusy(onBusyRetry, block) }
+
+private suspend fun <T> Database.retryOnBusy(onBusyRetry: (Int) -> Unit, block: () -> T): T {
+  var tries = 0
+  while (true) {
+    ensureOpen()
+    try {
+      return block()
+    } catch (e: SQLException) {
+      if (!isBusy(e)) throw e
+      tries++
+      if (tries >= MAX_TRIES) throw DatabaseBusyException(e)
+      onBusyRetry(tries)
+      delay(Random.nextLong(10, 51))
+    }
+  }
+}
+
+/** sqlite-jdbc puts the extended result code in [SQLException.getErrorCode]; the low byte is the primary code. */
+private fun isBusy(e: SQLException): Boolean = (e.errorCode and 0xff) in setOf(SQLITE_BUSY, SQLITE_LOCKED)

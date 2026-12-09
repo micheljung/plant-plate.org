@@ -5,6 +5,8 @@ val prometeusVersion = "1.15.7"
 val kotlinxHtmlVersion = "0.11.0"
 val sqldelightVersion = "2.4.1"
 val angusMailVersion = "2.0.5"
+val okhttpVersion = "5.5.1"
+val kotlinxSerializationVersion = "1.13.0"
 
 plugins {
   application
@@ -52,8 +54,11 @@ dependencies {
   implementation("app.cash.sqldelight:sqlite-driver:$sqldelightVersion")
   implementation("org.eclipse.angus:angus-mail:$angusMailVersion")
   implementation("ch.qos.logback:logback-classic:$logbackVersion")
+  implementation("com.squareup.okhttp3:okhttp:$okhttpVersion")
+  implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:$kotlinxSerializationVersion")
   testImplementation("io.ktor:ktor-server-test-host-jvm:$ktorVersion")
   testImplementation("org.jetbrains.kotlin:kotlin-test-junit:$kotlinVersion")
+  testImplementation("com.squareup.okhttp3:mockwebserver3:$okhttpVersion")
 }
 
 tasks.register<JavaExec>("inspectDb") {
