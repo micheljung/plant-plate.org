@@ -1,5 +1,6 @@
 -- All times are epoch millis UTC. Every statement is IF NOT EXISTS so that Schema.create is
--- re-runnable on a partly created file (see Database.open).
+-- re-runnable on a partly created file (see Database.open). pixel_token and opened_at were added
+-- in schema v2 by ALTER TABLE, so they are nullable and stay the last columns.
 CREATE TABLE IF NOT EXISTS recipient (
   id INTEGER PRIMARY KEY,
   address TEXT NOT NULL UNIQUE,
@@ -11,7 +12,9 @@ CREATE TABLE IF NOT EXISTS recipient (
   next_attempt_at INTEGER NOT NULL,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
-  sent_at INTEGER
+  sent_at INTEGER,
+  pixel_token TEXT,
+  opened_at INTEGER
 );
 
 CREATE INDEX IF NOT EXISTS recipient_status_next_attempt ON recipient(status, next_attempt_at);
@@ -20,11 +23,13 @@ CREATE INDEX IF NOT EXISTS recipient_created_at ON recipient(created_at);
 
 CREATE INDEX IF NOT EXISTS recipient_updated_at ON recipient(updated_at);
 
+CREATE UNIQUE INDEX IF NOT EXISTS recipient_pixel_token ON recipient(pixel_token);
+
 -- Atomic dedupe + daily queue cap: the count subquery and the insert are one write statement.
 -- Returns 1 on insert, 0 on conflict or when the cap is reached.
 insertIfAllowed:
-INSERT INTO recipient (address, language, upload_token, status, attempts, next_attempt_at, created_at, updated_at)
-SELECT :address, :language, :token, 'queued', 0, :now, :now, :now
+INSERT INTO recipient (address, language, upload_token, pixel_token, status, attempts, next_attempt_at, created_at, updated_at)
+SELECT :address, :language, :token, :pixelToken, 'queued', 0, :now, :now, :now
 WHERE (SELECT count(*) FROM recipient WHERE created_at >= :dayStart) < :queueCap
 ON CONFLICT(address) DO NOTHING;
 
@@ -80,3 +85,9 @@ WHERE id = :id AND status IN ('queued','sending');
 failInterrupted:
 UPDATE recipient SET status = 'failed', failure_kind = 'interrupted', updated_at = :now
 WHERE status = 'sending';
+
+-- First load of the read-receipt pixel. Leaves updated_at alone: countSendCapSince counts sent
+-- rows by updated_at, so an open must not move a row into today's send cap.
+markOpened:
+UPDATE recipient SET opened_at = :now
+WHERE pixel_token = :token AND opened_at IS NULL;

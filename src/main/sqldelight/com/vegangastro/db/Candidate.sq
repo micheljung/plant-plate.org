@@ -1,0 +1,49 @@
+-- A place found by discovery. Candidates never enter the queue themselves: approval goes through
+-- recipient.insertIfAllowed, so the recipient table stays the only dedupe registry. All times are
+-- epoch millis UTC; scraped_at stays NULL until the website was scraped.
+CREATE TABLE IF NOT EXISTS candidate (
+  id INTEGER PRIMARY KEY,
+  job_id INTEGER NOT NULL REFERENCES search_job(id),
+  osm_id TEXT NOT NULL UNIQUE,
+  name TEXT,
+  website TEXT,
+  address TEXT,
+  language TEXT NOT NULL CHECK (language IN ('de','en')),
+  looks_safe INTEGER NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('pending','approved','duplicate','ignored')),
+  scraped_at INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS candidate_job ON candidate(job_id, id);
+
+-- Dedupe across jobs by OSM id. Returns 1 on insert, 0 if the place is already known.
+insertCandidate:
+INSERT INTO candidate (job_id, osm_id, name, website, address, language, looks_safe, status, created_at, updated_at)
+VALUES (:jobId, :osmId, :name, :website, :address, :language, :looksSafe, 'pending', :now, :now)
+ON CONFLICT(osm_id) DO NOTHING;
+
+setScrapeResult:
+UPDATE candidate
+SET address = :address, language = :language, looks_safe = :looksSafe, scraped_at = :now, updated_at = :now
+WHERE id = :id AND status = 'pending';
+
+-- in_registry: the address is already in the recipient table (queued or contacted).
+listByJob:
+SELECT candidate.*, recipient.id IS NOT NULL AS in_registry
+FROM candidate
+LEFT JOIN recipient ON recipient.address = candidate.address
+WHERE candidate.job_id = :jobId
+ORDER BY candidate.id;
+
+findCandidate:
+SELECT * FROM candidate WHERE id = ?;
+
+editCandidate:
+UPDATE candidate SET address = :address, language = :language, updated_at = :now
+WHERE id = :id AND status = 'pending';
+
+setStatus:
+UPDATE candidate SET status = :status, updated_at = :now
+WHERE id = :id AND status = 'pending';

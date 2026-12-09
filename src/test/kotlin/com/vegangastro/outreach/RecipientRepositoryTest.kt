@@ -71,6 +71,56 @@ class RecipientRepositoryTest {
   }
 
   @Test
+  fun pixelTokensAreDistinctLowercaseHex() = runBlocking<Unit> {
+    val repo = repo()
+    val tokens = (1..20).map { i ->
+      repo.submit("r$i@restaurant.ch", "de")
+      assertNotNull(assertNotNull(repo.findByAddress("r$i@restaurant.ch")).pixel_token)
+    }
+    tokens.forEach { assertTrue(Regex("^[0-9a-f]{32}$").matches(it), it) }
+    assertEquals(tokens.size, tokens.toSet().size)
+  }
+
+  @Test
+  fun markOpenedSetsOpenedAtOnceAndLeavesUpdatedAtAndSendCapAlone() = runBlocking<Unit> {
+    val repo = repo()
+    repo.submit("info@restaurant.ch", "de")
+    val id = repo.idOf("info@restaurant.ch")
+    assertTrue(repo.claim(id))
+    assertTrue(repo.markSent(id))
+    val sent = assertNotNull(repo.findByAddress("info@restaurant.ch"))
+    assertNull(sent.opened_at)
+
+    // The next UTC day: the open must not move the row into that day's send cap.
+    clock.now = Instant.parse("2026-12-09T08:00:00Z")
+    val dayStart = RecipientRepository.utcDayStart(clock.millis())
+    assertEquals(0L, repo.countSendCapSince(dayStart))
+    assertTrue(repo.markOpened(assertNotNull(sent.pixel_token)))
+    val opened = assertNotNull(repo.findByAddress("info@restaurant.ch"))
+    assertEquals(clock.millis(), opened.opened_at)
+    assertEquals(sent.updated_at, opened.updated_at)
+    assertEquals("sent", opened.status)
+    assertEquals(0L, repo.countSendCapSince(dayStart))
+
+    // A repeat or unknown token changes nothing.
+    clock.advance(Duration.ofHours(1))
+    assertFalse(repo.markOpened(assertNotNull(sent.pixel_token)))
+    assertFalse(repo.markOpened("0".repeat(32)))
+    assertEquals(opened, repo.findByAddress("info@restaurant.ch"))
+  }
+
+  @Test
+  fun submitWithALowerCapStopsEarlyWhileTheDefaultCapStillQueues() = runBlocking<Unit> {
+    val repo = repo(queueCap = 3)
+    assertEquals(SubmitResult.Queued, repo.submit("a@restaurant.ch", "de", cap = 2))
+    assertEquals(SubmitResult.Queued, repo.submit("b@restaurant.ch", "de", cap = 2))
+    assertEquals(SubmitResult.QueueCapReached, repo.submit("c@restaurant.ch", "de", cap = 2))
+    assertEquals(SubmitResult.AlreadyContacted, repo.submit("a@restaurant.ch", "de", cap = 2))
+    assertEquals(SubmitResult.Queued, repo.submit("c@restaurant.ch", "de"))
+    assertEquals(SubmitResult.QueueCapReached, repo.submit("d@restaurant.ch", "de"))
+  }
+
+  @Test
   fun twoInstances() = runBlocking<Unit> {
     val repos = listOf(repo(openDb()), repo(openDb()))
     val start = CountDownLatch(1)
@@ -278,7 +328,7 @@ class RecipientRepositoryTest {
     assertEquals("queued", row.status)
     assertEquals("en", row.language)
     assertEquals(SubmitResult.AlreadyContacted, reopened.submit("info@restaurant.ch", "de"))
-    assertEquals(1L, userVersion())
+    assertEquals(2L, userVersion())
   }
 
   @Test
@@ -286,7 +336,14 @@ class RecipientRepositoryTest {
     val first = openDb()
     repo(first).submit("info@restaurant.ch", "de")
     first.close()
-    val expected = setOf("recipient_status_next_attempt", "recipient_created_at", "recipient_updated_at")
+    val expected = setOf(
+      "recipient_status_next_attempt",
+      "recipient_created_at",
+      "recipient_updated_at",
+      "recipient_pixel_token",
+      "search_job_status",
+      "candidate_job",
+    )
     assertEquals(expected, indexNames())
 
     // Simulate a crash after CREATE TABLE: only the table exists and user_version was never set.
@@ -300,7 +357,7 @@ class RecipientRepositoryTest {
 
     val reopened = repo(openDb())
     assertEquals(expected, indexNames())
-    assertEquals(1L, userVersion())
+    assertEquals(2L, userVersion())
     assertNotNull(reopened.findByAddress("info@restaurant.ch"))
   }
 

@@ -1,0 +1,54 @@
+-- A discovery search started by an admin. All times are epoch millis UTC.
+CREATE TABLE IF NOT EXISTS search_job (
+  id INTEGER PRIMARY KEY,
+  country TEXT NOT NULL CHECK (country IN ('CH','DE')),
+  city TEXT NOT NULL,
+  region TEXT,
+  status TEXT NOT NULL CHECK (status IN ('queued','running','done','failed')),
+  message TEXT,
+  places_found INTEGER NOT NULL DEFAULT 0,
+  scraped INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS search_job_status ON search_job(status, id);
+
+insertJob:
+INSERT INTO search_job (country, city, region, status, created_at, updated_at)
+VALUES (:country, :city, :region, 'queued', :now, :now)
+RETURNING id;
+
+selectNextQueued:
+SELECT * FROM search_job WHERE status = 'queued' ORDER BY id LIMIT 1;
+
+claimJob:
+UPDATE search_job SET status = 'running', updated_at = :now
+WHERE id = :id AND status = 'queued';
+
+setPlacesFound:
+UPDATE search_job SET places_found = :placesFound, updated_at = :now
+WHERE id = :id AND status = 'running';
+
+incrementScraped:
+UPDATE search_job SET scraped = scraped + 1, updated_at = :now
+WHERE id = :id AND status = 'running';
+
+finishJob:
+UPDATE search_job SET status = 'done', updated_at = :now
+WHERE id = :id AND status = 'running';
+
+failJob:
+UPDATE search_job SET status = 'failed', message = :message, updated_at = :now
+WHERE id = :id AND status = 'running';
+
+-- Startup: a job that was running when the process stopped is not resumed.
+failRunningJobs:
+UPDATE search_job SET status = 'failed', message = :message, updated_at = :now
+WHERE status = 'running';
+
+listJobs:
+SELECT * FROM search_job ORDER BY id DESC LIMIT :limit;
+
+findJob:
+SELECT * FROM search_job WHERE id = ?;

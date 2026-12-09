@@ -20,6 +20,7 @@ class InsertIfAllowedSpikeTest {
       address = address,
       language = "de",
       token = token,
+      pixelToken = "p-$token",
       now = now,
       dayStart = 0L,
       queueCap = queueCap,
