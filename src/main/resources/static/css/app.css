@@ -1,0 +1,21 @@
+/* App styles on top of the vendored Bootstrap. App class names never match a Bootstrap selector
+   (StaticAssetsTest); new ones use the vg- prefix. */
+
+/* The admin CSP (img-src 'self') blocks Bootstrap's inline (data URI) caret, so the select uses this file. */
+.form-select {
+  --bs-form-select-bg-img: url("/static/img/select-caret.svg");
+}
+
+/* Landing-page mail preview (outreach/template/TemplateRenderer.kt), framed as a Bootstrap card. */
+.mail-preview h2 {
+  font-size: 1.25rem;
+}
+
+.mail-preview .token {
+  font-family: var(--bs-font-monospace);
+  overflow-wrap: anywhere;
+}
+
+.mail-preview p:last-child {
+  margin-bottom: 0;
+}
