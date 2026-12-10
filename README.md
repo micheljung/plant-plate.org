@@ -10,7 +10,9 @@ there are no follow-ups.
 - Built: submit form, queue and sending worker, admin discovery through OSM/Overpass with manual
   review, DE/EN outreach template, health and Prometheus metrics, Docker image.
 - Not built: the upload endpoint behind `{{Upload-URL}}`, the public directory, bounce processing.
-- Placeholders: `/impressum`, `/privacy` and the tips pages `/tips/de`, `/tips/en`.
+- Tips: `/tips/en` carries the English tips article; `/tips/de` is a placeholder until the German
+  copy is supplied.
+- Placeholders: `/impressum`, `/privacy`.
 - Sending is off by default (`SENDING_ENABLED=false`); submissions are queued and never sent.
 - The read receipt (a first-open pixel) is opt-in (`READ_RECEIPT_ENABLED`, off by default).
 
@@ -146,7 +148,8 @@ Operations are in [docs/RUNBOOK.md](docs/RUNBOOK.md):
 ## History
 
 The unmerged `draft` branch (Preact/WebSocket frontend, Google Maps) was replaced by this
-server-rendered app. Its English tips article and a "reacted" counter were not carried over.
+server-rendered app. Its English tips article was ported as text to `/tips/en`; its "reacted" counter was not carried
+over.
 
 ## License
 

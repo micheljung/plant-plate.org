@@ -8,7 +8,8 @@ import kotlinx.html.*
 
 /**
  * `/tips/de` and `/tips/en`: the pages `{{Website-URL}}` links to when `WEBSITE_URL` is unset.
- * The final copy is supplied by the site owner; until then a marked placeholder.
+ * The English page carries the tips article; the German copy is supplied by the site owner and is
+ * a marked placeholder until then.
  */
 fun Application.configureTips() {
   routing {
@@ -32,16 +33,110 @@ private fun HTML.germanTipsPage() = page("Ideen für eine pflanzliche Speisekart
   p { a(href = "/tips/en", classes = "btn btn-outline-secondary btn-sm") { +"English" } }
 }
 
-private fun HTML.englishTipsPage() = page("Ideas for a plant-based menu", "en") {
-  h1 { +"Ideas for a plant-based menu" }
-  p(classes = "vg-placeholder alert alert-warning") {
-    strong { +"PLATZHALTER / PLACEHOLDER: " }
-    +"The final tips will follow."
-  }
-  ul(classes = "list-group mb-3") {
-    li(classes = "list-group-item") { +"Offer an existing dish in a plant-based version, for example with pulses instead of meat." }
-    li(classes = "list-group-item") { +"Mark plant-based dishes clearly on the menu." }
-    li(classes = "list-group-item") { +"Keep a plant-based milk for coffee." }
+private const val ENGLISH_TIPS_TITLE = "7 Essential Tips for Adding Vegan and Vegetarian Options to Your Menu"
+
+/** The English article, ported as text from the earlier draft site (no fonts, images or links of its own). */
+private fun HTML.englishTipsPage() = page(ENGLISH_TIPS_TITLE, "en") {
+  article(classes = "mb-4") {
+    h1(classes = "mb-4") { +ENGLISH_TIPS_TITLE }
+
+    h2(classes = "h3 mt-4") { +"The Benefits of Adding Vegan Dishes to Your Menu" }
+    p {
+      +"It takes "
+      strong { +"just one person" }
+      +" seeking a plant-based meal in a family or group to "
+      strong { +"influence the entire party's choice" }
+      +(" of where to eat. With both vegans and non-vegans fueling the demand for vegan dishes, you can capture " +
+        "these customers with even just a few vegan menu items.")
+    }
+    p {
+      +("Customers will perceive you as a more inclusive restaurant when you offer these options. You'll also appeal " +
+        "to a broader market: vegans, vegetarians, flexitarians, as well as environmentally and health conscious consumers.")
+    }
+    p {
+      +("And because the vegan community is tight-knit and appreciative of restaurants that cater to them, they'll " +
+        "likely tell their friends, which will lead to powerful, free word-of-mouth marketing for your restaurant.")
+    }
+    p {
+      +("By clearly marking plant-based options on your menu, people won't have to take up your time asking questions, " +
+        "and they don't have to go elsewhere.")
+    }
+
+    tip("#1: Make Sure Your Vegan Dishes Are Appealing") {
+      p {
+        +("Many restaurateurs say that they offer vegan options. But upon arriving, customers find the options are " +
+          "actually limited to a few bland side salads.")
+      }
+      p { +"Chances are, diners won't be rushing back for that, and restaurant owners can misinterpret the results as a lack of demand." }
+      p {
+        +("Take just a little more time to research and brainstorm what dishes you want to add to your menu. The options " +
+          "at your disposal really are limitless – from vegan macaroni and cheese and black bean veggie burgers, to vegan " +
+          "lentil soup and even delicious vegan ice cream.")
+      }
+      p {
+        +("A lack of variety is also a common mistake that many restaurateurs make. Include several types of dishes " +
+          "across your starters, mains, and desserts.")
+      }
+    }
+    tip("#2: Pick Menu Items to Fit Your Brand") {
+      p {
+        +("Any menu items you add need to match your brand and overall restaurant concept. Customers looking for vegan " +
+          "options will be looking for a similar, if not the same, experience as other diners. For example, if you run " +
+          "a burger joint with unconventional combinations, it makes perfect sense to include a vegan burger option with " +
+          "similar toppings or creative twists as your meat options.")
+      }
+      p { +"To ensure the dishes you produce align with your brand, work closely with your chef while brainstorming." }
+    }
+    tip("#3: Update Your Online and Offline Menus") {
+      p {
+        +("Once you’ve chosen your menu items, don’t forget to update your menus – both online and offline – and your " +
+          "menu management system with these new options. These updates ensure your customers actually know what’s on " +
+          "the menu and that you capture the right sales data for your business.")
+      }
+    }
+    tip("#4: Highlight Your New Menu Items") {
+      p {
+        +("While you’re updating your menu with the mouth-watering new additions, add a way to indicate which dishes " +
+          "are vegan. Whether you have vegan dishes in their own section on the menu, or with a symbol next to them " +
+          "indicating they’re vegan, it will show your vegan diners you’ve thought of them every step of the way!")
+      }
+    }
+    tip("#5: Update Your Menu For Cross-Selling") {
+      p {
+        +("Have you noticed that certain items on a menu often work well together? And that grouping these items " +
+          "together encourages diners to purchase these dishes?")
+      }
+      p { +"When adding your vegan dishes to your menu, make sure you pair them with complementary dishes to boost profits." }
+      p { +"For example, a Portobello burger pairs perfectly with a light earthy Pinot Noir." }
+    }
+    tip("#6: Train Your Staff") {
+      p {
+        +("Diners will likely have several questions about vegan dishes, like what ingredients are used or protein " +
+          "options available. Make sure you provide employees with proper menu training so they can answer these " +
+          "questions without having to check with the kitchen.")
+      }
+      p {
+        +("Some training ideas include having taste tests so that servers know exactly what the vegan dishes taste " +
+          "like, and even introducing quiz nights where you ask questions about the dishes and give employees rewards " +
+          "for getting it right.")
+      }
+      p { +"This training will improve the servers’ menu knowledge, helping them cross and upsell." }
+      p { +"And we all know what that means: an increase in the average restaurant check size at your restaurant." }
+    }
+    tip("#7: Spread the Word") {
+      p {
+        +("Finally, after putting in all the work – from selecting appealing items that match your brand to training " +
+          "your employees – let your customers know about the changes.")
+      }
+      p { +"A great way to spread the word is through your restaurant’s social media. Release images of the new dishes on Instagram." }
+    }
   }
   p { a(href = "/tips/de", classes = "btn btn-outline-secondary btn-sm") { +"Deutsch" } }
+}
+
+private fun FlowContent.tip(heading: String, body: FlowContent.() -> Unit) {
+  section(classes = "mt-4") {
+    h2(classes = "h4") { +heading }
+    body()
+  }
 }

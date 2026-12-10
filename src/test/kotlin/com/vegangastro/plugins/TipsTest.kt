@@ -13,7 +13,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** AC 14: the tips pages `{{Website-URL}}` links to when `WEBSITE_URL` is unset. */
+/** AC 14: the tips pages `{{Website-URL}}` links to when `WEBSITE_URL` is unset (German still a placeholder). */
 class TipsTest {
   private val t = TestModule()
 
@@ -21,7 +21,7 @@ class TipsTest {
   fun tearDown() = t.close()
 
   @Test
-  fun tipsPagesAreSelfContainedPlaceholdersInTheirLanguage() = testApplication {
+  fun tipsPagesAreSelfContainedInTheirLanguage() = testApplication {
     install(t)
     for (language in listOf("de", "en")) {
       val response = client.get("/tips/$language")
@@ -29,7 +29,8 @@ class TipsTest {
       assertNull(response.headers[HttpHeaders.SetCookie], language)
       val body = response.bodyAsText()
       assertTrue("<html lang=\"$language\">" in body, language)
-      assertTrue("PLATZHALTER / PLACEHOLDER" in body, language)
+      // The German copy is still to come; the English page carries the article.
+      assertEquals(language == "de", "PLATZHALTER / PLACEHOLDER" in body, language)
       assertTrue("href=\"/privacy\"" in body, language)
       for (external in listOf("<script", "src=\"http")) assertFalse(external in body, "$language: $external")
       // Only the app's own /static/ stylesheets may be linked.
@@ -38,6 +39,18 @@ class TipsTest {
         assertFalse("href=\"//" in link || "href=\"http" in link.lowercase(), "$language: $link")
       }
     }
+  }
+
+  @Test
+  fun englishTipsPageCarriesTheArticle() = testApplication {
+    install(t)
+    val body = client.get("/tips/en").bodyAsText()
+    assertTrue("<title>7 Essential Tips for Adding Vegan and Vegetarian Options to Your Menu</title>" in body)
+    assertTrue(Regex("<h1\\b[^>]*>7 Essential Tips for Adding Vegan and Vegetarian Options to Your Menu</h1>").containsMatchIn(body))
+    assertTrue("The Benefits of Adding Vegan Dishes to Your Menu" in body)
+    val tips = Regex(">#(\\d): [^<]+</h2>").findAll(body).map { it.groupValues[1] }.toList()
+    assertEquals((1..7).map { it.toString() }, tips)
+    assertFalse("<a href=\"http" in body, "no external links")
   }
 
   @Test
