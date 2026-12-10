@@ -14,6 +14,8 @@ import com.vegangastro.discovery.DiscoveryRepository
 import com.vegangastro.discovery.DiscoveryWorker
 import com.vegangastro.discovery.PlaceName
 import com.vegangastro.discovery.ReviewHeuristic
+import com.vegangastro.i18n.UiLang
+import com.vegangastro.i18n.uiLang
 import com.vegangastro.outreach.AddressCheck
 import com.vegangastro.outreach.EmailAddress
 import com.vegangastro.outreach.RecipientRepository
@@ -74,38 +76,42 @@ fun Route.configureAdminReview(
   }
 
   get {
+    val ui = call.uiLang()
     val jobs = discovery.listJobs(JOB_LIST_LIMIT)
     val room = room()
     val opened = if (config.readReceiptEnabled) recipients.countOpened() else null
-    call.respondHtml { dashboardPage(call.adminSession, room, jobs, opened) }
+    call.respondHtml { dashboardPage(ui, call.adminSession, room, jobs, opened) }
   }
 
   post("/jobs") {
+    val ui = call.uiLang()
     val form = call.adminForm
     val country = Country.fromIso(form["country"])
-      ?: return@post call.respondHtml(HttpStatusCode.BadRequest) { invalidSearchPage(call.adminSession, "Land / Country") }
+      ?: return@post call.respondHtml(HttpStatusCode.BadRequest) { invalidSearchPage(ui, call.adminSession, ui.t(de = "Land", en = "Country")) }
     val city = PlaceName.normalize(form["city"])
-      ?: return@post call.respondHtml(HttpStatusCode.BadRequest) { invalidSearchPage(call.adminSession, "Ort / City") }
+      ?: return@post call.respondHtml(HttpStatusCode.BadRequest) { invalidSearchPage(ui, call.adminSession, ui.t(de = "Ort", en = "City")) }
     val rawRegion = form["region"]?.takeIf { it.isNotBlank() }
     val region = rawRegion?.let {
-      PlaceName.normalize(it) ?: return@post call.respondHtml(HttpStatusCode.BadRequest) { invalidSearchPage(call.adminSession, "Region") }
+      PlaceName.normalize(it) ?: return@post call.respondHtml(HttpStatusCode.BadRequest) { invalidSearchPage(ui, call.adminSession, "Region") }
     }
     val id = discovery.insertJob(country, city, region)
     worker.nudge()
-    call.seeOther("/admin/jobs/$id")
+    call.seeOther(ui, "/admin/jobs/$id")
   }
 
   get("/jobs/{id}") {
+    val ui = call.uiLang()
     val job = call.parameters["id"]?.toLongOrNull()?.let { discovery.findJob(it) }
-      ?: return@get call.respondHtml(HttpStatusCode.NotFound) { notFoundPage(call.adminSession) }
+      ?: return@get call.respondHtml(HttpStatusCode.NotFound) { notFoundPage(ui, call.adminSession) }
     val candidates = discovery.listByJob(job.id)
     val room = room()
-    call.respondHtml { jobPage(call.adminSession, room, job, candidates) }
+    call.respondHtml { jobPage(ui, call.adminSession, room, job, candidates) }
   }
 
   post("/jobs/{id}/approve-safe") {
+    val ui = call.uiLang()
     val job = call.parameters["id"]?.toLongOrNull()?.let { discovery.findJob(it) }
-      ?: return@post call.respondHtml(HttpStatusCode.NotFound) { notFoundPage(call.adminSession) }
+      ?: return@post call.respondHtml(HttpStatusCode.NotFound) { notFoundPage(ui, call.adminSession) }
     // Only the ids rendered on the page, each re-checked: same job, safe, pending, with an address.
     val ids = call.adminForm.getAll("id").orEmpty().mapNotNull { it.toLongOrNull() }.distinct()
     val counts = BulkCounts()
@@ -129,52 +135,55 @@ fun Route.configureAdminReview(
       }
     }
     val room = room()
-    call.respondHtml { bulkResultPage(call.adminSession, room, job, counts) }
+    call.respondHtml { bulkResultPage(ui, call.adminSession, room, job, counts) }
   }
 
   route("/candidates/{id}") {
     post("/approve") {
+      val ui = call.uiLang()
       val candidate = call.parameters["id"]?.toLongOrNull()?.let { discovery.findCandidate(it) }
-        ?: return@post call.respondHtml(HttpStatusCode.NotFound) { notFoundPage(call.adminSession) }
+        ?: return@post call.respondHtml(HttpStatusCode.NotFound) { notFoundPage(ui, call.adminSession) }
       val address = candidate.address
-        ?: return@post call.respondHtml(HttpStatusCode.BadRequest) { noAddressPage(call.adminSession, candidate.job_id) }
+        ?: return@post call.respondHtml(HttpStatusCode.BadRequest) { noAddressPage(ui, call.adminSession, candidate.job_id) }
       // An ignored candidate stays ignored; any other status goes to the registry, which decides.
       val result = if (candidate.status == "ignored") null else approve(candidate, address)
       val room = room()
       val status = if (result == null) HttpStatusCode.Conflict else HttpStatusCode.OK
-      call.respondHtml(status) { approveResultPage(call.adminSession, room, candidate, result) }
+      call.respondHtml(status) { approveResultPage(ui, call.adminSession, room, candidate, result) }
     }
 
     post("/ignore") {
+      val ui = call.uiLang()
       val candidate = call.parameters["id"]?.toLongOrNull()?.let { discovery.findCandidate(it) }
-        ?: return@post call.respondHtml(HttpStatusCode.NotFound) { notFoundPage(call.adminSession) }
+        ?: return@post call.respondHtml(HttpStatusCode.NotFound) { notFoundPage(ui, call.adminSession) }
       if (!discovery.setStatus(candidate.id, "ignored")) {
-        return@post call.respondHtml(HttpStatusCode.Conflict) { notPendingPage(call.adminSession, candidate.job_id) }
+        return@post call.respondHtml(HttpStatusCode.Conflict) { notPendingPage(ui, call.adminSession, candidate.job_id) }
       }
-      call.seeOther("/admin/jobs/${candidate.job_id}")
+      call.seeOther(ui, "/admin/jobs/${candidate.job_id}")
     }
 
     post("/edit") {
+      val ui = call.uiLang()
       val candidate = call.parameters["id"]?.toLongOrNull()?.let { discovery.findCandidate(it) }
-        ?: return@post call.respondHtml(HttpStatusCode.NotFound) { notFoundPage(call.adminSession) }
+        ?: return@post call.respondHtml(HttpStatusCode.NotFound) { notFoundPage(ui, call.adminSession) }
       val form = call.adminForm
       val check = EmailAddress.normalize(form["address"], config.extraJunkDomains)
       val language = form["language"]?.takeIf { it in mailLanguages }
       if (check !is AddressCheck.Valid || language == null) {
-        return@post call.respondHtml(HttpStatusCode.BadRequest) { invalidEditPage(call.adminSession, candidate.job_id) }
+        return@post call.respondHtml(HttpStatusCode.BadRequest) { invalidEditPage(ui, call.adminSession, candidate.job_id) }
       }
       val looksSafe = ReviewHeuristic.looksSafe(check.address, candidate.website)
       if (!discovery.editCandidate(candidate.id, check.address, language, looksSafe)) {
-        return@post call.respondHtml(HttpStatusCode.Conflict) { notPendingPage(call.adminSession, candidate.job_id) }
+        return@post call.respondHtml(HttpStatusCode.Conflict) { notPendingPage(ui, call.adminSession, candidate.job_id) }
       }
-      call.seeOther("/admin/jobs/${candidate.job_id}")
+      call.seeOther(ui, "/admin/jobs/${candidate.job_id}")
     }
   }
 }
 
-/** POST-redirect-GET: the browser fetches [path] with GET. */
-private suspend fun ApplicationCall.seeOther(path: String) {
-  response.header(HttpHeaders.Location, path)
+/** POST-redirect-GET: the browser fetches [path] with GET (with `?lang=` when chosen explicitly). */
+private suspend fun ApplicationCall.seeOther(ui: UiLang, path: String) {
+  response.header(HttpHeaders.Location, ui.href(path))
   respond(HttpStatusCode.SeeOther)
 }
 
@@ -188,19 +197,23 @@ private class BulkCounts {
   var skipped = 0
 }
 
-private fun FlowContent.roomLine(room: Room) {
+private fun FlowContent.roomLine(ui: UiLang, room: Room) {
   p(classes = "alert alert-info") {
     id = "room"
-    strong { +"Heute noch ${room.left} Freigaben möglich / ${room.left} approvals left today" }
-    +" (Tageslimit / daily limit ${room.cap}, davon für Besucher reserviert / reserved for visitors ${room.reserve}). "
-    +"Freigaben und Besucher-Einreichungen belegen dieselben Plätze. / Approvals and visitor submissions use the same slots."
+    strong { +ui.t(de = "Heute noch ${room.left} Freigaben möglich", en = "${room.left} approvals left today") }
+    +ui.t(
+      de = " (Tageslimit ${room.cap}, davon für Besucher reserviert ${room.reserve}). " +
+        "Freigaben und Besucher-Einreichungen belegen dieselben Plätze.",
+      en = " (daily limit ${room.cap}, reserved for visitors ${room.reserve}). " +
+        "Approvals and visitor submissions use the same slots.",
+    )
   }
 }
 
 /** ODbL attribution, required wherever OSM data is shown. */
-private fun FlowContent.osmAttribution() {
+private fun FlowContent.osmAttribution(ui: UiLang) {
   p {
-    +"Daten von OpenStreetMap-Mitwirkenden / Data by OpenStreetMap contributors ("
+    +ui.t(de = "Daten von OpenStreetMap-Mitwirkenden (", en = "Data by OpenStreetMap contributors (")
     a(href = OSM_COPYRIGHT_URL) {
       rel = "noopener noreferrer"
       +"ODbL"
@@ -209,12 +222,20 @@ private fun FlowContent.osmAttribution() {
   }
 }
 
-private fun FlowContent.backToJob(jobId: Long) {
-  p { a(href = "/admin/jobs/$jobId", classes = "btn btn-outline-secondary") { +"Zurück zur Suche / Back to the search" } }
+private fun FlowContent.backToJob(ui: UiLang, jobId: Long) {
+  p {
+    a(href = ui.href("/admin/jobs/$jobId"), classes = "btn btn-outline-secondary") {
+      +ui.t(de = "Zurück zur Suche", en = "Back to the search")
+    }
+  }
 }
 
-private fun FlowContent.backToDashboard() {
-  p { a(href = "/admin", classes = "btn btn-outline-secondary") { +"Zurück zum Admin-Bereich / Back to the admin area" } }
+private fun FlowContent.backToDashboard(ui: UiLang) {
+  p {
+    a(href = ui.href("/admin"), classes = "btn btn-outline-secondary") {
+      +ui.t(de = "Zurück zum Admin-Bereich", en = "Back to the admin area")
+    }
+  }
 }
 
 private fun jobStatusBadge(status: String): String = when (status) {
@@ -232,158 +253,176 @@ private fun candidateStatusBadge(status: String): String = when (status) {
   else -> "text-bg-light"
 }
 
-private fun jobStatusText(status: String): String = when (status) {
-  "queued" -> "Wartet / Queued"
-  "running" -> "Läuft / Running"
-  "done" -> "Fertig / Done"
-  "failed" -> "Fehlgeschlagen / Failed"
+private fun jobStatusText(ui: UiLang, status: String): String = when (status) {
+  "queued" -> ui.t(de = "Wartet", en = "Queued")
+  "running" -> ui.t(de = "Läuft", en = "Running")
+  "done" -> ui.t(de = "Fertig", en = "Done")
+  "failed" -> ui.t(de = "Fehlgeschlagen", en = "Failed")
   else -> status
 }
 
-private fun candidateStatusText(status: String): String = when (status) {
-  "pending" -> "Offen / Pending"
-  "approved" -> "Freigegeben / Approved"
-  "duplicate" -> "Bereits kontaktiert oder vorgemerkt / Already contacted or queued"
-  "ignored" -> "Ignoriert / Ignored"
+private fun alreadyContactedText(ui: UiLang) = ui.t(de = "Bereits kontaktiert oder vorgemerkt", en = "Already contacted or queued")
+
+private fun candidateStatusText(ui: UiLang, status: String): String = when (status) {
+  "pending" -> ui.t(de = "Offen", en = "Pending")
+  "approved" -> ui.t(de = "Freigegeben", en = "Approved")
+  "duplicate" -> alreadyContactedText(ui)
+  "ignored" -> ui.t(de = "Ignoriert", en = "Ignored")
   else -> status
 }
 
 private fun isActive(job: Search_job): Boolean = job.status == "queued" || job.status == "running"
 
 /** [opened] is the read-receipt count, null (not shown) when `READ_RECEIPT_ENABLED` is off. */
-private fun HTML.dashboardPage(session: AdminSession, room: Room, jobs: List<Search_job>, opened: Long?) = page("Admin", navEnd = { adminNav(session) }) {
-  h1 { +"Admin" }
-  roomLine(room)
-  if (opened != null) {
-    p {
-      +"Geöffnete Mails / Opened mails: "
-      span(classes = "badge text-bg-secondary") {
-        id = "opened-count"
-        +opened.toString()
+private fun HTML.dashboardPage(ui: UiLang, session: AdminSession, room: Room, jobs: List<Search_job>, opened: Long?) =
+  page("Admin", ui, navEnd = { adminNav(session, ui) }) {
+    h1 { +"Admin" }
+    roomLine(ui, room)
+    if (opened != null) {
+      p {
+        +ui.t(de = "Geöffnete Mails: ", en = "Opened mails: ")
+        span(classes = "badge text-bg-secondary") {
+          id = "opened-count"
+          +opened.toString()
+        }
       }
     }
-  }
-  h2 { +"Neue Suche / New search" }
-  adminPostForm("/admin/jobs", session) {
-    div(classes = "row g-2 align-items-end mb-4") {
-      div(classes = "col-12 col-md-2") {
-        label(classes = "form-label w-100") {
-          +"Land / Country "
-          select(classes = "form-select") {
-            name = "country"
-            Country.entries.forEach { option { value = it.iso; +it.iso } }
+    h2 { +ui.t(de = "Neue Suche", en = "New search") }
+    adminPostForm(ui.href("/admin/jobs"), session) {
+      div(classes = "row g-2 align-items-end mb-4") {
+        div(classes = "col-12 col-md-2") {
+          label(classes = "form-label w-100") {
+            +ui.t(de = "Land ", en = "Country ")
+            select(classes = "form-select") {
+              name = "country"
+              Country.entries.forEach { option { value = it.iso; +it.iso } }
+            }
           }
         }
-      }
-      div(classes = "col-12 col-md") {
-        label(classes = "form-label w-100") {
-          +" Ort / City "
-          input(InputType.text, name = "city", classes = "form-control") {
-            required = true
-            maxLength = "80"
+        div(classes = "col-12 col-md") {
+          label(classes = "form-label w-100") {
+            +ui.t(de = " Ort ", en = " City ")
+            input(InputType.text, name = "city", classes = "form-control") {
+              required = true
+              maxLength = "80"
+            }
           }
         }
-      }
-      div(classes = "col-12 col-md") {
-        label(classes = "form-label w-100") {
-          +" Region (optional: Kanton oder Bundesland / canton or German state) "
-          input(InputType.text, name = "region", classes = "form-control") { maxLength = "80" }
+        div(classes = "col-12 col-md") {
+          label(classes = "form-label w-100") {
+            +ui.t(de = " Region (optional: Kanton oder Bundesland) ", en = " Region (optional: canton or German state) ")
+            input(InputType.text, name = "region", classes = "form-control") { maxLength = "80" }
+          }
         }
-      }
-      div(classes = "col-12 col-md-auto") {
-        button(type = ButtonType.submit, classes = "btn btn-primary w-100 mb-2") { +"Suchen / Search" }
+        div(classes = "col-12 col-md-auto") {
+          button(type = ButtonType.submit, classes = "btn btn-primary w-100 mb-2") { +ui.t(de = "Suchen", en = "Search") }
+        }
       }
     }
-  }
-  h2 { +"Suchen / Searches" }
-  if (jobs.isEmpty()) {
-    p { +"Noch keine Suche. / No search yet." }
-  } else {
-    p { +"Neu laden für den aktuellen Stand. / Reload for the current state." }
-    div(classes = "table-responsive") {
-      table(classes = "table table-sm table-striped table-hover align-middle") {
-        thead {
-          tr {
-            th(classes = "text-nowrap") { +"#" }
-            th(classes = "text-nowrap") { +"Land / Country" }
-            th(classes = "text-nowrap") { +"Ort / City" }
-            th(classes = "text-nowrap") { +"Region" }
-            th(classes = "text-nowrap") { +"Status" }
-            th(classes = "text-nowrap") { +"Gefunden / Found" }
-            th(classes = "text-nowrap") { +"Durchsucht / Scraped" }
-            th(classes = "text-nowrap") { +"Meldung / Message" }
-          }
-        }
-        tbody {
-          for (job in jobs) {
+    h2 { +ui.t(de = "Suchen", en = "Searches") }
+    if (jobs.isEmpty()) {
+      p { +ui.t(de = "Noch keine Suche.", en = "No search yet.") }
+    } else {
+      p { +ui.t(de = "Neu laden für den aktuellen Stand.", en = "Reload for the current state.") }
+      div(classes = "table-responsive") {
+        table(classes = "table table-sm table-striped table-hover align-middle") {
+          thead {
             tr {
-              td { a(href = "/admin/jobs/${job.id}") { +job.id.toString() } }
-              td { +job.country }
-              td { +job.city }
-              td { +(job.region ?: "") }
-              td { span(classes = "badge ${jobStatusBadge(job.status)}") { +jobStatusText(job.status) } }
-              td { +job.places_found.toString() }
-              td { +job.scraped.toString() }
-              td { +(job.message ?: "") }
+              th(classes = "text-nowrap") { +"#" }
+              th(classes = "text-nowrap") { +ui.t(de = "Land", en = "Country") }
+              th(classes = "text-nowrap") { +ui.t(de = "Ort", en = "City") }
+              th(classes = "text-nowrap") { +"Region" }
+              th(classes = "text-nowrap") { +"Status" }
+              th(classes = "text-nowrap") { +ui.t(de = "Gefunden", en = "Found") }
+              th(classes = "text-nowrap") { +ui.t(de = "Durchsucht", en = "Scraped") }
+              th(classes = "text-nowrap") { +ui.t(de = "Meldung", en = "Message") }
+            }
+          }
+          tbody {
+            for (job in jobs) {
+              tr {
+                td { a(href = ui.href("/admin/jobs/${job.id}")) { +job.id.toString() } }
+                td { +job.country }
+                td { +job.city }
+                td { +(job.region ?: "") }
+                td { span(classes = "badge ${jobStatusBadge(job.status)}") { +jobStatusText(ui, job.status) } }
+                td { +job.places_found.toString() }
+                td { +job.scraped.toString() }
+                td { +(job.message ?: "") }
+              }
             }
           }
         }
       }
     }
+    osmAttribution(ui)
   }
-  osmAttribution()
-}
 
-private fun HTML.jobPage(session: AdminSession, room: Room, job: Search_job, candidates: List<ListByJob>) =
-  page("Suche / Search #${job.id}", refreshSeconds = if (isActive(job)) REFRESH_SECONDS else null, navEnd = { adminNav(session) }) {
-    backToDashboard()
-    h1 { +"Suche / Search #${job.id}: ${job.city}${job.region?.let { " ($it)" } ?: ""}, ${job.country}" }
+private fun HTML.jobPage(ui: UiLang, session: AdminSession, room: Room, job: Search_job, candidates: List<ListByJob>) =
+  page(
+    ui.t(de = "Suche #${job.id}", en = "Search #${job.id}"),
+    ui,
+    refreshSeconds = if (isActive(job)) REFRESH_SECONDS else null,
+    navEnd = { adminNav(session, ui) },
+  ) {
+    backToDashboard(ui)
+    h1 { +"${ui.t(de = "Suche", en = "Search")} #${job.id}: ${job.city}${job.region?.let { " ($it)" } ?: ""}, ${job.country}" }
     p {
       id = "progress"
-      +"${jobStatusText(job.status)}. Gefunden / Found: ${job.places_found}, durchsucht / scraped: ${job.scraped}."
-      if (isActive(job)) +" Die Seite lädt sich alle $REFRESH_SECONDS s neu. / This page reloads every $REFRESH_SECONDS s."
+      +ui.t(
+        de = "${jobStatusText(ui, job.status)}. Gefunden: ${job.places_found}, durchsucht: ${job.scraped}.",
+        en = "${jobStatusText(ui, job.status)}. Found: ${job.places_found}, scraped: ${job.scraped}.",
+      )
+      if (isActive(job)) {
+        +ui.t(de = " Die Seite lädt sich alle $REFRESH_SECONDS s neu.", en = " This page reloads every $REFRESH_SECONDS s.")
+      }
     }
-    job.message?.let { p { +"Meldung / Message: $it" } }
-    roomLine(room)
+    job.message?.let { p { +"${ui.t(de = "Meldung", en = "Message")}: $it" } }
+    roomLine(ui, room)
 
     val safe = candidates.filter { it.looks_safe == 1L }
     val review = candidates.filter { it.looks_safe != 1L }
     val bulk = safe.filter { it.status == "pending" && it.address != null }
-    h2 { +"Sieht sicher aus / Looks safe (${safe.size})" }
+    h2 { +ui.t(de = "Sieht sicher aus (${safe.size})", en = "Looks safe (${safe.size})") }
     if (bulk.isNotEmpty()) {
       val willUse = minOf(bulk.count { !it.in_registry }, room.left)
       div {
         id = "approve-safe"
-        adminPostForm("/admin/jobs/${job.id}/approve-safe", session) {
+        adminPostForm(ui.href("/admin/jobs/${job.id}/approve-safe"), session) {
           bulk.forEach { hiddenInput(name = "id") { value = it.id.toString() } }
           p {
-            +("Gibt ${bulk.size} offene sichere Kandidaten frei und belegt dabei bis zu $willUse der heute noch ${room.left} " +
-              "freien Plätze. / Approves ${bulk.size} pending safe candidates and uses up to $willUse of the ${room.left} " +
-              "slots left today.")
+            +ui.t(
+              de = "Gibt ${bulk.size} offene sichere Kandidaten frei und belegt dabei bis zu $willUse der heute noch " +
+                "${room.left} freien Plätze.",
+              en = "Approves ${bulk.size} pending safe candidates and uses up to $willUse of the ${room.left} slots left today.",
+            )
           }
           if (room.reserve == 0 && willUse > 0 && willUse >= room.left) {
             p {
               id = "queue-warning"
               strong {
-                +("Achtung: Das belegt alle freien Plätze von heute. Besucher sehen dann bis morgen (UTC) " +
-                  "\"Tageslimit erreicht\". / Warning: this uses all of today's free slots. Visitors then see " +
-                  "\"daily limit reached\" until tomorrow (UTC).")
+                +ui.t(
+                  de = "Achtung: Das belegt alle freien Plätze von heute. Besucher sehen dann bis morgen (UTC) " +
+                    "\"Tageslimit erreicht\".",
+                  en = "Warning: this uses all of today's free slots. Visitors then see \"daily limit reached\" " +
+                    "until tomorrow (UTC).",
+                )
               }
             }
           }
-          button(type = ButtonType.submit, classes = "btn btn-success") { +"Alle sicheren freigeben / Approve all safe" }
+          button(type = ButtonType.submit, classes = "btn btn-success") { +ui.t(de = "Alle sicheren freigeben", en = "Approve all safe") }
         }
       }
     }
-    candidateTable(session, safe)
-    h2 { +"Prüfen / Needs review (${review.size})" }
-    candidateTable(session, review)
-    osmAttribution()
+    candidateTable(ui, session, safe)
+    h2 { +ui.t(de = "Prüfen (${review.size})", en = "Needs review (${review.size})") }
+    candidateTable(ui, session, review)
+    osmAttribution(ui)
   }
 
-private fun FlowContent.candidateTable(session: AdminSession, candidates: List<ListByJob>) {
+private fun FlowContent.candidateTable(ui: UiLang, session: AdminSession, candidates: List<ListByJob>) {
   if (candidates.isEmpty()) {
-    p { +"Keine. / None." }
+    p { +ui.t(de = "Keine.", en = "None.") }
     return
   }
   div(classes = "table-responsive") {
@@ -392,10 +431,10 @@ private fun FlowContent.candidateTable(session: AdminSession, candidates: List<L
         tr {
           th { +"Name" }
           th { +"Website" }
-          th { +"Adresse / Address" }
-          th { +"Sprache / Language" }
+          th { +ui.t(de = "Adresse", en = "Address") }
+          th { +ui.t(de = "Sprache", en = "Language") }
           th { +"Status" }
-          th { +"Aktionen / Actions" }
+          th { +ui.t(de = "Aktionen", en = "Actions") }
         }
       }
       tbody {
@@ -405,12 +444,12 @@ private fun FlowContent.candidateTable(session: AdminSession, candidates: List<L
             td { +(c.name ?: "–") }
             td { websiteLink(c.website) }
             td {
-              if (c.address == null) +"keine Adresse / no address" else code { +c.address }
-              if (c.in_registry) +" (bereits im Register / already in the registry)"
+              if (c.address == null) +ui.t(de = "keine Adresse", en = "no address") else code { +c.address }
+              if (c.in_registry) +ui.t(de = " (bereits im Register)", en = " (already in the registry)")
             }
             td { +c.language }
-            td { span(classes = "badge ${candidateStatusBadge(c.status)}") { +candidateStatusText(c.status) } }
-            td(classes = "vg-actions") { if (c.status == "pending") candidateActions(session, c) }
+            td { span(classes = "badge ${candidateStatusBadge(c.status)}") { +candidateStatusText(ui, c.status) } }
+            td(classes = "vg-actions") { if (c.status == "pending") candidateActions(ui, session, c) }
           }
         }
       }
@@ -431,16 +470,16 @@ private fun FlowContent.websiteLink(website: String?) {
   }
 }
 
-private fun FlowContent.candidateActions(session: AdminSession, c: ListByJob) {
+private fun FlowContent.candidateActions(ui: UiLang, session: AdminSession, c: ListByJob) {
   if (c.address != null) {
-    adminPostForm("/admin/candidates/${c.id}/approve", session) {
-      button(type = ButtonType.submit, classes = "btn btn-sm btn-success mb-1") { +"Freigeben / Approve" }
+    adminPostForm(ui.href("/admin/candidates/${c.id}/approve"), session) {
+      button(type = ButtonType.submit, classes = "btn btn-sm btn-success mb-1") { +ui.t(de = "Freigeben", en = "Approve") }
     }
   }
-  adminPostForm("/admin/candidates/${c.id}/ignore", session) {
-    button(type = ButtonType.submit, classes = "btn btn-sm btn-outline-secondary mb-1") { +"Ignorieren / Ignore" }
+  adminPostForm(ui.href("/admin/candidates/${c.id}/ignore"), session) {
+    button(type = ButtonType.submit, classes = "btn btn-sm btn-outline-secondary mb-1") { +ui.t(de = "Ignorieren", en = "Ignore") }
   }
-  adminPostForm("/admin/candidates/${c.id}/edit", session) {
+  adminPostForm(ui.href("/admin/candidates/${c.id}/edit"), session) {
     input(InputType.email, name = "address", classes = "form-control form-control-sm mb-1") {
       required = true
       maxLength = "254"
@@ -456,78 +495,94 @@ private fun FlowContent.candidateActions(session: AdminSession, c: ListByJob) {
         }
       }
     }
-    button(type = ButtonType.submit, classes = "btn btn-sm btn-outline-secondary") { +"Speichern / Save" }
+    button(type = ButtonType.submit, classes = "btn btn-sm btn-outline-secondary") { +ui.t(de = "Speichern", en = "Save") }
   }
 }
 
-private fun HTML.approveResultPage(session: AdminSession, room: Room, candidate: Candidate, result: SubmitResult?) =
-  page("Freigabe / Approval", navEnd = { adminNav(session) }) {
-    h1 { +"Freigabe / Approval" }
+private fun HTML.approveResultPage(ui: UiLang, session: AdminSession, room: Room, candidate: Candidate, result: SubmitResult?) =
+  page(ui.t(de = "Freigabe", en = "Approval"), ui, navEnd = { adminNav(session, ui) }) {
+    h1 { +ui.t(de = "Freigabe", en = "Approval") }
     p(classes = "alert alert-secondary") {
       +(candidate.name ?: "–")
       +": "
       strong {
         id = "outcome"
         +when (result) {
-          SubmitResult.Queued -> "Vorgemerkt / Queued"
-          SubmitResult.AlreadyContacted -> "Bereits kontaktiert oder vorgemerkt / Already contacted or queued"
-          SubmitResult.QueueCapReached -> "Tageslimit erreicht, nicht vorgemerkt / Daily limit reached, not queued"
-          null -> "Nicht freigebbar (ignoriert) / Not eligible (ignored)"
+          SubmitResult.Queued -> ui.t(de = "Vorgemerkt", en = "Queued")
+          SubmitResult.AlreadyContacted -> alreadyContactedText(ui)
+          SubmitResult.QueueCapReached -> ui.t(de = "Tageslimit erreicht, nicht vorgemerkt", en = "Daily limit reached, not queued")
+          null -> ui.t(de = "Nicht freigebbar (ignoriert)", en = "Not eligible (ignored)")
         }
       }
     }
-    roomLine(room)
-    backToJob(candidate.job_id)
+    roomLine(ui, room)
+    backToJob(ui, candidate.job_id)
   }
 
-private fun HTML.bulkResultPage(session: AdminSession, room: Room, job: Search_job, counts: BulkCounts) =
-  page("Freigabe / Approval", navEnd = { adminNav(session) }) {
-    h1 { +"Alle sicheren freigeben / Approve all safe" }
+private fun HTML.bulkResultPage(ui: UiLang, session: AdminSession, room: Room, job: Search_job, counts: BulkCounts) =
+  page(ui.t(de = "Freigabe", en = "Approval"), ui, navEnd = { adminNav(session, ui) }) {
+    h1 { +ui.t(de = "Alle sicheren freigeben", en = "Approve all safe") }
     ul(classes = "list-group mb-3") {
       id = "bulk-result"
-      li(classes = "list-group-item") { +"Vorgemerkt / Approved: ${counts.approved}" }
-      li(classes = "list-group-item") { +"Bereits kontaktiert oder vorgemerkt / Already contacted or queued: ${counts.duplicate}" }
-      li(classes = "list-group-item") { +"Nicht freigebbar / Not eligible: ${counts.notEligible}" }
-      li(classes = "list-group-item") { +"Übersprungen, Tageslimit erreicht / Skipped, daily limit reached: ${counts.skipped}" }
+      li(classes = "list-group-item") { +"${ui.t(de = "Vorgemerkt", en = "Approved")}: ${counts.approved}" }
+      li(classes = "list-group-item") { +"${alreadyContactedText(ui)}: ${counts.duplicate}" }
+      li(classes = "list-group-item") { +"${ui.t(de = "Nicht freigebbar", en = "Not eligible")}: ${counts.notEligible}" }
+      li(classes = "list-group-item") {
+        +"${ui.t(de = "Übersprungen, Tageslimit erreicht", en = "Skipped, daily limit reached")}: ${counts.skipped}"
+      }
     }
-    roomLine(room)
-    backToJob(job.id)
+    roomLine(ui, room)
+    backToJob(ui, job.id)
   }
 
-private fun HTML.invalidSearchPage(session: AdminSession, field: String) = page("Ungültige Suche / Invalid search", navEnd = { adminNav(session) }) {
-  h1 { +"Ungültige Suche / Invalid search" }
-  div(classes = "alert alert-danger") {
-    p { +"Ungültiges Feld / Invalid field: $field" }
-    p {
-      +("Land: CH oder DE. Ort und Region: nur Buchstaben, Leerzeichen und . ' / ( ) -, höchstens 80 Zeichen. / " +
-        "Country: CH or DE. City and region: letters, spaces and . ' / ( ) - only, at most 80 characters.")
+private fun HTML.invalidSearchPage(ui: UiLang, session: AdminSession, field: String) =
+  page(ui.t(de = "Ungültige Suche", en = "Invalid search"), ui, navEnd = { adminNav(session, ui) }) {
+    h1 { +ui.t(de = "Ungültige Suche", en = "Invalid search") }
+    div(classes = "alert alert-danger") {
+      p { +"${ui.t(de = "Ungültiges Feld", en = "Invalid field")}: $field" }
+      p {
+        +ui.t(
+          de = "Land: CH oder DE. Ort und Region: nur Buchstaben, Leerzeichen und . ' / ( ) -, höchstens 80 Zeichen.",
+          en = "Country: CH or DE. City and region: letters, spaces and . ' / ( ) - only, at most 80 characters.",
+        )
+      }
     }
+    backToDashboard(ui)
   }
-  backToDashboard()
-}
 
-private fun HTML.noAddressPage(session: AdminSession, jobId: Long) = page("Keine Adresse / No address", navEnd = { adminNav(session) }) {
-  h1 { +"Keine Adresse / No address" }
-  p(classes = "alert alert-warning") { +"Dieser Kandidat hat keine E-Mail-Adresse. Erst eine eintragen. / This candidate has no e-mail address. Add one first." }
-  backToJob(jobId)
-}
-
-private fun HTML.invalidEditPage(session: AdminSession, jobId: Long) = page("Ungültige Eingabe / Invalid input", navEnd = { adminNav(session) }) {
-  h1 { +"Ungültige Eingabe / Invalid input" }
-  p(classes = "alert alert-danger") {
-    +("Bitte eine gültige E-Mail-Adresse (ohne +-Zusatz, keine Beispiel-Domains) und de oder en angeben. / " +
-      "Please enter a valid e-mail address (no +tag, no example domains) and de or en.")
+private fun HTML.noAddressPage(ui: UiLang, session: AdminSession, jobId: Long) =
+  page(ui.t(de = "Keine Adresse", en = "No address"), ui, navEnd = { adminNav(session, ui) }) {
+    h1 { +ui.t(de = "Keine Adresse", en = "No address") }
+    p(classes = "alert alert-warning") {
+      +ui.t(
+        de = "Dieser Kandidat hat keine E-Mail-Adresse. Erst eine eintragen.",
+        en = "This candidate has no e-mail address. Add one first.",
+      )
+    }
+    backToJob(ui, jobId)
   }
-  backToJob(jobId)
-}
 
-private fun HTML.notPendingPage(session: AdminSession, jobId: Long) = page("Bereits entschieden / Already decided", navEnd = { adminNav(session) }) {
-  h1 { +"Bereits entschieden / Already decided" }
-  p(classes = "alert alert-warning") { +"Dieser Kandidat ist nicht mehr offen. / This candidate is no longer pending." }
-  backToJob(jobId)
-}
+private fun HTML.invalidEditPage(ui: UiLang, session: AdminSession, jobId: Long) =
+  page(ui.t(de = "Ungültige Eingabe", en = "Invalid input"), ui, navEnd = { adminNav(session, ui) }) {
+    h1 { +ui.t(de = "Ungültige Eingabe", en = "Invalid input") }
+    p(classes = "alert alert-danger") {
+      +ui.t(
+        de = "Bitte eine gültige E-Mail-Adresse (ohne +-Zusatz, keine Beispiel-Domains) und de oder en angeben.",
+        en = "Please enter a valid e-mail address (no +tag, no example domains) and de or en.",
+      )
+    }
+    backToJob(ui, jobId)
+  }
 
-private fun HTML.notFoundPage(session: AdminSession) = page("Nicht gefunden / Not found", navEnd = { adminNav(session) }) {
-  h1 { +"Nicht gefunden / Not found" }
-  backToDashboard()
-}
+private fun HTML.notPendingPage(ui: UiLang, session: AdminSession, jobId: Long) =
+  page(ui.t(de = "Bereits entschieden", en = "Already decided"), ui, navEnd = { adminNav(session, ui) }) {
+    h1 { +ui.t(de = "Bereits entschieden", en = "Already decided") }
+    p(classes = "alert alert-warning") { +ui.t(de = "Dieser Kandidat ist nicht mehr offen.", en = "This candidate is no longer pending.") }
+    backToJob(ui, jobId)
+  }
+
+private fun HTML.notFoundPage(ui: UiLang, session: AdminSession) =
+  page(ui.t(de = "Nicht gefunden", en = "Not found"), ui, navEnd = { adminNav(session, ui) }) {
+    h1 { +ui.t(de = "Nicht gefunden", en = "Not found") }
+    backToDashboard(ui)
+  }

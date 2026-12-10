@@ -1,6 +1,9 @@
 package com.vegangastro.plugins
 
 import com.vegangastro.config.AppConfig
+import com.vegangastro.i18n.Lang
+import com.vegangastro.i18n.UiLang
+import com.vegangastro.i18n.uiLang
 import com.vegangastro.outreach.AddressCheck
 import com.vegangastro.outreach.EmailAddress
 import com.vegangastro.outreach.RecipientRepository
@@ -24,29 +27,31 @@ fun Application.configureTemplating(config: AppConfig, repo: RecipientRepository
 
   routing {
     get("/") {
+      val ui = call.uiLang()
       val sent = repo.countSent()
-      call.respondHtml { landingPage(sent) }
+      call.respondHtml { landingPage(ui, sent) }
     }
     rateLimit(SubmitRateLimit) {
       post("/submit") {
+        val ui = call.uiLang()
         val params = call.receiveParameters()
         // 1. Honeypot: a bot gets exactly the queued page and nothing happens.
-        if (!params["website"].isNullOrEmpty()) return@post call.respondHtml { queuedPage() }
+        if (!params["website"].isNullOrEmpty()) return@post call.respondHtml { queuedPage(ui) }
         // 2. Origin/Referer (X2).
         if (!sameOrigin(call.request.headers[HttpHeaders.Origin], call.request.headers[HttpHeaders.Referrer], publicHost)) {
-          return@post call.respondHtml(HttpStatusCode.Forbidden) { forbiddenPage() }
+          return@post call.respondHtml(HttpStatusCode.Forbidden) { forbiddenPage(ui) }
         }
         // 3./4. Nullable params, validation; the input is never echoed.
         val check = EmailAddress.normalize(params["emailAddress"], config.extraJunkDomains)
         val language = params["language"]?.takeIf { it in languages }
         if (check !is AddressCheck.Valid || language == null) {
-          return@post call.respondHtml(HttpStatusCode.BadRequest) { invalidPage() }
+          return@post call.respondHtml(HttpStatusCode.BadRequest) { invalidPage(ui) }
         }
         // 5. Submit.
         when (repo.submit(check.address, language)) {
-          SubmitResult.Queued -> call.respondHtml { queuedPage() }
-          SubmitResult.AlreadyContacted -> call.respondHtml { alreadyContactedPage() }
-          SubmitResult.QueueCapReached -> call.respondHtml(HttpStatusCode.ServiceUnavailable) { queueFullPage() }
+          SubmitResult.Queued -> call.respondHtml { queuedPage(ui) }
+          SubmitResult.AlreadyContacted -> call.respondHtml { alreadyContactedPage(ui) }
+          SubmitResult.QueueCapReached -> call.respondHtml(HttpStatusCode.ServiceUnavailable) { queueFullPage(ui) }
         }
       }
     }
@@ -63,27 +68,34 @@ internal fun sameOrigin(origin: String?, referer: String?, publicHost: String): 
   return host.lowercase() == publicHost
 }
 
-private fun FlowContent.backLink() {
-  p { a(href = "/", classes = "btn btn-outline-secondary") { +"Zurück / Back" } }
+private fun FlowContent.backLink(ui: UiLang) {
+  p { a(href = ui.href("/"), classes = "btn btn-outline-secondary") { +ui.t(de = "Zurück", en = "Back") } }
 }
 
-private fun HTML.landingPage(sent: Long) = page("vegan-gastro.com") {
-  h1(classes = "display-6") { +"Let's ask all restaurants to offer vegan menus" }
+/**
+ * The form posts to `/submit` (with `?lang=` when chosen explicitly, so the result page stays in
+ * that language), the mail-language select starts at the UI language, and the mail preview shows
+ * the UI language's template; the other one is folded into a `<details>` block.
+ */
+private fun HTML.landingPage(ui: UiLang, sent: Long) = page("vegan-gastro.com", ui) {
+  h1(classes = "display-6") {
+    +ui.t(de = "Bitten wir alle Restaurants, vegane Menüs anzubieten", en = "Let's ask all restaurants to offer vegan menus")
+  }
   p(classes = "lead") {
     span(classes = "badge text-bg-success") { id = "sent-count"; +sent.toString() }
-    +" restaurants have been contacted"
+    +ui.t(de = " Restaurants wurden bereits angeschrieben", en = " restaurants have been contacted")
   }
-  h2 { +"How it works" }
+  h2 { +ui.t(de = "So funktioniert es", en = "How it works") }
   ol {
-    li { +"Enter the e-mail address of your target restaurant" }
-    li { +"Choose the desired language" }
-    li { +"We'll send them the e-mail shown below" }
+    li { +ui.t(de = "Die E-Mail-Adresse des gewünschten Restaurants eingeben", en = "Enter the e-mail address of your target restaurant") }
+    li { +ui.t(de = "Die gewünschte Sprache wählen", en = "Choose the desired language") }
+    li { +ui.t(de = "Wir senden dem Restaurant die unten gezeigte E-Mail", en = "We'll send them the e-mail shown below") }
   }
-  p { +"Each e-mail address will only be contacted once" }
-  form(action = "/submit", method = FormMethod.post, encType = FormEncType.applicationXWwwFormUrlEncoded, classes = "row g-2 align-items-end mb-4") {
+  p { +ui.t(de = "Jede E-Mail-Adresse wird nur ein einziges Mal angeschrieben", en = "Each e-mail address will only be contacted once") }
+  form(action = ui.href("/submit"), method = FormMethod.post, encType = FormEncType.applicationXWwwFormUrlEncoded, classes = "row g-2 align-items-end mb-4") {
     div(classes = "col-12 col-md") {
       label(classes = "form-label w-100") {
-        +"E-Mail "
+        +ui.t(de = "E-Mail ", en = "E-mail ")
         input(InputType.email, name = "emailAddress", classes = "form-control") {
           required = true
           maxLength = "254"
@@ -93,11 +105,12 @@ private fun HTML.landingPage(sent: Long) = page("vegan-gastro.com") {
     }
     div(classes = "col-12 col-md") {
       label(classes = "form-label w-100") {
-        +" Sprache / Language "
+        +ui.t(de = " Sprache der E-Mail ", en = " Language of the e-mail ")
         select(classes = "form-select") {
           name = "language"
-          option { value = "de"; +"Deutsch" }
-          option { value = "en"; +"English" }
+          // Each language under its own name (endonym), whatever the UI language.
+          option { value = "de"; selected = ui.lang.code == "de"; +"Deutsch" }
+          option { value = "en"; selected = ui.lang.code == "en"; +"English" }
         }
       }
     }
@@ -106,7 +119,7 @@ private fun HTML.landingPage(sent: Long) = page("vegan-gastro.com") {
       attributes["aria-hidden"] = "true"
       style = "position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden;"
       label {
-        +"Website (leer lassen / leave empty) "
+        +ui.t(de = "Website (leer lassen) ", en = "Website (leave empty) ")
         input(InputType.text, name = "website") {
           attributes["tabindex"] = "-1"
           autoComplete = "off"
@@ -114,83 +127,91 @@ private fun HTML.landingPage(sent: Long) = page("vegan-gastro.com") {
       }
     }
     div(classes = "col-12 col-md-auto") {
-      button(type = ButtonType.submit, classes = "btn btn-primary w-100 mb-2") { +"Submit" }
+      button(type = ButtonType.submit, classes = "btn btn-primary w-100 mb-2") { +ui.t(de = "Absenden", en = "Submit") }
     }
   }
-  div(classes = "row row-cols-1 row-cols-lg-2 g-3") {
-    div(classes = "col") { preview(GermanTemplate) }
-    div(classes = "col") { preview(EnglishTemplate) }
+  val (shown, other) = when (ui.lang) {
+    Lang.DE -> GermanTemplate to EnglishTemplate
+    Lang.EN -> EnglishTemplate to GermanTemplate
+  }
+  preview(shown, ui.lang)
+  details(classes = "mt-3") {
+    summary { +ui.t(de = "Die E-Mail auf Englisch anzeigen", en = "Show the e-mail in German") }
+    div(classes = "mt-3") { preview(other, ui.lang) }
   }
 }
 
-internal fun HTML.queuedPage() = page("Danke / Thank you") {
-  h1 { +"Danke! / Thank you!" }
+internal fun HTML.queuedPage(ui: UiLang) = page(ui.t(de = "Danke", en = "Thank you"), ui) {
+  h1 { +ui.t(de = "Danke!", en = "Thank you!") }
   div(classes = "alert alert-success") {
-    p { +"Danke! Die Anfrage ist vorgemerkt und wird einmalig versendet." }
-    p { +"Thank you! The request is queued and will be sent once." }
+    p { +ui.t(de = "Die Anfrage ist vorgemerkt und wird einmalig versendet.", en = "The request is queued and will be sent once.") }
   }
-  backLink()
+  backLink(ui)
 }
 
-private fun HTML.alreadyContactedPage() = page("Bereits eingereicht / Already submitted") {
-  h1 { +"Bereits eingereicht / Already submitted" }
+private fun HTML.alreadyContactedPage(ui: UiLang) = page(ui.t(de = "Bereits eingereicht", en = "Already submitted"), ui) {
+  h1 { +ui.t(de = "Bereits eingereicht", en = "Already submitted") }
   div(classes = "alert alert-warning") {
     p {
-      +("Diese Adresse wurde bereits eingereicht. Wir schreiben jeder Adresse höchstens einmal, " +
-        "darum gibt es keinen weiteren Versuch.")
-    }
-    p {
-      +("This address has already been submitted. We write to each address at most once, " +
-        "so there will be no further attempt.")
+      +ui.t(
+        de = "Diese Adresse wurde bereits eingereicht. Wir schreiben jeder Adresse höchstens einmal, " +
+          "darum gibt es keinen weiteren Versuch.",
+        en = "This address has already been submitted. We write to each address at most once, " +
+          "so there will be no further attempt.",
+      )
     }
   }
-  backLink()
+  backLink(ui)
 }
 
-private fun HTML.invalidPage() = page("Ungültige Eingabe / Invalid input") {
-  h1 { +"Ungültige Eingabe / Invalid input" }
+private fun HTML.invalidPage(ui: UiLang) = page(ui.t(de = "Ungültige Eingabe", en = "Invalid input"), ui) {
+  h1 { +ui.t(de = "Ungültige Eingabe", en = "Invalid input") }
   div(classes = "alert alert-danger") {
     p {
-      +("Bitte eine gültige E-Mail-Adresse eines Restaurants angeben (ohne +-Zusatz, ohne Umlaute vor dem @, " +
-        "keine Beispiel-Domains) und Deutsch oder Englisch wählen.")
+      +ui.t(
+        de = "Bitte eine gültige E-Mail-Adresse eines Restaurants angeben (ohne +-Zusatz, ohne Umlaute vor dem @, " +
+          "keine Beispiel-Domains) und Deutsch oder Englisch wählen.",
+        en = "Please enter a valid restaurant e-mail address (no +tag, only ASCII before the @, no example domains) " +
+          "and choose German or English.",
+      )
     }
+  }
+  backLink(ui)
+}
+
+private fun HTML.queueFullPage(ui: UiLang) = page(ui.t(de = "Tageslimit erreicht", en = "Daily limit reached"), ui) {
+  h1 { +ui.t(de = "Tageslimit erreicht", en = "Daily limit reached") }
+  div(classes = "alert alert-warning") {
     p {
-      +("Please enter a valid restaurant e-mail address (no +tag, only ASCII before the @, no example domains) " +
-        "and choose German or English.")
+      +ui.t(
+        de = "Für heute sind keine weiteren Anfragen möglich. Bitte morgen erneut versuchen.",
+        en = "No more requests can be accepted today. Please try again tomorrow.",
+      )
     }
   }
-  backLink()
+  backLink(ui)
 }
 
-private fun HTML.queueFullPage() = page("Tageslimit erreicht / Daily limit reached") {
-  h1 { +"Tageslimit erreicht / Daily limit reached" }
-  div(classes = "alert alert-warning") {
-    p { +"Für heute sind keine weiteren Anfragen möglich. Bitte morgen erneut versuchen." }
-    p { +"No more requests can be accepted today. Please try again tomorrow." }
-  }
-  backLink()
-}
-
-private fun HTML.forbiddenPage() = page("Nicht erlaubt / Forbidden") {
-  h1 { +"Nicht erlaubt / Forbidden" }
+private fun HTML.forbiddenPage(ui: UiLang) = page(ui.t(de = "Nicht erlaubt", en = "Forbidden"), ui) {
+  h1 { +ui.t(de = "Nicht erlaubt", en = "Forbidden") }
   div(classes = "alert alert-danger") {
-    p { +"Bitte das Formular auf dieser Website verwenden. / Please use the form on this website." }
+    p { +ui.t(de = "Bitte das Formular auf dieser Website verwenden.", en = "Please use the form on this website.") }
   }
-  backLink()
+  backLink(ui)
 }
 
-internal fun HTML.tooManyRequestsPage() = page("Zu viele Anfragen / Too many requests") {
-  h1 { +"Zu viele Anfragen / Too many requests" }
+internal fun HTML.tooManyRequestsPage(ui: UiLang) = page(ui.t(de = "Zu viele Anfragen", en = "Too many requests"), ui) {
+  h1 { +ui.t(de = "Zu viele Anfragen", en = "Too many requests") }
   div(classes = "alert alert-warning") {
-    p { +"Bitte später erneut versuchen. / Please try again later." }
+    p { +ui.t(de = "Bitte später erneut versuchen.", en = "Please try again later.") }
   }
-  backLink()
+  backLink(ui)
 }
 
-internal fun HTML.unavailablePage() = page("Vorübergehend nicht verfügbar / Temporarily unavailable") {
-  h1 { +"Vorübergehend nicht verfügbar / Temporarily unavailable" }
+internal fun HTML.unavailablePage(ui: UiLang) = page(ui.t(de = "Vorübergehend nicht verfügbar", en = "Temporarily unavailable"), ui) {
+  h1 { +ui.t(de = "Vorübergehend nicht verfügbar", en = "Temporarily unavailable") }
   div(classes = "alert alert-warning") {
-    p { +"Bitte in einigen Minuten erneut versuchen. / Please try again in a few minutes." }
+    p { +ui.t(de = "Bitte in einigen Minuten erneut versuchen.", en = "Please try again in a few minutes.") }
   }
-  backLink()
+  backLink(ui)
 }

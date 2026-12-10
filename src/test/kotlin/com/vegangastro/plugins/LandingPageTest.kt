@@ -33,8 +33,9 @@ class LandingPageTest {
 
     tag(body, "input", "emailAddress")
     tag(body, "select", "language")
+    // Endonyms; the UI language (English by default) is preselected.
     assertTrue("<option value=\"de\">Deutsch</option>" in body, body)
-    assertTrue("<option value=\"en\">English</option>" in body, body)
+    assertTrue("<option value=\"en\" selected=\"selected\">English</option>" in body, body)
 
     val honeypot = tag(body, "input", "website")
     assertTrue("tabindex=\"-1\"" in honeypot, honeypot)
@@ -50,9 +51,12 @@ class LandingPageTest {
   fun previewsShowRawTokensInBothLanguages() = testApplication {
     install(t)
     val body = client.get("/").bodyAsText()
-    assertEquals(2, Regex("Vorschau / Preview").findAll(body).count())
-    assertTrue("lang=\"de\"" in body && "lang=\"en\"" in body)
-    assertTrue("Eine Idee für Ihre Speisekarte" in body && "An idea for your menu" in body)
+    // The UI language's mail first, the other one folded into <details>; labels in the UI language.
+    assertEquals(2, Regex("<h2>Preview</h2>").findAll(body).count())
+    val details = body.substringAfter("<details", "").substringBefore("</details>")
+    assertTrue("An idea for your menu" in body.substringBefore("<details"))
+    assertTrue("Eine Idee für Ihre Speisekarte" in details && "Show the e-mail in German" in details)
+    assertTrue("lang=\"de\"" in details && "lang=\"en\"" in body)
     for (token in listOf("{{Website-URL}}", "{{Verzeichnis-URL}}", "{{Upload-URL}}", "{{Absendername}}", "{{Initiativenname}}")) {
       assertTrue(token in body, token)
     }

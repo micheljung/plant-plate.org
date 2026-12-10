@@ -29,6 +29,10 @@ class VisitorCookieTest {
         for (path in listOf("/", "/tips", "/tips/de", "/tips/en", "/impressum", "/privacy", "/health", "/metrics-micrometer", "/nope")) {
           responses += client.get(path)
         }
+        // Choosing a language, by query or header, sets no cookie either.
+        for (path in listOf("/?lang=de", "/?lang=en", "/privacy?lang=de", "/impressum?lang=fr")) responses += client.get(path)
+        responses += client.get("/") { header(HttpHeaders.AcceptLanguage, "de-CH, de;q=0.9") }
+        responses += submit("info@sternen.ch", headers = mapOf(HttpHeaders.AcceptLanguage to "de"))
         responses += submit("info@roessli.ch")
         responses += submit("info@roessli.ch")
         responses += submit("not-an-address")
@@ -53,7 +57,7 @@ class VisitorCookieTest {
   @Test
   fun privacyPageMentionsTheAdminCookieOnlyWhenAdminIsConfigured() {
     val adminLine = "Only the login to the admin area sets a strictly necessary session cookie"
-    val noCookies = "Die Website setzt keine Cookies. / The website sets no cookies."
+    val noCookies = "The website sets no cookies."
     for ((env, admin) in listOf(emptyArray<Pair<String, String>>() to false, adminEnv to true)) {
       TestModule(*env).use { t ->
         testApplication {

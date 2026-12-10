@@ -60,6 +60,7 @@ reads the configuration, starts Netty and wires the modules.
 | `mail` | `Mailer` (SMTP via Angus Mail, or disabled), SMTP failure classifier |
 | `discovery` | Overpass place source, website scraper, SSRF guard, discovery worker and repository |
 | `admin` | Pocket ID OIDC client, login, sessions, CSRF |
+| `i18n` | UI language (de, en): `?lang`, then `Accept-Language`, then `en`; `ui.t(de, en)` strings |
 | `plugins` | Routes and pages: landing, admin, tips, legal, health, metrics, read receipt |
 | `tools` | `inspectDb` task and the Docker health check |
 
@@ -67,9 +68,14 @@ To add a page, add a `routing { }` block inside a `configure*` function (or a ne
 called from `Application.kt`). Render it with `page()` from `plugins/Layout.kt`, use Bootstrap
 classes and load CSS from `/static/css`. HTML is Kotlin (`kotlinx.html`), not template files.
 
-The shared nav holds only the `vegan-gastro.com` brand link (admin pages add `adminNav`). The
-tips pages are reached by URL and as the default `{{Website-URL}}`, not from the nav: shell text
-must not contain `/tips/` and the other strings that tests assert are absent from whole pages.
+Every page is in one UI language (German or English), resolved per request by `call.uiLang()`:
+a `?lang=de|en` query parameter, else the browser's `Accept-Language`, else English. The shared nav
+holds the `vegan-gastro.com` brand link and a DE | EN switcher (plain links, no cookie, no script;
+admin pages add `adminNav`). A language chosen with `?lang` is carried on to links, forms and
+redirects. UI strings live next to their use as `ui.t(de = "…", en = "…")`. The tips pages have a
+fixed language; there the switcher links to the other tips page. Otherwise the tips pages are reached
+by URL and as the default `{{Website-URL}}`: shell text must not contain `/tips/` and the other
+strings that tests assert are absent from whole pages.
 
 ## E-mail template
 

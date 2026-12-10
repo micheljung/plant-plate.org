@@ -21,32 +21,36 @@ class LegalPagesTest {
 
   private fun assertFooter(body: String, label: String) {
     val footer = Regex("<footer>.*</footer>", RegexOption.DOT_MATCHES_ALL).find(body)?.value ?: ""
-    assertTrue("href=\"/impressum\"" in footer && "href=\"/privacy\"" in footer, label)
+    assertTrue(Regex("href=\"/impressum(\\?lang=de)?\"").containsMatchIn(footer) && Regex("href=\"/privacy(\\?lang=de)?\"").containsMatchIn(footer), label)
   }
 
   @Test
   fun legalPagesHaveAPlaceholder() = testApplication {
     install(t)
-    for ((path, title) in listOf("/impressum" to "Impressum", "/privacy" to "Datenschutz / Privacy")) {
+    val pages = listOf(
+      "/impressum" to "Legal notice", "/privacy" to "Privacy",
+      "/impressum?lang=de" to "Impressum", "/privacy?lang=de" to "Datenschutz",
+    )
+    for ((path, title) in pages) {
       val response = client.get(path)
       assertEquals(HttpStatusCode.OK, response.status, path)
       val body = response.bodyAsText()
       assertTrue("<h1>$title</h1>" in body, path)
-      assertTrue("PLATZHALTER / PLACEHOLDER" in body, path)
+      assertTrue((if ("lang=de" in path) "PLATZHALTER:" else "PLACEHOLDER:") in body, path)
       assertFooter(body, path)
     }
   }
 
   @Test
   fun privacyPageFollowsTheReadReceiptSwitch() {
-    val off = "Wir erfassen nicht, ob eine E-Mail geöffnet wurde. / We do not record whether an e-mail was opened."
+    val off = "We do not record whether an e-mail was opened."
     val on = "The time the e-mail was first opened, recorded through an image in the e-mail."
     for ((module, enabled) in listOf(t to false, TestModule("READ_RECEIPT_ENABLED" to "true") to true)) {
       try {
         testApplication {
           install(module)
           val body = client.get("/privacy").bodyAsText()
-          assertTrue("Gespeicherte Daten / Stored data" in body)
+          assertTrue("Stored data" in body)
           assertTrue("No visitor IP address and no user agent." in body)
           assertEquals(enabled, on in body, "on line, enabled=$enabled")
           assertEquals(!enabled, off in body, "off line, enabled=$enabled")
@@ -72,7 +76,7 @@ class LegalPagesTest {
           install(module)
           val body = client.get("/privacy").bodyAsText()
           assertEquals(enabled, line in body, "candidate line, admin=$enabled")
-          assertTrue("PLATZHALTER / PLACEHOLDER" in body)
+          assertTrue("PLACEHOLDER" in body)
         }
       } finally {
         if (module !== t) module.close()

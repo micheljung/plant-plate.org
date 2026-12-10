@@ -30,8 +30,14 @@ class TipsTest {
       val body = response.bodyAsText()
       assertTrue("<html lang=\"$language\">" in body, language)
       // The German copy is still to come; the English page carries the article.
-      assertEquals(language == "de", "PLATZHALTER / PLACEHOLDER" in body, language)
-      assertTrue("href=\"/privacy\"" in body, language)
+      assertEquals(language == "de", "PLATZHALTER" in body, language)
+      // The page's own language drives the shell: links carry it on, the switcher leads to the other tips page.
+      assertTrue("href=\"/privacy?lang=$language\"" in body, language)
+      val other = if (language == "de") "en" else "de"
+      val nav = body.substringAfter("<nav").substringBefore("</nav>")
+      assertTrue(Regex("<a href=\"/tips/$other\"[^>]*hreflang=\"$other\"").containsMatchIn(nav), "$language: $nav")
+      assertTrue(Regex("<a href=\"/tips/$language\"[^>]*active").containsMatchIn(nav), "$language: $nav")
+      assertFalse("?lang=" in nav.substringAfter("navbar-brand"), "$language: the switcher does not use ?lang on tips pages")
       for (external in listOf("<script", "src=\"http")) assertFalse(external in body, "$language: $external")
       // Only the app's own /static/ stylesheets may be linked.
       for (link in Regex("<link\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(body).map { it.value }) {
