@@ -41,9 +41,6 @@ class StaticAssetsTest {
       assertEquals(listOf("nosniff"), response.headers.getAll("X-Content-Type-Options"), path)
       assertNull(response.headers[HttpHeaders.SetCookie], path)
     }
-    val caret = client.get("/static/img/select-caret.svg")
-    assertEquals(HttpStatusCode.OK, caret.status)
-    assertEquals(ContentType.Image.SVG, ContentType.parse(caret.headers[HttpHeaders.ContentType]!!).withoutParameters())
   }
 
   @Test
@@ -63,16 +60,6 @@ class StaticAssetsTest {
       assertFalse(remoteUrl.containsMatchIn(css), path)
       assertFalse("@import" in css, path)
     }
-  }
-
-  @Test
-  fun appCssReplacesTheSelectCaretWithoutADataUri() {
-    val app = String(resource("static/css/app.css"), Charsets.UTF_8)
-    val bootstrap = String(resource("static/css/bootstrap.min.css"), Charsets.UTF_8)
-    assertTrue("--bs-form-select-bg-img" in app)
-    assertFalse("data:" in app)
-    // Fails if a Bootstrap update renames the variable and the override silently stops working.
-    assertTrue("--bs-form-select-bg-img" in bootstrap)
   }
 
   @Test

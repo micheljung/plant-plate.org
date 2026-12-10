@@ -73,6 +73,6 @@ class SecurityHeadersTest {
   private companion object {
     const val PUBLIC_CSP = "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
     const val ADMIN_CSP =
-      "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+      "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
   }
 }

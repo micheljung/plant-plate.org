@@ -67,16 +67,15 @@ reads `AppConfig.fromEnv()` (exits 1 listing all problems), starts embedded Nett
   `{{Website-URL}}` target), `ReadReceipt.kt` (`/o/<token>.gif` pixel), `RateLimiting.kt` (per-IP submit limit, forwarded headers, error
   pages), `Monitoring.kt` (Micrometer + Prometheus at `/metrics-micrometer`)
 - `src/main/resources/static/` — `css/bootstrap.min.css` (vendored, byte-identical, SHA-384 pinned in
-  `StaticAssetsTest`, exempt from `.editorconfig`), `css/app.css`, `img/select-caret.svg`
+  `StaticAssetsTest`, exempt from `.editorconfig`) and `css/app.css`
 - `tools/` — `InspectDb.kt` (`inspectDb` task) and `HealthCheck.kt` (Docker `HEALTHCHECK`)
 
 To add a page or endpoint, add a `routing { }` block inside the relevant `configure*`
 function (or create a new plugin module and call it from `Application.kt`). HTML is written
 in Kotlin, not in separate template files: render through `page()` from `plugins/Layout.kt` and style
-with Bootstrap classes (no inline styles, no scripts). Admin pages keep the data-URI rule: no class
-token starting with `form-check`, `form-switch`, `btn-close`, `navbar-toggler`, `accordion` or
-`carousel`, none equal to `is-valid`/`is-invalid`/`was-validated`, no `data-bs-theme` (enforced by
-`LayoutTest`); badges/alerts there only wrap existing text, never add visible strings. Do not reuse a
+with Bootstrap classes (no inline styles, no scripts). The admin CSP has `img-src 'self' data:` so
+Bootstrap's inline `data:` icons (select caret, checkboxes, close button) render there; badges/alerts
+on admin pages only wrap existing text, never add visible strings. Do not reuse a
 Bootstrap class name for app semantics (prefix `vg-`, list it in `StaticAssetsTest`). Shell text
 (nav, footer, head) never contains `/tips/`, `estaurant`, `null`, `@`, `<script`, `url(` or
 `@import`, because tests assert these are absent from whole page bodies (`LandingPageTest:63`,
