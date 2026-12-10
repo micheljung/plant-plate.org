@@ -25,8 +25,7 @@ import kotlin.test.assertTrue
 /**
  * Every page type renders through the shared `page()` shell (`Layout.kt`): the two same-origin
  * stylesheets, the navbar with the brand, the container, the legal footer, the admin nav exactly on
- * the admin pages with a session, and no Bootstrap class on admin pages whose icon is a `data:` URI
- * (blocked there by `img-src 'self'`).
+ * the admin pages with a session.
  *
  * With `VG_PAGE_DUMP_DIR` set, each body is also written to `<dir>/<page-id>.html` for screenshots.
  */
@@ -48,9 +47,6 @@ class LayoutTest {
   private val linkTag = Regex("<link\\b[^>]*>", RegexOption.IGNORE_CASE)
   private val ownStylesheet = Regex("\\bhref=\"(/static/[^\"/][^\"]*)\"")
   private val brand = Regex("<a\\b[^>]*\\bhref=\"/\"[^>]*>vegan-gastro\\.com</a>")
-  private val classValue = Regex("\\bclass=\"([^\"]*)\"")
-  private val dataUriPrefixes = listOf("form-check", "form-switch", "btn-close", "navbar-toggler", "accordion", "carousel")
-  private val dataUriClasses = setOf("is-valid", "is-invalid", "was-validated")
 
   /** Strings that tests assert are absent from whole pages; the shell must never contain them. */
   private val neverInShell = listOf("/tips/", "estaurant", "null", "@", "<script", "url(", "@import")
@@ -89,15 +85,6 @@ class LayoutTest {
     val withNav = nav == Nav.AdminWithNav
     assertEquals(withNav, "action=\"/admin/logout\"" in body, "$id: logout form")
     assertEquals(withNav, "name=\"csrf\"" in body, "$id: csrf field")
-
-    if (nav != Nav.Public) {
-      for (match in classValue.findAll(body)) {
-        for (token in match.groupValues[1].split(Regex("\\s+")).filter { it.isNotEmpty() }) {
-          assertFalse(dataUriPrefixes.any { token.startsWith(it) } || token in dataUriClasses, "$id: class $token")
-        }
-      }
-      assertFalse("data-bs-theme" in body, id)
-    }
   }
 
   @Test

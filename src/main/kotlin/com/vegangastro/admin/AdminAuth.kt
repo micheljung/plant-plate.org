@@ -35,13 +35,13 @@ val ADMIN_SESSION_TTL: Duration = Duration.ofHours(8)
 val LOGIN_TTL: Duration = Duration.ofMinutes(10)
 
 /**
- * Every admin response: no script source at all, only own styles and images, no framing, no
- * caching. `Referrer-Policy: same-origin` rather than `no-referrer`: with `no-referrer` browsers
+ * Every admin response: no script source at all, only own styles and own or `data:` images (the
+ * inline icons in Bootstrap's CSS), no framing, no caching. `Referrer-Policy: same-origin` rather than `no-referrer`: with `no-referrer` browsers
  * send `Origin: null` on form POSTs, which [sameOrigin] refuses.
  */
 private val ADMIN_HEADERS = mapOf(
   "Content-Security-Policy" to
-    "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
   HttpHeaders.CacheControl to "no-store",
   "Referrer-Policy" to "same-origin",
   "X-Content-Type-Options" to "nosniff",

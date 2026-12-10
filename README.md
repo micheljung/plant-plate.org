@@ -97,11 +97,10 @@ send per address.
 - `/admin`: its own stricter CSP and headers (`admin/AdminAuth.kt`), not doubled by the public ones.
 - No scripts. Assets are self-hosted: the vendored `bootstrap.min.css` (SHA-384 pinned in
   `StaticAssetsTest`) and `app.css` under `src/main/resources/static/css/`.
-- Data-URI rule: Bootstrap's icons for some components are `data:` URIs, blocked on admin pages
-  by `img-src 'self'`. So on admin pages no class token may start with `form-check`,
-  `form-switch`, `btn-close`, `navbar-toggler`, `accordion` or `carousel`, none may equal
-  `is-valid`, `is-invalid` or `was-validated`, and `data-bs-theme` is not allowed. `LayoutTest`
-  enforces this. `.form-select` works through the `app.css` override.
+- The admin CSP allows `img-src 'self' data:` because Bootstrap embeds its component icons (select
+  caret, checkboxes, close button, accordion, validation) as `data:` URIs in the CSS. `data:` images
+  cannot run script; scripts stay blocked by `default-src 'none'`. Any Bootstrap component may be
+  used on admin pages.
 - App class names must not collide with Bootstrap selectors; prefix new ones with `vg-`.
 - Update Bootstrap by replacing the file byte-identically, verifying its SRI hash and updating
   `BOOTSTRAP_SRI`.

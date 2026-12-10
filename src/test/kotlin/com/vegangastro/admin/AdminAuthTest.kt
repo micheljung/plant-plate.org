@@ -107,7 +107,7 @@ class AdminAuthTest {
     assertTrue("admin-subject-1" in body)
     assertTrue("action=\"/admin/logout\"" in body)
     assertEquals(
-      "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+      "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
       page.headers["Content-Security-Policy"],
     )
     assertEquals("no-store", page.headers[HttpHeaders.CacheControl])
