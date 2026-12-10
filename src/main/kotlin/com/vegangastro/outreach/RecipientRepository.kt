@@ -66,6 +66,9 @@ class RecipientRepository(
 
   suspend fun countSent(): Long = io { queries.countSent().executeAsOne() }
 
+  /** Rows whose read-receipt pixel was loaded; shown only as a number on the admin dashboard. */
+  suspend fun countOpened(): Long = io { queries.countOpened().executeAsOne() }
+
   suspend fun countCreatedSince(since: Long): Long = io { queries.countCreatedSince(since).executeAsOne() }
 
   /** D5 daily send-cap count since [since] (epoch millis), by `updated_at`. */

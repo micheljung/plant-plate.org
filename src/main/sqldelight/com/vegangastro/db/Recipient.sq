@@ -39,6 +39,10 @@ SELECT * FROM recipient WHERE address = ?;
 countSent:
 SELECT count(*) FROM recipient WHERE status = 'sent';
 
+-- Admin dashboard (READ_RECEIPT_ENABLED only): how many mails were opened; an aggregate, no rows.
+countOpened:
+SELECT count(*) FROM recipient WHERE opened_at IS NOT NULL;
+
 countCreatedSince:
 SELECT count(*) FROM recipient WHERE created_at >= ?;
 

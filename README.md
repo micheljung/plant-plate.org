@@ -89,7 +89,8 @@ send per address.
 - Visitors never get a cookie (`VisitorCookieTest`). The only cookies are the admin login and
   session cookies with `Path=/admin`.
 - The read receipt is off by default. With it off, `/o/<token>.gif` still returns the GIF and
-  records nothing; with it on, only the first load stores `opened_at`.
+  records nothing; with it on, only the first load stores `opened_at`, and the admin dashboard
+  shows only the number of opened mails (never which addresses).
 - No third-party assets or requests from pages (`NoThirdPartyAssetsTest`).
 
 ## Security headers and styling
