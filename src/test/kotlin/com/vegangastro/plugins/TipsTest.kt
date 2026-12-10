@@ -31,7 +31,12 @@ class TipsTest {
       assertTrue("<html lang=\"$language\">" in body, language)
       assertTrue("PLATZHALTER / PLACEHOLDER" in body, language)
       assertTrue("href=\"/privacy\"" in body, language)
-      for (external in listOf("<script", "<link", "src=\"http")) assertFalse(external in body, "$language: $external")
+      for (external in listOf("<script", "src=\"http")) assertFalse(external in body, "$language: $external")
+      // Only the app's own /static/ stylesheets may be linked.
+      for (link in Regex("<link\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(body).map { it.value }) {
+        assertTrue("rel=\"stylesheet\"" in link && Regex("\\bhref=\"/static/[^\"/][^\"]*\"").containsMatchIn(link), "$language: $link")
+        assertFalse("href=\"//" in link || "href=\"http" in link.lowercase(), "$language: $link")
+      }
     }
   }
 
