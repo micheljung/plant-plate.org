@@ -56,19 +56,31 @@ reads `AppConfig.fromEnv()` (exits 1 listing all problems), starts embedded Nett
   job at a time), `DiscoveryRepository` (`search_job`, `candidate`), `ReviewHeuristic` (looks-safe flag);
   runs only when admin is configured
 - `admin/` — `OidcClient.kt` (`NimbusOidcClient`: Pocket ID login, PKCE S256, ID-token validation)
-  and `AdminAuth.kt` (`/admin/login`, `/admin/callback`, encrypted session cookies, the guard for
+  and `AdminAuth.kt` (`adminNav` replaces the old `adminHeader`; `/admin/login`, `/admin/callback`, encrypted session cookies, the guard for
   `adminArea { }` routes with CSRF via `adminForm`/`adminPostForm`); no `/admin` route exists
   unless all four `OIDC_*` variables are set
-- `plugins/` — `Routing.kt` (static assets at `/static`), `Templating.kt` (kotlinx.html DSL pages:
-  `GET /` landing page, `POST /submit`), `Health.kt` (`/health`), `Legal.kt` (`/impressum`,
+- `plugins/` — `Layout.kt` (`page()`: the one shared shell with a Bootstrap nav holding only the
+  `vegan-gastro.com` brand link, `main.container` and the unchanged footer; admin pages pass
+  `navEnd = { adminNav(session) }`), `Routing.kt` (static assets at `/static`), `Templating.kt`
+  (kotlinx.html DSL pages: `GET /` landing page, `POST /submit`; no longer holds the shell), `Health.kt` (`/health`), `Legal.kt` (`/impressum`,
   `/privacy` placeholders), `Admin.kt` (`/admin` search form, job and candidate review, approve into the queue), `Tips.kt` (`/tips/de`, `/tips/en` placeholders, the default
   `{{Website-URL}}` target), `ReadReceipt.kt` (`/o/<token>.gif` pixel), `RateLimiting.kt` (per-IP submit limit, forwarded headers, error
   pages), `Monitoring.kt` (Micrometer + Prometheus at `/metrics-micrometer`)
+- `src/main/resources/static/` — `css/bootstrap.min.css` (vendored, byte-identical, SHA-384 pinned in
+  `StaticAssetsTest`, exempt from `.editorconfig`), `css/app.css`, `img/select-caret.svg`
 - `tools/` — `InspectDb.kt` (`inspectDb` task) and `HealthCheck.kt` (Docker `HEALTHCHECK`)
 
 To add a page or endpoint, add a `routing { }` block inside the relevant `configure*`
 function (or create a new plugin module and call it from `Application.kt`). HTML is written
-in Kotlin via `call.respondHtml { }`, not in separate template files.
+in Kotlin, not in separate template files: render through `page()` from `plugins/Layout.kt` and style
+with Bootstrap classes (no inline styles, no scripts). Admin pages keep the data-URI rule: no class
+token starting with `form-check`, `form-switch`, `btn-close`, `navbar-toggler`, `accordion` or
+`carousel`, none equal to `is-valid`/`is-invalid`/`was-validated`, no `data-bs-theme` (enforced by
+`LayoutTest`); badges/alerts there only wrap existing text, never add visible strings. Do not reuse a
+Bootstrap class name for app semantics (prefix `vg-`, list it in `StaticAssetsTest`). Shell text
+(nav, footer, head) never contains `/tips/`, `estaurant`, `null`, `@`, `<script`, `url(` or
+`@import`, because tests assert these are absent from whole page bodies (`LandingPageTest:63`,
+`SubmitTest:34,78`, `SubmitValidationTest:49-50`, `DailyCapTest:35`); `LayoutTest` checks nav and footer.
 
 Privacy rule: stored data is the address, language, status, attempts and timestamps, `pixel_token`
 and `opened_at` (only with `READ_RECEIPT_ENABLED`), and discovered candidates (OSM id, name,
