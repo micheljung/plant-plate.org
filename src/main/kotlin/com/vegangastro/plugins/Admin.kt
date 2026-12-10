@@ -187,7 +187,7 @@ private class BulkCounts {
 }
 
 private fun FlowContent.roomLine(room: Room) {
-  p {
+  p(classes = "alert alert-info") {
     id = "room"
     strong { +"Heute noch ${room.left} Freigaben möglich / ${room.left} approvals left today" }
     +" (Tageslimit / daily limit ${room.cap}, davon für Besucher reserviert / reserved for visitors ${room.reserve}). "
@@ -208,11 +208,26 @@ private fun FlowContent.osmAttribution() {
 }
 
 private fun FlowContent.backToJob(jobId: Long) {
-  p { a(href = "/admin/jobs/$jobId") { +"Zurück zur Suche / Back to the search" } }
+  p { a(href = "/admin/jobs/$jobId", classes = "btn btn-outline-secondary") { +"Zurück zur Suche / Back to the search" } }
 }
 
 private fun FlowContent.backToDashboard() {
-  p { a(href = "/admin") { +"Zurück zum Admin-Bereich / Back to the admin area" } }
+  p { a(href = "/admin", classes = "btn btn-outline-secondary") { +"Zurück zum Admin-Bereich / Back to the admin area" } }
+}
+
+private fun jobStatusBadge(status: String): String = when (status) {
+  "queued" -> "text-bg-secondary"
+  "running" -> "text-bg-primary"
+  "done" -> "text-bg-success"
+  "failed" -> "text-bg-danger"
+  else -> "text-bg-light"
+}
+
+private fun candidateStatusBadge(status: String): String = when (status) {
+  "pending" -> "text-bg-secondary"
+  "approved" -> "text-bg-success"
+  "duplicate" -> "text-bg-warning"
+  else -> "text-bg-light"
 }
 
 private fun jobStatusText(status: String): String = when (status) {
@@ -238,55 +253,67 @@ private fun HTML.dashboardPage(session: AdminSession, room: Room, jobs: List<Sea
   roomLine(room)
   h2 { +"Neue Suche / New search" }
   adminPostForm("/admin/jobs", session) {
-    label {
-      +"Land / Country "
-      select {
-        name = "country"
-        Country.entries.forEach { option { value = it.iso; +it.iso } }
+    div(classes = "row g-2 align-items-end mb-4") {
+      div(classes = "col-12 col-md-2") {
+        label(classes = "form-label w-100") {
+          +"Land / Country "
+          select(classes = "form-select") {
+            name = "country"
+            Country.entries.forEach { option { value = it.iso; +it.iso } }
+          }
+        }
+      }
+      div(classes = "col-12 col-md") {
+        label(classes = "form-label w-100") {
+          +" Ort / City "
+          input(InputType.text, name = "city", classes = "form-control") {
+            required = true
+            maxLength = "80"
+          }
+        }
+      }
+      div(classes = "col-12 col-md") {
+        label(classes = "form-label w-100") {
+          +" Region (optional: Kanton oder Bundesland / canton or German state) "
+          input(InputType.text, name = "region", classes = "form-control") { maxLength = "80" }
+        }
+      }
+      div(classes = "col-12 col-md-auto") {
+        button(type = ButtonType.submit, classes = "btn btn-primary w-100 mb-2") { +"Suchen / Search" }
       }
     }
-    label {
-      +" Ort / City "
-      input(InputType.text, name = "city") {
-        required = true
-        maxLength = "80"
-      }
-    }
-    label {
-      +" Region (optional: Kanton oder Bundesland / canton or German state) "
-      input(InputType.text, name = "region") { maxLength = "80" }
-    }
-    button(type = ButtonType.submit) { +"Suchen / Search" }
   }
   h2 { +"Suchen / Searches" }
   if (jobs.isEmpty()) {
     p { +"Noch keine Suche. / No search yet." }
   } else {
     p { +"Neu laden für den aktuellen Stand. / Reload for the current state." }
-    table {
-      thead {
-        tr {
-          th { +"#" }
-          th { +"Land / Country" }
-          th { +"Ort / City" }
-          th { +"Region" }
-          th { +"Status" }
-          th { +"Gefunden / Found" }
-          th { +"Durchsucht / Scraped" }
-          th { +"Meldung / Message" }
-        }
-      }
-      tbody {
-        for (job in jobs) {
+    div(classes = "table-responsive") {
+      table(classes = "table table-sm table-striped table-hover align-middle") {
+        thead {
           tr {
-            td { a(href = "/admin/jobs/${job.id}") { +job.id.toString() } }
-            td { +job.country }
-            td { +job.city }
-            td { +(job.region ?: "") }
-            td { +jobStatusText(job.status) }
-            td { +job.places_found.toString() }
-            td { +job.scraped.toString() }
-            td { +(job.message ?: "") }
+            th { +"#" }
+            th { +"Land / Country" }
+            th { +"Ort / City" }
+            th { +"Region" }
+            th { +"Status" }
+            th { +"Gefunden / Found" }
+            th { +"Durchsucht / Scraped" }
+            th { +"Meldung / Message" }
+          }
+        }
+        tbody {
+          for (job in jobs) {
+            tr {
+              td { a(href = "/admin/jobs/${job.id}") { +job.id.toString() } }
+              td { +job.country }
+              td { +job.city }
+              td { +(job.region ?: "") }
+              td { span(classes = "badge ${jobStatusBadge(job.status)}") { +jobStatusText(job.status) } }
+              td { +job.places_found.toString() }
+              td { +job.scraped.toString() }
+              td { +(job.message ?: "") }
+            }
           }
         }
       }
@@ -332,7 +359,7 @@ private fun HTML.jobPage(session: AdminSession, room: Room, job: Search_job, can
               }
             }
           }
-          button(type = ButtonType.submit) { +"Alle sicheren freigeben / Approve all safe" }
+          button(type = ButtonType.submit, classes = "btn btn-success") { +"Alle sicheren freigeben / Approve all safe" }
         }
       }
     }
@@ -347,30 +374,32 @@ private fun FlowContent.candidateTable(session: AdminSession, candidates: List<L
     p { +"Keine. / None." }
     return
   }
-  table {
-    thead {
-      tr {
-        th { +"Name" }
-        th { +"Website" }
-        th { +"Adresse / Address" }
-        th { +"Sprache / Language" }
-        th { +"Status" }
-        th { +"Aktionen / Actions" }
-      }
-    }
-    tbody {
-      for (c in candidates) {
+  div(classes = "table-responsive") {
+    table(classes = "table table-sm table-striped table-hover align-middle") {
+      thead {
         tr {
-          id = "candidate-${c.id}"
-          td { +(c.name ?: "–") }
-          td { websiteLink(c.website) }
-          td {
-            if (c.address == null) +"keine Adresse / no address" else code { +c.address }
-            if (c.in_registry) +" (bereits im Register / already in the registry)"
+          th { +"Name" }
+          th { +"Website" }
+          th { +"Adresse / Address" }
+          th { +"Sprache / Language" }
+          th { +"Status" }
+          th { +"Aktionen / Actions" }
+        }
+      }
+      tbody {
+        for (c in candidates) {
+          tr {
+            id = "candidate-${c.id}"
+            td { +(c.name ?: "–") }
+            td { websiteLink(c.website) }
+            td {
+              if (c.address == null) +"keine Adresse / no address" else code { +c.address }
+              if (c.in_registry) +" (bereits im Register / already in the registry)"
+            }
+            td { +c.language }
+            td { span(classes = "badge ${candidateStatusBadge(c.status)}") { +candidateStatusText(c.status) } }
+            td { if (c.status == "pending") candidateActions(session, c) }
           }
-          td { +c.language }
-          td { +candidateStatusText(c.status) }
-          td { if (c.status == "pending") candidateActions(session, c) }
         }
       }
     }
@@ -393,19 +422,19 @@ private fun FlowContent.websiteLink(website: String?) {
 private fun FlowContent.candidateActions(session: AdminSession, c: ListByJob) {
   if (c.address != null) {
     adminPostForm("/admin/candidates/${c.id}/approve", session) {
-      button(type = ButtonType.submit) { +"Freigeben / Approve" }
+      button(type = ButtonType.submit, classes = "btn btn-sm btn-success mb-1") { +"Freigeben / Approve" }
     }
   }
   adminPostForm("/admin/candidates/${c.id}/ignore", session) {
-    button(type = ButtonType.submit) { +"Ignorieren / Ignore" }
+    button(type = ButtonType.submit, classes = "btn btn-sm btn-outline-secondary mb-1") { +"Ignorieren / Ignore" }
   }
   adminPostForm("/admin/candidates/${c.id}/edit", session) {
-    input(InputType.email, name = "address") {
+    input(InputType.email, name = "address", classes = "form-control form-control-sm mb-1") {
       required = true
       maxLength = "254"
       c.address?.let { value = it }
     }
-    select {
+    select(classes = "form-select form-select-sm mb-1") {
       name = "language"
       for (language in listOf("de", "en")) {
         option {
@@ -415,14 +444,14 @@ private fun FlowContent.candidateActions(session: AdminSession, c: ListByJob) {
         }
       }
     }
-    button(type = ButtonType.submit) { +"Speichern / Save" }
+    button(type = ButtonType.submit, classes = "btn btn-sm btn-outline-secondary") { +"Speichern / Save" }
   }
 }
 
 private fun HTML.approveResultPage(session: AdminSession, room: Room, candidate: Candidate, result: SubmitResult?) =
   page("Freigabe / Approval", navEnd = { adminNav(session) }) {
     h1 { +"Freigabe / Approval" }
-    p {
+    p(classes = "alert alert-secondary") {
       +(candidate.name ?: "–")
       +": "
       strong {
@@ -442,12 +471,12 @@ private fun HTML.approveResultPage(session: AdminSession, room: Room, candidate:
 private fun HTML.bulkResultPage(session: AdminSession, room: Room, job: Search_job, counts: BulkCounts) =
   page("Freigabe / Approval", navEnd = { adminNav(session) }) {
     h1 { +"Alle sicheren freigeben / Approve all safe" }
-    ul {
+    ul(classes = "list-group mb-3") {
       id = "bulk-result"
-      li { +"Vorgemerkt / Approved: ${counts.approved}" }
-      li { +"Bereits kontaktiert oder vorgemerkt / Already contacted or queued: ${counts.duplicate}" }
-      li { +"Nicht freigebbar / Not eligible: ${counts.notEligible}" }
-      li { +"Übersprungen, Tageslimit erreicht / Skipped, daily limit reached: ${counts.skipped}" }
+      li(classes = "list-group-item") { +"Vorgemerkt / Approved: ${counts.approved}" }
+      li(classes = "list-group-item") { +"Bereits kontaktiert oder vorgemerkt / Already contacted or queued: ${counts.duplicate}" }
+      li(classes = "list-group-item") { +"Nicht freigebbar / Not eligible: ${counts.notEligible}" }
+      li(classes = "list-group-item") { +"Übersprungen, Tageslimit erreicht / Skipped, daily limit reached: ${counts.skipped}" }
     }
     roomLine(room)
     backToJob(job.id)
@@ -455,23 +484,25 @@ private fun HTML.bulkResultPage(session: AdminSession, room: Room, job: Search_j
 
 private fun HTML.invalidSearchPage(session: AdminSession, field: String) = page("Ungültige Suche / Invalid search", navEnd = { adminNav(session) }) {
   h1 { +"Ungültige Suche / Invalid search" }
-  p { +"Ungültiges Feld / Invalid field: $field" }
-  p {
-    +("Land: CH oder DE. Ort und Region: nur Buchstaben, Leerzeichen und . ' / ( ) -, höchstens 80 Zeichen. / " +
-      "Country: CH or DE. City and region: letters, spaces and . ' / ( ) - only, at most 80 characters.")
+  div(classes = "alert alert-danger") {
+    p { +"Ungültiges Feld / Invalid field: $field" }
+    p {
+      +("Land: CH oder DE. Ort und Region: nur Buchstaben, Leerzeichen und . ' / ( ) -, höchstens 80 Zeichen. / " +
+        "Country: CH or DE. City and region: letters, spaces and . ' / ( ) - only, at most 80 characters.")
+    }
   }
   backToDashboard()
 }
 
 private fun HTML.noAddressPage(session: AdminSession, jobId: Long) = page("Keine Adresse / No address", navEnd = { adminNav(session) }) {
   h1 { +"Keine Adresse / No address" }
-  p { +"Dieser Kandidat hat keine E-Mail-Adresse. Erst eine eintragen. / This candidate has no e-mail address. Add one first." }
+  p(classes = "alert alert-warning") { +"Dieser Kandidat hat keine E-Mail-Adresse. Erst eine eintragen. / This candidate has no e-mail address. Add one first." }
   backToJob(jobId)
 }
 
 private fun HTML.invalidEditPage(session: AdminSession, jobId: Long) = page("Ungültige Eingabe / Invalid input", navEnd = { adminNav(session) }) {
   h1 { +"Ungültige Eingabe / Invalid input" }
-  p {
+  p(classes = "alert alert-danger") {
     +("Bitte eine gültige E-Mail-Adresse (ohne +-Zusatz, keine Beispiel-Domains) und de oder en angeben. / " +
       "Please enter a valid e-mail address (no +tag, no example domains) and de or en.")
   }
@@ -480,7 +511,7 @@ private fun HTML.invalidEditPage(session: AdminSession, jobId: Long) = page("Ung
 
 private fun HTML.notPendingPage(session: AdminSession, jobId: Long) = page("Bereits entschieden / Already decided", navEnd = { adminNav(session) }) {
   h1 { +"Bereits entschieden / Already decided" }
-  p { +"Dieser Kandidat ist nicht mehr offen. / This candidate is no longer pending." }
+  p(classes = "alert alert-warning") { +"Dieser Kandidat ist nicht mehr offen. / This candidate is no longer pending." }
   backToJob(jobId)
 }
 

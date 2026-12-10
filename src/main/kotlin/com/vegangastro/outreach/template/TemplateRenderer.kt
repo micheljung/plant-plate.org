@@ -76,9 +76,8 @@ object TemplateRenderer {
  * in a box labelled "Vorschau / Preview". Links are rendered as plain text, not as dead anchors.
  */
 fun FlowContent.preview(template: OutreachTemplate) {
-  section(classes = "mail-preview") {
+  section(classes = "mail-preview card card-body") {
     attributes["lang"] = template.language
-    attributes["style"] = "border: 1px solid #999; border-radius: 4px; padding: 0 1em; margin: 1em 0;"
     h2 { +"Vorschau / Preview" }
     p {
       strong { +"Betreff / Subject: " }

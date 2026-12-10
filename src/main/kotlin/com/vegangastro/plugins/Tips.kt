@@ -20,28 +20,28 @@ fun Application.configureTips() {
 
 private fun HTML.germanTipsPage() = page("Ideen für eine pflanzliche Speisekarte", "de") {
   h1 { +"Ideen für eine pflanzliche Speisekarte" }
-  p(classes = "placeholder") {
+  p(classes = "vg-placeholder alert alert-warning") {
     strong { +"PLATZHALTER / PLACEHOLDER: " }
     +"Die endgültigen Tipps folgen."
   }
-  ul {
-    li { +"Ein bestehendes Gericht pflanzlich anbieten, zum Beispiel mit Hülsenfrüchten statt Fleisch." }
-    li { +"Pflanzliche Gerichte auf der Karte gut sichtbar kennzeichnen." }
-    li { +"Pflanzliche Milch für Kaffee bereithalten." }
+  ul(classes = "list-group mb-3") {
+    li(classes = "list-group-item") { +"Ein bestehendes Gericht pflanzlich anbieten, zum Beispiel mit Hülsenfrüchten statt Fleisch." }
+    li(classes = "list-group-item") { +"Pflanzliche Gerichte auf der Karte gut sichtbar kennzeichnen." }
+    li(classes = "list-group-item") { +"Pflanzliche Milch für Kaffee bereithalten." }
   }
-  p { a(href = "/tips/en") { +"English" } }
+  p { a(href = "/tips/en", classes = "btn btn-outline-secondary btn-sm") { +"English" } }
 }
 
 private fun HTML.englishTipsPage() = page("Ideas for a plant-based menu", "en") {
   h1 { +"Ideas for a plant-based menu" }
-  p(classes = "placeholder") {
+  p(classes = "vg-placeholder alert alert-warning") {
     strong { +"PLATZHALTER / PLACEHOLDER: " }
     +"The final tips will follow."
   }
-  ul {
-    li { +"Offer an existing dish in a plant-based version, for example with pulses instead of meat." }
-    li { +"Mark plant-based dishes clearly on the menu." }
-    li { +"Keep a plant-based milk for coffee." }
+  ul(classes = "list-group mb-3") {
+    li(classes = "list-group-item") { +"Offer an existing dish in a plant-based version, for example with pulses instead of meat." }
+    li(classes = "list-group-item") { +"Mark plant-based dishes clearly on the menu." }
+    li(classes = "list-group-item") { +"Keep a plant-based milk for coffee." }
   }
-  p { a(href = "/tips/de") { +"Deutsch" } }
+  p { a(href = "/tips/de", classes = "btn btn-outline-secondary btn-sm") { +"Deutsch" } }
 }

@@ -64,13 +64,13 @@ internal fun sameOrigin(origin: String?, referer: String?, publicHost: String): 
 }
 
 private fun FlowContent.backLink() {
-  p { a(href = "/") { +"Zurück / Back" } }
+  p { a(href = "/", classes = "btn btn-outline-secondary") { +"Zurück / Back" } }
 }
 
 private fun HTML.landingPage(sent: Long) = page("vegan-gastro.com") {
-  h1 { +"Let's ask all restaurants to offer vegan menus" }
-  p {
-    span { id = "sent-count"; +sent.toString() }
+  h1(classes = "display-6") { +"Let's ask all restaurants to offer vegan menus" }
+  p(classes = "lead") {
+    span(classes = "badge text-bg-success") { id = "sent-count"; +sent.toString() }
     +" restaurants have been contacted"
   }
   h2 { +"How it works" }
@@ -80,21 +80,25 @@ private fun HTML.landingPage(sent: Long) = page("vegan-gastro.com") {
     li { +"We'll send them the e-mail shown below" }
   }
   p { +"Each e-mail address will only be contacted once" }
-  form(action = "/submit", method = FormMethod.post, encType = FormEncType.applicationXWwwFormUrlEncoded) {
-    label {
-      +"E-Mail "
-      input(InputType.email, name = "emailAddress") {
-        required = true
-        maxLength = "254"
-        placeholder = "info@restaurant.ch"
+  form(action = "/submit", method = FormMethod.post, encType = FormEncType.applicationXWwwFormUrlEncoded, classes = "row g-2 align-items-end mb-4") {
+    div(classes = "col-12 col-md") {
+      label(classes = "form-label w-100") {
+        +"E-Mail "
+        input(InputType.email, name = "emailAddress", classes = "form-control") {
+          required = true
+          maxLength = "254"
+          placeholder = "info@restaurant.ch"
+        }
       }
     }
-    label {
-      +" Sprache / Language "
-      select {
-        name = "language"
-        option { value = "de"; +"Deutsch" }
-        option { value = "en"; +"English" }
+    div(classes = "col-12 col-md") {
+      label(classes = "form-label w-100") {
+        +" Sprache / Language "
+        select(classes = "form-select") {
+          name = "language"
+          option { value = "de"; +"Deutsch" }
+          option { value = "en"; +"English" }
+        }
       }
     }
     // Honeypot: invisible to people, filled in by naive bots.
@@ -109,66 +113,84 @@ private fun HTML.landingPage(sent: Long) = page("vegan-gastro.com") {
         }
       }
     }
-    button(type = ButtonType.submit) { +"Submit" }
+    div(classes = "col-12 col-md-auto") {
+      button(type = ButtonType.submit, classes = "btn btn-success w-100 mb-2") { +"Submit" }
+    }
   }
-  preview(GermanTemplate)
-  preview(EnglishTemplate)
+  div(classes = "row row-cols-1 row-cols-lg-2 g-3") {
+    div(classes = "col") { preview(GermanTemplate) }
+    div(classes = "col") { preview(EnglishTemplate) }
+  }
 }
 
 internal fun HTML.queuedPage() = page("Danke / Thank you") {
   h1 { +"Danke! / Thank you!" }
-  p { +"Danke! Die Anfrage ist vorgemerkt und wird einmalig versendet." }
-  p { +"Thank you! The request is queued and will be sent once." }
+  div(classes = "alert alert-success") {
+    p { +"Danke! Die Anfrage ist vorgemerkt und wird einmalig versendet." }
+    p { +"Thank you! The request is queued and will be sent once." }
+  }
   backLink()
 }
 
 private fun HTML.alreadyContactedPage() = page("Bereits eingereicht / Already submitted") {
   h1 { +"Bereits eingereicht / Already submitted" }
-  p {
-    +("Diese Adresse wurde bereits eingereicht. Wir schreiben jeder Adresse höchstens einmal, " +
-      "darum gibt es keinen weiteren Versuch.")
-  }
-  p {
-    +("This address has already been submitted. We write to each address at most once, " +
-      "so there will be no further attempt.")
+  div(classes = "alert alert-warning") {
+    p {
+      +("Diese Adresse wurde bereits eingereicht. Wir schreiben jeder Adresse höchstens einmal, " +
+        "darum gibt es keinen weiteren Versuch.")
+    }
+    p {
+      +("This address has already been submitted. We write to each address at most once, " +
+        "so there will be no further attempt.")
+    }
   }
   backLink()
 }
 
 private fun HTML.invalidPage() = page("Ungültige Eingabe / Invalid input") {
   h1 { +"Ungültige Eingabe / Invalid input" }
-  p {
-    +("Bitte eine gültige E-Mail-Adresse eines Restaurants angeben (ohne +-Zusatz, ohne Umlaute vor dem @, " +
-      "keine Beispiel-Domains) und Deutsch oder Englisch wählen.")
-  }
-  p {
-    +("Please enter a valid restaurant e-mail address (no +tag, only ASCII before the @, no example domains) " +
-      "and choose German or English.")
+  div(classes = "alert alert-danger") {
+    p {
+      +("Bitte eine gültige E-Mail-Adresse eines Restaurants angeben (ohne +-Zusatz, ohne Umlaute vor dem @, " +
+        "keine Beispiel-Domains) und Deutsch oder Englisch wählen.")
+    }
+    p {
+      +("Please enter a valid restaurant e-mail address (no +tag, only ASCII before the @, no example domains) " +
+        "and choose German or English.")
+    }
   }
   backLink()
 }
 
 private fun HTML.queueFullPage() = page("Tageslimit erreicht / Daily limit reached") {
   h1 { +"Tageslimit erreicht / Daily limit reached" }
-  p { +"Für heute sind keine weiteren Anfragen möglich. Bitte morgen erneut versuchen." }
-  p { +"No more requests can be accepted today. Please try again tomorrow." }
+  div(classes = "alert alert-warning") {
+    p { +"Für heute sind keine weiteren Anfragen möglich. Bitte morgen erneut versuchen." }
+    p { +"No more requests can be accepted today. Please try again tomorrow." }
+  }
   backLink()
 }
 
 private fun HTML.forbiddenPage() = page("Nicht erlaubt / Forbidden") {
   h1 { +"Nicht erlaubt / Forbidden" }
-  p { +"Bitte das Formular auf dieser Website verwenden. / Please use the form on this website." }
+  div(classes = "alert alert-danger") {
+    p { +"Bitte das Formular auf dieser Website verwenden. / Please use the form on this website." }
+  }
   backLink()
 }
 
 internal fun HTML.tooManyRequestsPage() = page("Zu viele Anfragen / Too many requests") {
   h1 { +"Zu viele Anfragen / Too many requests" }
-  p { +"Bitte später erneut versuchen. / Please try again later." }
+  div(classes = "alert alert-warning") {
+    p { +"Bitte später erneut versuchen. / Please try again later." }
+  }
   backLink()
 }
 
 internal fun HTML.unavailablePage() = page("Vorübergehend nicht verfügbar / Temporarily unavailable") {
   h1 { +"Vorübergehend nicht verfügbar / Temporarily unavailable" }
-  p { +"Bitte in einigen Minuten erneut versuchen. / Please try again in a few minutes." }
+  div(classes = "alert alert-warning") {
+    p { +"Bitte in einigen Minuten erneut versuchen. / Please try again in a few minutes." }
+  }
   backLink()
 }
