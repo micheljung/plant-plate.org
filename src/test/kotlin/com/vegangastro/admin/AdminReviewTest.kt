@@ -368,4 +368,28 @@ class AdminReviewTest {
     assertNotNull(link)
     assertTrue("rel=\"noopener noreferrer nofollow\"" in link.value, link.value)
   }
+
+  @Test
+  fun dashboardShowsOnlyTheOpenedCountWithTheReadReceipt() = withAdmin("READ_RECEIPT_ENABLED" to "true") {
+    val tokens = listOf("a@one.ch", "b@two.ch", "c@three.ch").map { address ->
+      t.repo.submit(address, "de")
+      t.repo.findByAddress(address)!!.pixel_token!!
+    }
+    assertTrue(Regex("id=\"opened-count\">0<").containsMatchIn(get("/admin").bodyAsText()))
+    assertTrue(t.repo.markOpened(tokens[0]))
+    assertTrue(t.repo.markOpened(tokens[2]))
+    val body = get("/admin").bodyAsText()
+    assertTrue("Geöffnete Mails / Opened mails: " in body)
+    assertTrue(Regex("id=\"opened-count\">2<").containsMatchIn(body))
+    // An aggregate only: no address or pixel token reaches the page.
+    for (secret in tokens + listOf("one.ch", "two.ch", "three.ch")) assertFalse(secret in body, secret)
+  }
+
+  @Test
+  fun dashboardShowsNoOpenedCountWithoutTheReadReceipt() = withAdmin("READ_RECEIPT_ENABLED" to "false") {
+    t.repo.submit("a@one.ch", "de")
+    val body = get("/admin").bodyAsText()
+    assertFalse("opened-count" in body)
+    assertFalse("Opened" in body)
+  }
 }

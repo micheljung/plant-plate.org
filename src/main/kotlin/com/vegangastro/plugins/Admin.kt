@@ -35,7 +35,8 @@ private val mailLanguages = setOf("de", "en")
 /**
  * The admin review pages, registered inside the admin area (the guard in `configureAdmin` has
  * checked the session and, for POSTs, the origin and CSRF token):
- * - `GET /admin`: today's remaining admin slots, the search form and the job list;
+ * - `GET /admin`: today's remaining admin slots, the opened-mail count (only with
+ *   `READ_RECEIPT_ENABLED`), the search form and the job list;
  * - `POST /admin/jobs`: queues a search and nudges the discovery worker;
  * - `GET /admin/jobs/{id}`: progress (meta refresh while queued or running) and the candidates,
  *   split into "looks safe" and "needs review" by [ReviewHeuristic];
@@ -75,7 +76,8 @@ fun Route.configureAdminReview(
   get {
     val jobs = discovery.listJobs(JOB_LIST_LIMIT)
     val room = room()
-    call.respondHtml { dashboardPage(call.adminSession, room, jobs) }
+    val opened = if (config.readReceiptEnabled) recipients.countOpened() else null
+    call.respondHtml { dashboardPage(call.adminSession, room, jobs, opened) }
   }
 
   post("/jobs") {
@@ -248,9 +250,19 @@ private fun candidateStatusText(status: String): String = when (status) {
 
 private fun isActive(job: Search_job): Boolean = job.status == "queued" || job.status == "running"
 
-private fun HTML.dashboardPage(session: AdminSession, room: Room, jobs: List<Search_job>) = page("Admin", navEnd = { adminNav(session) }) {
+/** [opened] is the read-receipt count, null (not shown) when `READ_RECEIPT_ENABLED` is off. */
+private fun HTML.dashboardPage(session: AdminSession, room: Room, jobs: List<Search_job>, opened: Long?) = page("Admin", navEnd = { adminNav(session) }) {
   h1 { +"Admin" }
   roomLine(room)
+  if (opened != null) {
+    p {
+      +"Geöffnete Mails / Opened mails: "
+      span(classes = "badge text-bg-secondary") {
+        id = "opened-count"
+        +opened.toString()
+      }
+    }
+  }
   h2 { +"Neue Suche / New search" }
   adminPostForm("/admin/jobs", session) {
     div(classes = "row g-2 align-items-end mb-4") {
