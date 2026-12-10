@@ -115,6 +115,8 @@ class AdminReviewTest {
     assertTrue("Found: 4, scraped: 4" in done)
     val dashboard = get("/admin").bodyAsText()
     assertTrue("href=\"/admin/jobs/1\"" in dashboard)
+    assertTrue(Regex("""<time datetime="\d{4}-\d\d-\d\dT[\d:.]+Z">\d{4}-\d\d-\d\d \d\d:\d\d UTC</time>""").containsMatchIn(dashboard), "search time on the dashboard")
+    assertTrue("Started: <time" in done && "Finished: <time" in done, "search times on the job page")
     assertTrue(">Done</span>" in dashboard)
     assertTrue("Data by OpenStreetMap contributors" in dashboard && "Data by OpenStreetMap contributors" in done)
     assertTrue("href=\"https://www.openstreetmap.org/copyright\"" in done)
@@ -379,7 +381,7 @@ class AdminReviewTest {
     assertTrue(t.repo.markOpened(tokens[0]))
     assertTrue(t.repo.markOpened(tokens[2]))
     val body = get("/admin").bodyAsText()
-    assertTrue("Opened mails: " in body)
+    assertTrue(">Opened mails<" in body)
     assertTrue(Regex("id=\"opened-count\">2<").containsMatchIn(body))
     // An aggregate only: no address or pixel token reaches the page.
     for (secret in tokens + listOf("one.ch", "two.ch", "three.ch")) assertFalse(secret in body, secret)

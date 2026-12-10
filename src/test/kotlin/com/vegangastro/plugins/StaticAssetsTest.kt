@@ -65,7 +65,7 @@ class StaticAssetsTest {
   @Test
   fun appClassNamesAreNotBootstrapSelectors() {
     val bootstrap = String(resource("static/css/bootstrap.min.css"), Charsets.UTF_8)
-    for (name in listOf("vg-placeholder", "vg-actions", "vg-nav", "vg-hero", "vg-form", "vg-steps", "vg-status", "vg-prose", "vg-narrow", "vg-skip", "vg-counter", "vg-note", "vg-status-icon", "vg-status-ok", "vg-status-warn", "vg-status-error", "hp", "token", "mail-preview")) {
+    for (name in listOf("vg-placeholder", "vg-actions", "vg-progress", "vg-nav", "vg-hero", "vg-form", "vg-steps", "vg-status", "vg-prose", "vg-narrow", "vg-skip", "vg-counter", "vg-note", "vg-status-icon", "vg-status-ok", "vg-status-warn", "vg-status-error", "hp", "token", "mail-preview")) {
       assertFalse(Regex("""\.${Regex.escape(name)}(?![\w-])""").containsMatchIn(bootstrap), name)
     }
   }
