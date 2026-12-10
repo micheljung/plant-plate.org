@@ -19,3 +19,8 @@
 .alert > p:last-child {
   margin-bottom: 0;
 }
+
+/* Admin candidate table: keeps the Actions cell (buttons, address field, language) usable on narrow screens. */
+.vg-actions {
+  min-width: 14rem;
+}
