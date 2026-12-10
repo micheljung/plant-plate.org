@@ -27,6 +27,10 @@ fun Application.configureTips() {
 private fun tipsUi(lang: Lang) = UiLang(lang, explicit = true) { "/tips/${it.code}" }
 
 private fun HTML.germanTipsPage() = page("Ideen für eine pflanzliche Speisekarte", tipsUi(Lang.DE)) {
+  div(classes = "vg-prose") { germanTips() }
+}
+
+private fun FlowContent.germanTips() {
   h1 { +"Ideen für eine pflanzliche Speisekarte" }
   p(classes = "vg-placeholder alert alert-warning") {
     strong { +"PLATZHALTER: " }
@@ -44,7 +48,7 @@ private const val ENGLISH_TIPS_TITLE = "7 Essential Tips for Adding Vegan and Ve
 
 /** The English article, ported as text from the earlier draft site (no fonts, images or links of its own). */
 private fun HTML.englishTipsPage() = page(ENGLISH_TIPS_TITLE, tipsUi(Lang.EN)) {
-  article(classes = "mb-4") {
+  article(classes = "vg-prose mb-4") {
     h1(classes = "mb-4") { +ENGLISH_TIPS_TITLE }
 
     h2(classes = "h3 mt-4") { +"The Benefits of Adding Vegan Dishes to Your Menu" }
@@ -138,7 +142,7 @@ private fun HTML.englishTipsPage() = page(ENGLISH_TIPS_TITLE, tipsUi(Lang.EN)) {
       p { +"A great way to spread the word is through your restaurant’s social media. Release images of the new dishes on Instagram." }
     }
   }
-  p { otherTipsLink(Lang.DE, "Deutsch") }
+  div(classes = "vg-prose") { p { otherTipsLink(Lang.DE, "Deutsch") } }
 }
 
 private fun FlowContent.tip(heading: String, body: FlowContent.() -> Unit) {

@@ -26,12 +26,14 @@ fun Application.configureLegal(readReceiptEnabled: Boolean, adminEnabled: Boolea
 }
 
 private fun HTML.legalPage(ui: UiLang, title: String, extra: FlowContent.() -> Unit = {}) = page(title, ui) {
-  h1 { +title }
-  p(classes = "vg-placeholder alert alert-warning") {
-    strong { +ui.t(de = "PLATZHALTER: ", en = "PLACEHOLDER: ") }
-    +ui.t(de = "Der rechtliche Text folgt.", en = "The legal text will follow.")
+  div(classes = "vg-prose") {
+    h1 { +title }
+    p(classes = "vg-placeholder alert alert-warning") {
+      strong { +ui.t(de = "PLATZHALTER: ", en = "PLACEHOLDER: ") }
+      +ui.t(de = "Der rechtliche Text folgt.", en = "The legal text will follow.")
+    }
+    extra()
   }
-  extra()
 }
 
 private fun FlowContent.storedData(ui: UiLang, readReceiptEnabled: Boolean, adminEnabled: Boolean) {

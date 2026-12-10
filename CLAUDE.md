@@ -71,7 +71,7 @@ reads `AppConfig.fromEnv()` (exits 1 listing all problems), starts embedded Nett
   `{{Website-URL}}` target; fixed language, the switcher links to the other tips page), `ReadReceipt.kt` (`/o/<token>.gif` pixel), `RateLimiting.kt` (per-IP submit limit, forwarded headers, error
   pages), `Monitoring.kt` (Micrometer + Prometheus at `/metrics-micrometer`)
 - `src/main/resources/static/` — `css/bootstrap.min.css` (vendored, byte-identical, SHA-384 pinned in
-  `StaticAssetsTest`, exempt from `.editorconfig`) and `css/app.css`
+  `StaticAssetsTest`, exempt from `.editorconfig`) and `css/app.css` (green theme set through Bootstrap variables, landing, status and prose styles)
 - `tools/` — `InspectDb.kt` (`inspectDb` task) and `HealthCheck.kt` (Docker `HEALTHCHECK`)
 
 To add a page or endpoint, add a `routing { }` block inside the relevant `configure*`
