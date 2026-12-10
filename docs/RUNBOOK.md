@@ -250,7 +250,7 @@ configuration, the first-open time (`READ_RECEIPT_ENABLED`) and discovered candi
 
 ## Published image
 
-`.github/workflows/ci.yml` runs `./gradlew build` on every push and pull request. Pushes to `main`
+`.github/workflows/ci.yml` runs `./gradlew build` on every pull request and on pushes to `main` and `v*` tags. Pushes to `main`
 and `v*` tags then publish `ghcr.io/micheljung/vegan-gastro.com` with these tags: `latest` (from
 `main`), `sha-<commit>`, and the version for a `vX.Y.Z` tag. After the first push, set the package
 visibility under the repository's Packages settings if the image should be pullable without login.
