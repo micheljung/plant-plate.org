@@ -240,14 +240,20 @@ fun FlowContent.adminPostForm(action: String, session: AdminSession, content: FO
   }
 }
 
-/** Who is logged in, and the logout button; at the top of every admin page. */
-fun FlowContent.adminHeader(session: AdminSession) {
-  p {
-    +"Angemeldet als / Logged in as "
-    code { +session.subject }
-  }
-  adminPostForm("/admin/logout", session) {
-    button(type = ButtonType.submit) { +"Abmelden / Log out" }
+/**
+ * The admin end of the navbar (`page(navEnd = { adminNav(session) })`): a link to the dashboard,
+ * who is logged in, and the logout button. One root element, so it stays one flex item.
+ */
+fun FlowContent.adminNav(session: AdminSession) {
+  div(classes = "d-flex flex-wrap align-items-center gap-2 ms-auto") {
+    a(href = "/admin") { +"Admin" }
+    span {
+      +"Angemeldet als / Logged in as "
+      code(classes = "text-break") { +session.subject }
+    }
+    adminPostForm("/admin/logout", session) {
+      button(type = ButtonType.submit, classes = "btn btn-outline-secondary btn-sm") { +"Abmelden / Log out" }
+    }
   }
 }
 

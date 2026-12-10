@@ -2,7 +2,7 @@ package com.vegangastro.plugins
 
 import com.vegangastro.admin.AdminSession
 import com.vegangastro.admin.adminForm
-import com.vegangastro.admin.adminHeader
+import com.vegangastro.admin.adminNav
 import com.vegangastro.admin.adminPostForm
 import com.vegangastro.admin.adminSession
 import com.vegangastro.config.AppConfig
@@ -81,12 +81,12 @@ fun Route.configureAdminReview(
   post("/jobs") {
     val form = call.adminForm
     val country = Country.fromIso(form["country"])
-      ?: return@post call.respondHtml(HttpStatusCode.BadRequest) { invalidSearchPage("Land / Country") }
+      ?: return@post call.respondHtml(HttpStatusCode.BadRequest) { invalidSearchPage(call.adminSession, "Land / Country") }
     val city = PlaceName.normalize(form["city"])
-      ?: return@post call.respondHtml(HttpStatusCode.BadRequest) { invalidSearchPage("Ort / City") }
+      ?: return@post call.respondHtml(HttpStatusCode.BadRequest) { invalidSearchPage(call.adminSession, "Ort / City") }
     val rawRegion = form["region"]?.takeIf { it.isNotBlank() }
     val region = rawRegion?.let {
-      PlaceName.normalize(it) ?: return@post call.respondHtml(HttpStatusCode.BadRequest) { invalidSearchPage("Region") }
+      PlaceName.normalize(it) ?: return@post call.respondHtml(HttpStatusCode.BadRequest) { invalidSearchPage(call.adminSession, "Region") }
     }
     val id = discovery.insertJob(country, city, region)
     worker.nudge()
@@ -95,7 +95,7 @@ fun Route.configureAdminReview(
 
   get("/jobs/{id}") {
     val job = call.parameters["id"]?.toLongOrNull()?.let { discovery.findJob(it) }
-      ?: return@get call.respondHtml(HttpStatusCode.NotFound) { notFoundPage() }
+      ?: return@get call.respondHtml(HttpStatusCode.NotFound) { notFoundPage(call.adminSession) }
     val candidates = discovery.listByJob(job.id)
     val room = room()
     call.respondHtml { jobPage(call.adminSession, room, job, candidates) }
@@ -103,7 +103,7 @@ fun Route.configureAdminReview(
 
   post("/jobs/{id}/approve-safe") {
     val job = call.parameters["id"]?.toLongOrNull()?.let { discovery.findJob(it) }
-      ?: return@post call.respondHtml(HttpStatusCode.NotFound) { notFoundPage() }
+      ?: return@post call.respondHtml(HttpStatusCode.NotFound) { notFoundPage(call.adminSession) }
     // Only the ids rendered on the page, each re-checked: same job, safe, pending, with an address.
     val ids = call.adminForm.getAll("id").orEmpty().mapNotNull { it.toLongOrNull() }.distinct()
     val counts = BulkCounts()
@@ -133,9 +133,9 @@ fun Route.configureAdminReview(
   route("/candidates/{id}") {
     post("/approve") {
       val candidate = call.parameters["id"]?.toLongOrNull()?.let { discovery.findCandidate(it) }
-        ?: return@post call.respondHtml(HttpStatusCode.NotFound) { notFoundPage() }
+        ?: return@post call.respondHtml(HttpStatusCode.NotFound) { notFoundPage(call.adminSession) }
       val address = candidate.address
-        ?: return@post call.respondHtml(HttpStatusCode.BadRequest) { noAddressPage(candidate.job_id) }
+        ?: return@post call.respondHtml(HttpStatusCode.BadRequest) { noAddressPage(call.adminSession, candidate.job_id) }
       // An ignored candidate stays ignored; any other status goes to the registry, which decides.
       val result = if (candidate.status == "ignored") null else approve(candidate, address)
       val room = room()
@@ -145,25 +145,25 @@ fun Route.configureAdminReview(
 
     post("/ignore") {
       val candidate = call.parameters["id"]?.toLongOrNull()?.let { discovery.findCandidate(it) }
-        ?: return@post call.respondHtml(HttpStatusCode.NotFound) { notFoundPage() }
+        ?: return@post call.respondHtml(HttpStatusCode.NotFound) { notFoundPage(call.adminSession) }
       if (!discovery.setStatus(candidate.id, "ignored")) {
-        return@post call.respondHtml(HttpStatusCode.Conflict) { notPendingPage(candidate.job_id) }
+        return@post call.respondHtml(HttpStatusCode.Conflict) { notPendingPage(call.adminSession, candidate.job_id) }
       }
       call.seeOther("/admin/jobs/${candidate.job_id}")
     }
 
     post("/edit") {
       val candidate = call.parameters["id"]?.toLongOrNull()?.let { discovery.findCandidate(it) }
-        ?: return@post call.respondHtml(HttpStatusCode.NotFound) { notFoundPage() }
+        ?: return@post call.respondHtml(HttpStatusCode.NotFound) { notFoundPage(call.adminSession) }
       val form = call.adminForm
       val check = EmailAddress.normalize(form["address"], config.extraJunkDomains)
       val language = form["language"]?.takeIf { it in mailLanguages }
       if (check !is AddressCheck.Valid || language == null) {
-        return@post call.respondHtml(HttpStatusCode.BadRequest) { invalidEditPage(candidate.job_id) }
+        return@post call.respondHtml(HttpStatusCode.BadRequest) { invalidEditPage(call.adminSession, candidate.job_id) }
       }
       val looksSafe = ReviewHeuristic.looksSafe(check.address, candidate.website)
       if (!discovery.editCandidate(candidate.id, check.address, language, looksSafe)) {
-        return@post call.respondHtml(HttpStatusCode.Conflict) { notPendingPage(candidate.job_id) }
+        return@post call.respondHtml(HttpStatusCode.Conflict) { notPendingPage(call.adminSession, candidate.job_id) }
       }
       call.seeOther("/admin/jobs/${candidate.job_id}")
     }
@@ -233,8 +233,7 @@ private fun candidateStatusText(status: String): String = when (status) {
 
 private fun isActive(job: Search_job): Boolean = job.status == "queued" || job.status == "running"
 
-private fun HTML.dashboardPage(session: AdminSession, room: Room, jobs: List<Search_job>) = page("Admin") {
-  adminHeader(session)
+private fun HTML.dashboardPage(session: AdminSession, room: Room, jobs: List<Search_job>) = page("Admin", navEnd = { adminNav(session) }) {
   h1 { +"Admin" }
   roomLine(room)
   h2 { +"Neue Suche / New search" }
@@ -297,8 +296,7 @@ private fun HTML.dashboardPage(session: AdminSession, room: Room, jobs: List<Sea
 }
 
 private fun HTML.jobPage(session: AdminSession, room: Room, job: Search_job, candidates: List<ListByJob>) =
-  page("Suche / Search #${job.id}", refreshSeconds = if (isActive(job)) REFRESH_SECONDS else null) {
-    adminHeader(session)
+  page("Suche / Search #${job.id}", refreshSeconds = if (isActive(job)) REFRESH_SECONDS else null, navEnd = { adminNav(session) }) {
     backToDashboard()
     h1 { +"Suche / Search #${job.id}: ${job.city}${job.region?.let { " ($it)" } ?: ""}, ${job.country}" }
     p {
@@ -422,8 +420,7 @@ private fun FlowContent.candidateActions(session: AdminSession, c: ListByJob) {
 }
 
 private fun HTML.approveResultPage(session: AdminSession, room: Room, candidate: Candidate, result: SubmitResult?) =
-  page("Freigabe / Approval") {
-    adminHeader(session)
+  page("Freigabe / Approval", navEnd = { adminNav(session) }) {
     h1 { +"Freigabe / Approval" }
     p {
       +(candidate.name ?: "–")
@@ -443,8 +440,7 @@ private fun HTML.approveResultPage(session: AdminSession, room: Room, candidate:
   }
 
 private fun HTML.bulkResultPage(session: AdminSession, room: Room, job: Search_job, counts: BulkCounts) =
-  page("Freigabe / Approval") {
-    adminHeader(session)
+  page("Freigabe / Approval", navEnd = { adminNav(session) }) {
     h1 { +"Alle sicheren freigeben / Approve all safe" }
     ul {
       id = "bulk-result"
@@ -457,7 +453,7 @@ private fun HTML.bulkResultPage(session: AdminSession, room: Room, job: Search_j
     backToJob(job.id)
   }
 
-private fun HTML.invalidSearchPage(field: String) = page("Ungültige Suche / Invalid search") {
+private fun HTML.invalidSearchPage(session: AdminSession, field: String) = page("Ungültige Suche / Invalid search", navEnd = { adminNav(session) }) {
   h1 { +"Ungültige Suche / Invalid search" }
   p { +"Ungültiges Feld / Invalid field: $field" }
   p {
@@ -467,13 +463,13 @@ private fun HTML.invalidSearchPage(field: String) = page("Ungültige Suche / Inv
   backToDashboard()
 }
 
-private fun HTML.noAddressPage(jobId: Long) = page("Keine Adresse / No address") {
+private fun HTML.noAddressPage(session: AdminSession, jobId: Long) = page("Keine Adresse / No address", navEnd = { adminNav(session) }) {
   h1 { +"Keine Adresse / No address" }
   p { +"Dieser Kandidat hat keine E-Mail-Adresse. Erst eine eintragen. / This candidate has no e-mail address. Add one first." }
   backToJob(jobId)
 }
 
-private fun HTML.invalidEditPage(jobId: Long) = page("Ungültige Eingabe / Invalid input") {
+private fun HTML.invalidEditPage(session: AdminSession, jobId: Long) = page("Ungültige Eingabe / Invalid input", navEnd = { adminNav(session) }) {
   h1 { +"Ungültige Eingabe / Invalid input" }
   p {
     +("Bitte eine gültige E-Mail-Adresse (ohne +-Zusatz, keine Beispiel-Domains) und de oder en angeben. / " +
@@ -482,13 +478,13 @@ private fun HTML.invalidEditPage(jobId: Long) = page("Ungültige Eingabe / Inval
   backToJob(jobId)
 }
 
-private fun HTML.notPendingPage(jobId: Long) = page("Bereits entschieden / Already decided") {
+private fun HTML.notPendingPage(session: AdminSession, jobId: Long) = page("Bereits entschieden / Already decided", navEnd = { adminNav(session) }) {
   h1 { +"Bereits entschieden / Already decided" }
   p { +"Dieser Kandidat ist nicht mehr offen. / This candidate is no longer pending." }
   backToJob(jobId)
 }
 
-private fun HTML.notFoundPage() = page("Nicht gefunden / Not found") {
+private fun HTML.notFoundPage(session: AdminSession) = page("Nicht gefunden / Not found", navEnd = { adminNav(session) }) {
   h1 { +"Nicht gefunden / Not found" }
   backToDashboard()
 }
