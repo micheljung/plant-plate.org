@@ -259,25 +259,25 @@ fun FlowContent.adminNav(session: AdminSession) {
 
 private fun HTML.loggedOutPage() = page("Abgemeldet / Logged out") {
   h1 { +"Abgemeldet / Logged out" }
-  p { a(href = "/admin/login") { +"Wieder anmelden / Log in again" } }
+  p { a(href = "/admin/login", classes = "btn btn-primary") { +"Wieder anmelden / Log in again" } }
 }
 
 private fun HTML.loginFailedPage() = page("Anmeldung fehlgeschlagen / Login failed") {
   h1 { +"Anmeldung fehlgeschlagen / Login failed" }
-  p { a(href = "/admin/login") { +"Erneut versuchen / Try again" } }
+  p { a(href = "/admin/login", classes = "btn btn-primary") { +"Erneut versuchen / Try again" } }
 }
 
 private fun HTML.notInGroupPage() = page("Kein Zugriff / No access") {
   h1 { +"Kein Zugriff / No access" }
-  p { +"Dieses Konto gehört nicht zur Admin-Gruppe. / This account is not in the admin group." }
+  p(classes = "alert alert-danger") { +"Dieses Konto gehört nicht zur Admin-Gruppe. / This account is not in the admin group." }
 }
 
 private fun HTML.providerUnavailablePage() = page("Anmeldedienst nicht erreichbar / Login provider unavailable") {
   h1 { +"Anmeldedienst nicht erreichbar / Login provider unavailable" }
-  p { +"Bitte später erneut versuchen. / Please try again later." }
+  p(classes = "alert alert-warning") { +"Bitte später erneut versuchen. / Please try again later." }
 }
 
 private fun HTML.adminForbiddenPage() = page("Nicht erlaubt / Forbidden") {
   h1 { +"Nicht erlaubt / Forbidden" }
-  p { a(href = "/admin") { +"Zurück zum Admin-Bereich / Back to the admin area" } }
+  p { a(href = "/admin", classes = "btn btn-outline-secondary") { +"Zurück zum Admin-Bereich / Back to the admin area" } }
 }

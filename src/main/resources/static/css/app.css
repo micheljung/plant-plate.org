@@ -19,3 +19,8 @@
 .mail-preview p:last-child {
   margin-bottom: 0;
 }
+
+/* No trailing gap inside alerts that wrap paragraphs. */
+.alert > p:last-child {
+  margin-bottom: 0;
+}

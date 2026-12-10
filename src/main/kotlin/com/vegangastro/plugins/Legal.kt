@@ -19,7 +19,7 @@ fun Application.configureLegal(readReceiptEnabled: Boolean, adminEnabled: Boolea
 
 private fun HTML.legalPage(title: String, extra: FlowContent.() -> Unit = {}) = page(title) {
   h1 { +title }
-  p(classes = "placeholder") {
+  p(classes = "vg-placeholder alert alert-warning") {
     strong { +"PLATZHALTER / PLACEHOLDER: " }
     +"Der rechtliche Text folgt. / The legal text will follow."
   }
