@@ -63,7 +63,7 @@ reads `AppConfig.fromEnv()` (exits 1 listing all problems), starts embedded Nett
   `vegan-gastro.com` brand link, `main.container` and the unchanged footer; admin pages pass
   `navEnd = { adminNav(session) }`), `Routing.kt` (static assets at `/static`), `Templating.kt`
   (kotlinx.html DSL pages: `GET /` landing page, `POST /submit`; no longer holds the shell), `Health.kt` (`/health`), `Legal.kt` (`/impressum`,
-  `/privacy` placeholders), `Admin.kt` (`/admin` search form, job and candidate review, approve into the queue), `Tips.kt` (`/tips/de`, `/tips/en` placeholders, the default
+  `/privacy` placeholders), `Admin.kt` (`/admin` search form, job and candidate review, approve into the queue), `Tips.kt` (`/tips/en` article, `/tips/de` placeholder, the default
   `{{Website-URL}}` target), `ReadReceipt.kt` (`/o/<token>.gif` pixel), `RateLimiting.kt` (per-IP submit limit, forwarded headers, error
   pages), `Monitoring.kt` (Micrometer + Prometheus at `/metrics-micrometer`)
 - `src/main/resources/static/` — `css/bootstrap.min.css` (vendored, byte-identical, SHA-384 pinned in
