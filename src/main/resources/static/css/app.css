@@ -1,13 +1,269 @@
 /* App styles on top of the vendored Bootstrap. App class names never match a Bootstrap selector
-   (StaticAssetsTest); new ones use the vg- prefix. */
+   (StaticAssetsTest); new ones use the vg- prefix. Theme: a green accent and a warm paper background,
+   set through Bootstrap's own variables so the admin pages follow along. */
 
-/* Landing-page mail preview (outreach/template/TemplateRenderer.kt), framed as a Bootstrap card. */
+:root {
+  --vg-green: #1e7a4c;
+  --vg-green-dark: #165f3b;
+  --vg-green-soft: #e8f3ec;
+  --vg-ink: #1c2a22;
+  --bs-primary: var(--vg-green);
+  --bs-primary-rgb: 30, 122, 76;
+  --bs-success: var(--vg-green);
+  --bs-success-rgb: 30, 122, 76;
+  --bs-link-color: var(--vg-green);
+  --bs-link-color-rgb: 30, 122, 76;
+  --bs-link-hover-color: var(--vg-green-dark);
+  --bs-link-hover-color-rgb: 22, 95, 59;
+  --bs-body-color: var(--vg-ink);
+  --bs-body-bg: #fbfaf6;
+  --bs-border-radius: 0.6rem;
+  --bs-border-radius-lg: 0.9rem;
+  --bs-focus-ring-color: rgba(30, 122, 76, 0.3);
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.6;
+}
+
+main {
+  flex: 1 0 auto;
+}
+
+h1, h2, h3, h4 {
+  letter-spacing: -0.01em;
+}
+
+.btn-primary {
+  --bs-btn-bg: var(--vg-green);
+  --bs-btn-border-color: var(--vg-green);
+  --bs-btn-hover-bg: var(--vg-green-dark);
+  --bs-btn-hover-border-color: var(--vg-green-dark);
+  --bs-btn-active-bg: var(--vg-green-dark);
+  --bs-btn-active-border-color: var(--vg-green-dark);
+  --bs-btn-disabled-bg: var(--vg-green);
+  --bs-btn-disabled-border-color: var(--vg-green);
+  --bs-btn-focus-shadow-rgb: 30, 122, 76;
+  font-weight: 600;
+}
+
+.btn-outline-primary {
+  --bs-btn-color: var(--vg-green);
+  --bs-btn-border-color: var(--vg-green);
+  --bs-btn-hover-bg: var(--vg-green);
+  --bs-btn-hover-border-color: var(--vg-green);
+  --bs-btn-active-bg: var(--vg-green-dark);
+  --bs-btn-active-border-color: var(--vg-green-dark);
+}
+
+.btn-secondary {
+  --bs-btn-bg: var(--vg-green);
+  --bs-btn-border-color: var(--vg-green);
+  --bs-btn-hover-bg: var(--vg-green-dark);
+  --bs-btn-hover-border-color: var(--vg-green-dark);
+  --bs-btn-active-bg: var(--vg-green-dark);
+  --bs-btn-active-border-color: var(--vg-green-dark);
+}
+
+.btn-outline-secondary {
+  --bs-btn-color: var(--vg-green);
+  --bs-btn-border-color: #b9d3c4;
+  --bs-btn-hover-bg: var(--vg-green-soft);
+  --bs-btn-hover-color: var(--vg-green-dark);
+  --bs-btn-hover-border-color: var(--vg-green);
+  --bs-btn-active-bg: var(--vg-green-soft);
+  --bs-btn-active-color: var(--vg-green-dark);
+}
+
+.form-control:focus,
+.form-select:focus {
+  border-color: var(--vg-green);
+}
+
+.form-label {
+  font-weight: 600;
+}
+
+/* Keyboard users jump past the nav; visible only on focus. */
+.vg-skip {
+  position: absolute;
+  left: 0.5rem;
+  top: -4rem;
+  z-index: 1030;
+  padding: 0.5rem 1rem;
+  background: var(--vg-green);
+  color: #fff;
+  border-radius: var(--bs-border-radius);
+}
+
+.vg-skip:focus {
+  top: 0.5rem;
+  color: #fff;
+}
+
+/* Navbar: leaf before the brand, quiet border instead of a grey bar. */
+.vg-nav {
+  background: #fff;
+  border-bottom: 1px solid #e6e9e2 !important;
+}
+
+.vg-nav .navbar-brand {
+  font-weight: 700;
+  color: var(--vg-green-dark);
+}
+
+.vg-nav .navbar-brand::before {
+  content: "\1F331";
+  margin-right: 0.45rem;
+}
+
+/* Footer */
+body > footer {
+  flex-shrink: 0;
+  margin-top: 2rem;
+  border-top: 1px solid #e6e9e2;
+  background: #fff;
+}
+
+body > footer a {
+  color: inherit;
+}
+
+/* Reading width for text pages (tips, legal). */
+.vg-prose {
+  max-width: 44rem;
+  margin-inline: auto;
+  font-size: 1.05rem;
+  line-height: 1.75;
+}
+
+.vg-prose h1 {
+  font-size: calc(1.5rem + 1vw);
+  margin-bottom: 1.5rem;
+}
+
+.vg-prose section > h2 {
+  color: var(--vg-green-dark);
+}
+
+/* Landing page */
+.vg-narrow {
+  max-width: 40rem;
+  margin-inline: auto;
+}
+
+.vg-hero {
+  text-align: center;
+  padding: 1.5rem 0 2rem;
+}
+
+.vg-hero h1 {
+  font-size: calc(1.6rem + 1.4vw);
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.vg-counter {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.35rem 0.9rem;
+  border-radius: 999px;
+  background: var(--vg-green-soft);
+  color: var(--vg-green-dark);
+  font-weight: 600;
+}
+
+.vg-counter .badge {
+  font-size: 1rem;
+}
+
+.vg-form {
+  border: 0;
+  box-shadow: 0 0.5rem 1.75rem rgba(28, 42, 34, 0.1);
+}
+
+.vg-form .form-control,
+.vg-form .form-select {
+  padding: 0.75rem 1rem;
+}
+
+.vg-note {
+  font-size: 0.9rem;
+  color: var(--bs-secondary-color);
+}
+
+/* "How it works": three numbered cards. */
+.vg-steps {
+  counter-reset: vg-step;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 1rem;
+  padding: 0;
+  list-style: none;
+}
+
+.vg-steps li {
+  counter-increment: vg-step;
+  position: relative;
+  height: 100%;
+  padding: 1.1rem 1rem 1rem 3.4rem;
+  background: #fff;
+  border: 1px solid #e6e9e2;
+  border-radius: var(--bs-border-radius-lg);
+}
+
+.vg-steps li::before {
+  content: counter(vg-step);
+  position: absolute;
+  left: 1rem;
+  top: 1rem;
+  width: 1.75rem;
+  height: 1.75rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--vg-green);
+  color: #fff;
+  font-weight: 700;
+}
+
+/* Landing-page mail preview (outreach/template/TemplateRenderer.kt), styled as a mail. */
+.mail-preview {
+  border: 1px solid #dde3da;
+  border-radius: var(--bs-border-radius-lg);
+  background: #fff;
+  box-shadow: 0 0.25rem 1rem rgba(28, 42, 34, 0.06);
+}
+
 .mail-preview h2 {
-  font-size: 1.25rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--bs-secondary-color);
+}
+
+.mail-preview > p:first-of-type {
+  padding-bottom: 0.9rem;
+  border-bottom: 1px solid #e6e9e2;
 }
 
 .mail-preview .token {
   font-family: var(--bs-font-monospace);
+  font-size: 0.9em;
+  padding: 0.05rem 0.35rem;
+  border-radius: 0.3rem;
+  background: var(--vg-green-soft);
+  color: var(--vg-green-dark);
   overflow-wrap: anywhere;
 }
 
@@ -15,12 +271,60 @@
   margin-bottom: 0;
 }
 
+details > summary {
+  cursor: pointer;
+  color: var(--vg-green);
+  font-weight: 600;
+}
+
+/* Result pages (thank you, errors): a centred status card. */
+.vg-status {
+  max-width: 32rem;
+  margin: 2rem auto;
+  padding: 2rem 1.5rem;
+  text-align: center;
+  background: #fff;
+  border: 1px solid #e6e9e2;
+  border-radius: var(--bs-border-radius-lg);
+  box-shadow: 0 0.5rem 1.75rem rgba(28, 42, 34, 0.08);
+}
+
+.vg-status-icon {
+  width: 3.5rem;
+  height: 3.5rem;
+  margin: 0 auto 1rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  font-size: 1.75rem;
+  font-weight: 700;
+  color: #fff;
+}
+
+.vg-status-ok .vg-status-icon { background: var(--vg-green); }
+.vg-status-ok .vg-status-icon::before { content: "\2713"; }
+.vg-status-warn .vg-status-icon { background: #d98e04; }
+.vg-status-warn .vg-status-icon::before { content: "!"; }
+.vg-status-error .vg-status-icon { background: #c0392b; }
+.vg-status-error .vg-status-icon::before { content: "\00D7"; }
+
 /* No trailing gap inside alerts that wrap paragraphs. */
 .alert > p:last-child {
   margin-bottom: 0;
 }
 
-/* Admin candidate table: keeps the Actions cell (buttons, address field, language) usable on narrow screens. */
+/* Admin: tidier tables, and the candidate Actions cell stays usable on narrow screens. */
+.table > :not(caption) > * > * {
+  padding-block: 0.7rem;
+}
+
 .vg-actions {
   min-width: 14rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
 }

@@ -27,22 +27,27 @@ internal fun HTML.page(
   head {
     meta(charset = "utf-8")
     meta(name = "viewport", content = "width=device-width, initial-scale=1")
+    meta(name = "theme-color", content = "#1e7a4c")
     refreshSeconds?.let { meta { httpEquiv = "refresh"; this.content = it.toString() } }
     title { +title }
     link(rel = "stylesheet", href = "/static/css/bootstrap.min.css")
     link(rel = "stylesheet", href = "/static/css/app.css")
   }
   body {
-    nav(classes = "navbar bg-body-tertiary border-bottom mb-4") {
+    a(href = "#main", classes = "vg-skip") { +ui.t(de = "Zum Inhalt springen", en = "Skip to content") }
+    nav(classes = "navbar vg-nav mb-4") {
       div(classes = "container") {
         a(href = ui.href("/"), classes = "navbar-brand") { +"vegan-gastro.com" }
         languageSwitch(ui)
         navEnd?.invoke(this)
       }
     }
-    main(classes = "container pb-5") { content() }
+    main(classes = "container pb-5") {
+      id = "main"
+      content()
+    }
     footer {
-      div(classes = "container py-3 border-top small text-body-secondary") {
+      div(classes = "container py-3 small text-body-secondary") {
         a(href = ui.href("/impressum")) { +ui.t(de = "Impressum", en = "Legal notice") }
         +" · "
         a(href = ui.href("/privacy")) { +ui.t(de = "Datenschutz", en = "Privacy") }
