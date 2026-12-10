@@ -27,7 +27,7 @@ internal fun HTML.page(
   head {
     meta(charset = "utf-8")
     meta(name = "viewport", content = "width=device-width, initial-scale=1")
-    meta(name = "theme-color", content = "#1e7a4c")
+    meta(name = "theme-color", content = "#0f7a55")
     refreshSeconds?.let { meta { httpEquiv = "refresh"; this.content = it.toString() } }
     title { +title }
     link(rel = "stylesheet", href = "/static/css/bootstrap.min.css")

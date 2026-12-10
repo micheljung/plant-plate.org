@@ -1,25 +1,32 @@
 /* App styles on top of the vendored Bootstrap. App class names never match a Bootstrap selector
-   (StaticAssetsTest); new ones use the vg- prefix. Theme: a green accent and a warm paper background,
-   set through Bootstrap's own variables so the admin pages follow along. */
+   (StaticAssetsTest); new ones use the vg- prefix. Theme "Fresh": crisp white and mint, an emerald
+   hero card with a lime accent, pill buttons and soft, layered shadows. Set through Bootstrap's own
+   variables so the admin pages follow along. */
 
 :root {
-  --vg-green: #1e7a4c;
-  --vg-green-dark: #165f3b;
-  --vg-green-soft: #e8f3ec;
-  --vg-ink: #1c2a22;
+  --vg-green: #0f7a55;
+  --vg-green-dark: #0a5c40;
+  --vg-green-deep: #083d2c;
+  --vg-green-soft: #e7f6ef;
+  --vg-lime: #c8f169;
+  --vg-ink: #0f1f19;
+  --vg-line: #e3ebe7;
+  --vg-shadow: 0 1px 2px rgba(15, 31, 25, 0.04), 0 0.5rem 1.5rem rgba(15, 31, 25, 0.07);
+  --vg-shadow-lg: 0 1px 2px rgba(15, 31, 25, 0.05), 0 1.5rem 3rem -0.5rem rgba(15, 31, 25, 0.16);
   --bs-primary: var(--vg-green);
-  --bs-primary-rgb: 30, 122, 76;
+  --bs-primary-rgb: 15, 122, 85;
   --bs-success: var(--vg-green);
-  --bs-success-rgb: 30, 122, 76;
+  --bs-success-rgb: 15, 122, 85;
   --bs-link-color: var(--vg-green);
-  --bs-link-color-rgb: 30, 122, 76;
+  --bs-link-color-rgb: 15, 122, 85;
   --bs-link-hover-color: var(--vg-green-dark);
-  --bs-link-hover-color-rgb: 22, 95, 59;
+  --bs-link-hover-color-rgb: 10, 92, 64;
   --bs-body-color: var(--vg-ink);
-  --bs-body-bg: #fbfaf6;
-  --bs-border-radius: 0.6rem;
-  --bs-border-radius-lg: 0.9rem;
-  --bs-focus-ring-color: rgba(30, 122, 76, 0.3);
+  --bs-body-bg: #f7faf8;
+  --bs-border-color: var(--vg-line);
+  --bs-border-radius: 0.75rem;
+  --bs-border-radius-lg: 1.25rem;
+  --bs-focus-ring-color: rgba(15, 122, 85, 0.25);
 }
 
 html {
@@ -37,8 +44,14 @@ main {
   flex: 1 0 auto;
 }
 
-h1, h2, h3, h4 {
-  letter-spacing: -0.01em;
+main:focus {
+  outline: none;
+}
+
+h1, h2, h3, h4, .h1, .h2, .h3, .h4 {
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
 }
 
 .btn-primary {
@@ -46,12 +59,20 @@ h1, h2, h3, h4 {
   --bs-btn-border-color: var(--vg-green);
   --bs-btn-hover-bg: var(--vg-green-dark);
   --bs-btn-hover-border-color: var(--vg-green-dark);
-  --bs-btn-active-bg: var(--vg-green-dark);
-  --bs-btn-active-border-color: var(--vg-green-dark);
+  --bs-btn-active-bg: var(--vg-green-deep);
+  --bs-btn-active-border-color: var(--vg-green-deep);
   --bs-btn-disabled-bg: var(--vg-green);
   --bs-btn-disabled-border-color: var(--vg-green);
-  --bs-btn-focus-shadow-rgb: 30, 122, 76;
-  font-weight: 600;
+  --bs-btn-focus-shadow-rgb: 15, 122, 85;
+  --bs-btn-border-radius: 999px;
+  font-weight: 700;
+  box-shadow: 0 0.5rem 1.25rem -0.5rem rgba(15, 122, 85, 0.6);
+  transition: transform 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+.btn-primary:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 0.75rem 1.5rem -0.5rem rgba(15, 122, 85, 0.7);
 }
 
 .btn-outline-primary {
@@ -61,6 +82,7 @@ h1, h2, h3, h4 {
   --bs-btn-hover-border-color: var(--vg-green);
   --bs-btn-active-bg: var(--vg-green-dark);
   --bs-btn-active-border-color: var(--vg-green-dark);
+  --bs-btn-border-radius: 999px;
 }
 
 .btn-secondary {
@@ -68,18 +90,42 @@ h1, h2, h3, h4 {
   --bs-btn-border-color: var(--vg-green);
   --bs-btn-hover-bg: var(--vg-green-dark);
   --bs-btn-hover-border-color: var(--vg-green-dark);
-  --bs-btn-active-bg: var(--vg-green-dark);
-  --bs-btn-active-border-color: var(--vg-green-dark);
+  --bs-btn-active-bg: var(--vg-green);
+  --bs-btn-active-border-color: var(--vg-green);
 }
 
 .btn-outline-secondary {
-  --bs-btn-color: var(--vg-green);
-  --bs-btn-border-color: #b9d3c4;
+  --bs-btn-color: var(--vg-green-dark);
+  --bs-btn-border-color: var(--vg-line);
   --bs-btn-hover-bg: var(--vg-green-soft);
   --bs-btn-hover-color: var(--vg-green-dark);
-  --bs-btn-hover-border-color: var(--vg-green);
+  --bs-btn-hover-border-color: #bfe0d1;
   --bs-btn-active-bg: var(--vg-green-soft);
   --bs-btn-active-color: var(--vg-green-dark);
+  background: #fff;
+}
+
+/* The DE | EN switcher as a segmented pill. */
+.vg-nav .btn-group {
+  padding: 0.2rem;
+  background: var(--vg-green-soft);
+  border-radius: 999px;
+}
+
+.vg-nav .btn-group > .btn {
+  border: 0;
+  border-radius: 999px !important;
+  font-weight: 700;
+  padding-inline: 0.8rem;
+}
+
+.vg-nav .btn-group > .btn-outline-secondary {
+  background: transparent;
+}
+
+.form-control,
+.form-select {
+  border-width: 1.5px;
 }
 
 .form-control:focus,
@@ -88,12 +134,9 @@ h1, h2, h3, h4 {
   box-shadow: 0 0 0 0.25rem var(--bs-focus-ring-color);
 }
 
-main:focus {
-  outline: none;
-}
-
 .form-label {
-  font-weight: 600;
+  font-weight: 700;
+  font-size: 0.95rem;
 }
 
 /* Keyboard users jump past the nav; visible only on focus. */
@@ -105,7 +148,7 @@ main:focus {
   padding: 0.5rem 1rem;
   background: var(--vg-green);
   color: #fff;
-  border-radius: var(--bs-border-radius);
+  border-radius: 999px;
 }
 
 .vg-skip:focus {
@@ -113,160 +156,245 @@ main:focus {
   color: #fff;
 }
 
-/* Navbar: leaf before the brand, quiet border instead of a grey bar. */
+/* Navbar: frosted white, leaf badge before the brand. */
 .vg-nav {
-  background: #fff;
-  border-bottom: 1px solid #e6e9e2 !important;
+  position: sticky;
+  top: 0;
+  z-index: 1020;
+  padding-block: 0.75rem;
+  background: rgba(255, 255, 255, 0.85);
+  backdrop-filter: saturate(1.6) blur(12px);
+  border-bottom: 1px solid var(--vg-line);
 }
 
 .vg-nav .navbar-brand {
-  font-weight: 700;
-  color: var(--vg-green-dark);
+  display: inline-flex;
+  align-items: center;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--vg-ink);
 }
 
 .vg-nav .navbar-brand::before {
   content: "\1F331" / "";
-  margin-right: 0.45rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  margin-right: 0.55rem;
+  font-size: 1rem;
+  border-radius: 0.6rem;
+  background: var(--vg-green-soft);
 }
 
 /* Footer */
 body > footer {
   flex-shrink: 0;
-  margin-top: 2rem;
-  border-top: 1px solid #e6e9e2;
+  margin-top: 3rem;
+  border-top: 1px solid var(--vg-line);
   background: #fff;
 }
 
 body > footer a {
   color: inherit;
+  text-decoration: none;
+}
+
+body > footer a:hover {
+  color: var(--vg-green);
 }
 
 /* Reading width for text pages (tips, legal). */
 .vg-prose {
   max-width: 44rem;
   margin-inline: auto;
-  font-size: 1.05rem;
+  padding: clamp(1.5rem, 4vw, 3rem);
+  font-size: 1.07rem;
   line-height: 1.75;
+  background: #fff;
+  border-radius: var(--bs-border-radius-lg);
+  box-shadow: var(--vg-shadow);
 }
 
 .vg-prose h1 {
-  font-size: calc(1.5rem + 1vw);
-  margin-bottom: 1.5rem;
+  font-size: calc(1.7rem + 1.1vw);
+  line-height: 1.15;
+  margin-bottom: 1.75rem;
 }
 
-.vg-prose section > h2 {
+.vg-prose h2 {
+  font-size: 1.45rem;
+  margin-top: 2.25rem;
+  margin-bottom: 0.9rem;
+}
+
+.vg-prose h2:first-child {
+  margin-top: 0;
+}
+
+.vg-prose strong {
   color: var(--vg-green-dark);
 }
 
-/* Landing page */
+/* Landing page: a deep-green hero card, the form card overlapping its lower edge. */
 .vg-narrow {
   max-width: 40rem;
   margin-inline: auto;
 }
 
 .vg-hero {
+  max-width: 56rem;
   text-align: center;
-  padding: 1.5rem 0 2rem;
+  padding: clamp(2.5rem, 6vw, 4rem) 1.5rem 6rem;
+  margin-bottom: 0;
+  color: #fff;
+  border-radius: calc(var(--bs-border-radius-lg) * 1.4);
+  background:
+    radial-gradient(circle at 15% 10%, rgba(200, 241, 105, 0.28), transparent 40%),
+    radial-gradient(circle at 90% 90%, rgba(15, 122, 85, 0.9), transparent 55%),
+    linear-gradient(140deg, var(--vg-green-deep), var(--vg-green-dark) 55%, var(--vg-green));
+  box-shadow: var(--vg-shadow-lg);
 }
 
 .vg-hero h1 {
-  font-size: calc(1.6rem + 1.4vw);
-  font-weight: 800;
-  line-height: 1.2;
+  max-width: 40rem;
+  margin-inline: auto;
+  font-size: calc(1.8rem + 1.8vw);
+  line-height: 1.08;
+  color: #fff;
+}
+
+.vg-hero .lead {
+  max-width: 34rem;
+  margin-inline: auto;
+  color: rgba(255, 255, 255, 0.82) !important;
 }
 
 .vg-counter {
+  text-align: left;
   display: inline-flex;
   align-items: center;
-  gap: 0.5rem;
-  padding: 0.35rem 0.9rem;
+  gap: 0.6rem;
+  padding: 0.3rem 1rem 0.3rem 0.3rem;
   border-radius: 999px;
-  background: var(--vg-green-soft);
-  color: var(--vg-green-dark);
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #fff;
   font-weight: 600;
 }
 
 .vg-counter .badge {
+  padding: 0.4rem 0.75rem;
+  border-radius: 999px;
   font-size: 1rem;
+  background: var(--vg-lime) !important;
+  color: var(--vg-green-deep) !important;
 }
 
 .vg-form {
+  background: #fff;
+  position: relative;
+  margin-top: -4rem;
   border: 0;
-  box-shadow: 0 0.5rem 1.75rem rgba(28, 42, 34, 0.1);
+  border-radius: var(--bs-border-radius-lg);
+  box-shadow: var(--vg-shadow-lg);
 }
 
 .vg-form .form-control,
 .vg-form .form-select {
-  padding: 0.75rem 1rem;
+  padding: 0.8rem 1.1rem;
+  border-radius: 0.9rem;
+  background-color: #fbfdfc;
 }
 
 .vg-note {
-  font-size: 0.9rem;
+  font-size: 0.88rem;
   color: var(--bs-secondary-color);
 }
 
-/* "How it works": three numbered cards. */
+/* "How it works": three cards with lime numbers. */
 .vg-steps {
   counter-reset: vg-step;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
   gap: 1rem;
+  max-width: 56rem;
+  margin-inline: auto;
   padding: 0;
   list-style: none;
 }
 
 .vg-steps li {
   counter-increment: vg-step;
-  position: relative;
   height: 100%;
-  padding: 1.1rem 1rem 1rem 3.4rem;
+  padding: 1.5rem 1.25rem 1.25rem;
+  font-weight: 500;
   background: #fff;
-  border: 1px solid #e6e9e2;
   border-radius: var(--bs-border-radius-lg);
+  box-shadow: var(--vg-shadow);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.vg-steps li:hover {
+  transform: translateY(-3px);
+  box-shadow: var(--vg-shadow-lg);
 }
 
 .vg-steps li::before {
   content: counter(vg-step);
-  position: absolute;
-  left: 1rem;
-  top: 1rem;
-  width: 1.75rem;
-  height: 1.75rem;
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 50%;
-  background: var(--vg-green);
-  color: #fff;
-  font-weight: 700;
+  width: 2.5rem;
+  height: 2.5rem;
+  margin-bottom: 0.9rem;
+  border-radius: 0.8rem;
+  background: var(--vg-lime);
+  color: var(--vg-green-deep);
+  font-size: 1.1rem;
+  font-weight: 800;
 }
 
-/* Landing-page mail preview (outreach/template/TemplateRenderer.kt), styled as a mail. */
+/* Landing-page mail preview (outreach/template/TemplateRenderer.kt), styled as a mail window. */
 .mail-preview {
-  border: 1px solid #dde3da;
+  padding: 0 !important;
+  overflow: hidden;
+  border: 0;
   border-radius: var(--bs-border-radius-lg);
   background: #fff;
-  box-shadow: 0 0.25rem 1rem rgba(28, 42, 34, 0.06);
+  box-shadow: var(--vg-shadow-lg);
+}
+
+.mail-preview > * {
+  padding-inline: 1.75rem;
 }
 
 .mail-preview h2 {
-  font-size: 0.8rem;
+  margin: 0;
+  padding-block: 0.85rem;
+  font-size: 0.78rem;
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--bs-secondary-color);
+  letter-spacing: 0.1em;
+  color: var(--vg-green-dark);
+  background: var(--vg-green-soft);
 }
 
 .mail-preview > p:first-of-type {
-  padding-bottom: 0.9rem;
-  border-bottom: 1px solid #e6e9e2;
+  padding-block: 1.1rem;
+  border-bottom: 1px solid var(--vg-line);
+}
+
+.mail-preview > div {
+  padding-bottom: 1.75rem;
 }
 
 .mail-preview .token {
   font-family: var(--bs-font-monospace);
-  font-size: 0.9em;
-  padding: 0.05rem 0.35rem;
-  border-radius: 0.3rem;
+  font-size: 0.85em;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
   background: var(--vg-green-soft);
   color: var(--vg-green-dark);
   overflow-wrap: anywhere;
@@ -279,39 +407,37 @@ body > footer a {
 details > summary {
   cursor: pointer;
   color: var(--vg-green);
-  font-weight: 600;
+  font-weight: 700;
 }
 
 /* Result pages (thank you, errors): a centred status card. */
 .vg-status {
   max-width: 32rem;
-  margin: 2rem auto;
-  padding: 2rem 1.5rem;
+  margin: 3rem auto;
+  padding: 2.75rem 2rem 2rem;
   text-align: center;
   background: #fff;
-  border: 1px solid #e6e9e2;
-  border-radius: var(--bs-border-radius-lg);
-  box-shadow: 0 0.5rem 1.75rem rgba(28, 42, 34, 0.08);
+  border-radius: calc(var(--bs-border-radius-lg) * 1.2);
+  box-shadow: var(--vg-shadow-lg);
 }
 
 .vg-status-icon {
-  width: 3.5rem;
-  height: 3.5rem;
-  margin: 0 auto 1rem;
+  width: 4rem;
+  height: 4rem;
+  margin: 0 auto 1.25rem;
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 50%;
-  font-size: 1.75rem;
-  font-weight: 700;
-  color: #fff;
+  border-radius: 1.25rem;
+  font-size: 1.9rem;
+  font-weight: 800;
 }
 
-.vg-status-ok .vg-status-icon { background: var(--vg-green); }
+.vg-status-ok .vg-status-icon { background: var(--vg-lime); color: var(--vg-green-deep); }
 .vg-status-ok .vg-status-icon::before { content: "\2713"; }
-.vg-status-warn .vg-status-icon { background: #d98e04; }
+.vg-status-warn .vg-status-icon { background: #fff1cc; color: #8a5a00; }
 .vg-status-warn .vg-status-icon::before { content: "!"; }
-.vg-status-error .vg-status-icon { background: #c0392b; }
+.vg-status-error .vg-status-icon { background: #fde4e1; color: #b3261e; }
 .vg-status-error .vg-status-icon::before { content: "\00D7"; }
 
 /* No trailing gap inside alerts that wrap paragraphs. */
@@ -331,5 +457,15 @@ details > summary {
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
+  }
+
+  .btn-primary,
+  .vg-steps li {
+    transition: none;
+  }
+
+  .btn-primary:hover,
+  .vg-steps li:hover {
+    transform: none;
   }
 }
