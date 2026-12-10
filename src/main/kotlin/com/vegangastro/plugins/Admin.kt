@@ -28,11 +28,15 @@ import io.ktor.server.routing.*
 import kotlinx.html.*
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 
 private const val JOB_LIST_LIMIT = 50
 private const val REFRESH_SECONDS = 5
 private const val OSM_COPYRIGHT_URL = "https://www.openstreetmap.org/copyright"
 private val mailLanguages = setOf("de", "en")
+private val whenFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm 'UTC'").withZone(ZoneOffset.UTC)
 
 /**
  * The admin review pages, registered inside the admin area (the guard in `configureAdmin` has
@@ -198,15 +202,48 @@ private class BulkCounts {
 }
 
 private fun FlowContent.roomLine(ui: UiLang, room: Room) {
-  p(classes = "alert alert-info") {
+  div(classes = "alert alert-info") {
     id = "room"
-    strong { +ui.t(de = "Heute noch ${room.left} Freigaben möglich", en = "${room.left} approvals left today") }
-    +ui.t(
-      de = " (Tageslimit ${room.cap}, davon für Besucher reserviert ${room.reserve}). " +
-        "Freigaben und Besucher-Einreichungen belegen dieselben Plätze.",
-      en = " (daily limit ${room.cap}, reserved for visitors ${room.reserve}). " +
-        "Approvals and visitor submissions use the same slots.",
-    )
+    p(classes = "mb-2") {
+      strong { +ui.t(de = "Heute noch ${room.left} Freigaben möglich", en = "${room.left} approvals left today") }
+      +ui.t(
+        de = " (Tageslimit ${room.cap}, davon für Besucher reserviert ${room.reserve}). " +
+          "Freigaben und Besucher-Einreichungen belegen dieselben Plätze.",
+        en = " (daily limit ${room.cap}, reserved for visitors ${room.reserve}). " +
+          "Approvals and visitor submissions use the same slots.",
+      )
+    }
+    val total = room.cap - room.reserve
+    if (total > 0) {
+      progress(classes = "vg-progress") {
+        attributes["max"] = total.toString()
+        attributes["value"] = (total - room.left).coerceIn(0, total).toString()
+        attributes["aria-label"] = ui.t(de = "Heute belegte Plätze", en = "Slots used today")
+      }
+    }
+  }
+}
+
+/** A UTC date and time, machine-readable in `datetime`; the same format everywhere in the admin area. */
+private fun FlowOrPhrasingContent.whenText(millis: Long) {
+  val instant = Instant.ofEpochMilli(millis)
+  time {
+    dateTime = instant.toString()
+    +whenFormat.format(instant)
+  }
+}
+
+private fun FlowContent.statCard(label: String, valueId: String, value: String) {
+  div(classes = "col-6 col-md-3") {
+    div(classes = "card h-100 shadow-sm") {
+      div(classes = "card-body py-2") {
+        div(classes = "small text-body-secondary") { +label }
+        div(classes = "fs-3 fw-semibold") {
+          id = valueId
+          +value
+        }
+      }
+    }
   }
 }
 
@@ -276,59 +313,78 @@ private fun isActive(job: Search_job): Boolean = job.status == "queued" || job.s
 /** [opened] is the read-receipt count, null (not shown) when `READ_RECEIPT_ENABLED` is off. */
 private fun HTML.dashboardPage(ui: UiLang, session: AdminSession, room: Room, jobs: List<Search_job>, opened: Long?) =
   page("Admin", ui, navEnd = { adminNav(session, ui) }) {
-    h1 { +"Admin" }
+    h1(classes = "h2 mb-3") { +"Admin" }
     roomLine(ui, room)
-    if (opened != null) {
-      p {
-        +ui.t(de = "Geöffnete Mails: ", en = "Opened mails: ")
-        span(classes = "badge text-bg-secondary") {
-          id = "opened-count"
-          +opened.toString()
+    div(classes = "row g-3 mb-4") {
+      statCard(ui.t(de = "Aktive Suchen", en = "Active searches"), "active-count", jobs.count { isActive(it) }.toString())
+      if (opened != null) {
+        statCard(ui.t(de = "Geöffnete Mails", en = "Opened mails"), "opened-count", opened.toString())
+      }
+    }
+    div(classes = "card shadow-sm mb-4") {
+      div(classes = "card-body") {
+        h2(classes = "h5 card-title") { +ui.t(de = "Neue Suche", en = "New search") }
+        adminPostForm(ui.href("/admin/jobs"), session) {
+          div(classes = "row g-3 align-items-end") {
+            div(classes = "col-12 col-md-2") {
+              label(classes = "form-label") {
+                htmlFor = "search-country"
+                +ui.t(de = "Land", en = "Country")
+              }
+              select(classes = "form-select") {
+                id = "search-country"
+                name = "country"
+                Country.entries.forEach { option { value = it.iso; +it.iso } }
+              }
+            }
+            div(classes = "col-12 col-md") {
+              label(classes = "form-label") {
+                htmlFor = "search-city"
+                +ui.t(de = "Ort", en = "City")
+              }
+              input(InputType.text, name = "city", classes = "form-control") {
+                id = "search-city"
+                required = true
+                maxLength = "80"
+                attributes["autocomplete"] = "off"
+              }
+            }
+            div(classes = "col-12 col-md") {
+              label(classes = "form-label") {
+                htmlFor = "search-region"
+                +ui.t(de = "Region (optional)", en = "Region (optional)")
+              }
+              input(InputType.text, name = "region", classes = "form-control") {
+                id = "search-region"
+                maxLength = "80"
+                attributes["autocomplete"] = "off"
+                attributes["aria-describedby"] = "search-region-help"
+              }
+            }
+            div(classes = "col-12 col-md-auto") {
+              button(type = ButtonType.submit, classes = "btn btn-primary w-100") { +ui.t(de = "Suchen", en = "Search") }
+            }
+          }
+          div(classes = "form-text") {
+            id = "search-region-help"
+            +ui.t(de = "Region: Kanton oder Bundesland.", en = "Region: canton or German state.")
+          }
         }
       }
     }
-    h2 { +ui.t(de = "Neue Suche", en = "New search") }
-    adminPostForm(ui.href("/admin/jobs"), session) {
-      div(classes = "row g-2 align-items-end mb-4") {
-        div(classes = "col-12 col-md-2") {
-          label(classes = "form-label w-100") {
-            +ui.t(de = "Land ", en = "Country ")
-            select(classes = "form-select") {
-              name = "country"
-              Country.entries.forEach { option { value = it.iso; +it.iso } }
-            }
-          }
-        }
-        div(classes = "col-12 col-md") {
-          label(classes = "form-label w-100") {
-            +ui.t(de = " Ort ", en = " City ")
-            input(InputType.text, name = "city", classes = "form-control") {
-              required = true
-              maxLength = "80"
-            }
-          }
-        }
-        div(classes = "col-12 col-md") {
-          label(classes = "form-label w-100") {
-            +ui.t(de = " Region (optional: Kanton oder Bundesland) ", en = " Region (optional: canton or German state) ")
-            input(InputType.text, name = "region", classes = "form-control") { maxLength = "80" }
-          }
-        }
-        div(classes = "col-12 col-md-auto") {
-          button(type = ButtonType.submit, classes = "btn btn-primary w-100 mb-2") { +ui.t(de = "Suchen", en = "Search") }
-        }
-      }
-    }
-    h2 { +ui.t(de = "Suchen", en = "Searches") }
+    h2(classes = "h4 mb-3") { +ui.t(de = "Suchen", en = "Searches") }
     if (jobs.isEmpty()) {
-      p { +ui.t(de = "Noch keine Suche.", en = "No search yet.") }
+      div(classes = "card card-body text-center text-body-secondary mb-4") {
+        +ui.t(de = "Noch keine Suche.", en = "No search yet.")
+      }
     } else {
-      p { +ui.t(de = "Neu laden für den aktuellen Stand.", en = "Reload for the current state.") }
+      p(classes = "small text-body-secondary") { +ui.t(de = "Neu laden für den aktuellen Stand. Zeiten in UTC.", en = "Reload for the current state. Times are UTC.") }
       div(classes = "table-responsive") {
         table(classes = "table table-sm table-striped table-hover align-middle") {
           thead {
             tr {
               th(classes = "text-nowrap") { +"#" }
+              th(classes = "text-nowrap") { +ui.t(de = "Gestartet", en = "Started") }
               th(classes = "text-nowrap") { +ui.t(de = "Land", en = "Country") }
               th(classes = "text-nowrap") { +ui.t(de = "Ort", en = "City") }
               th(classes = "text-nowrap") { +"Region" }
@@ -341,14 +397,15 @@ private fun HTML.dashboardPage(ui: UiLang, session: AdminSession, room: Room, jo
           tbody {
             for (job in jobs) {
               tr {
-                td { a(href = ui.href("/admin/jobs/${job.id}")) { +job.id.toString() } }
+                td { +job.id.toString() }
+                td(classes = "text-nowrap") { whenText(job.created_at) }
                 td { +job.country }
-                td { +job.city }
+                td { a(href = ui.href("/admin/jobs/${job.id}")) { +job.city } }
                 td { +(job.region ?: "") }
                 td { span(classes = "badge ${jobStatusBadge(job.status)}") { +jobStatusText(ui, job.status) } }
                 td { +job.places_found.toString() }
                 td { +job.scraped.toString() }
-                td { +(job.message ?: "") }
+                td(classes = "text-break") { +(job.message ?: "") }
               }
             }
           }
@@ -366,7 +423,23 @@ private fun HTML.jobPage(ui: UiLang, session: AdminSession, room: Room, job: Sea
     navEnd = { adminNav(session, ui) },
   ) {
     backToDashboard(ui)
-    h1 { +"${ui.t(de = "Suche", en = "Search")} #${job.id}: ${job.city}${job.region?.let { " ($it)" } ?: ""}, ${job.country}" }
+    h1(classes = "h2") { +"${ui.t(de = "Suche", en = "Search")} #${job.id}: ${job.city}${job.region?.let { " ($it)" } ?: ""}, ${job.country}" }
+    p(classes = "text-body-secondary") {
+      id = "search-times"
+      +ui.t(de = "Gestartet: ", en = "Started: ")
+      whenText(job.created_at)
+      if (!isActive(job)) {
+        +ui.t(de = " · Beendet: ", en = " · Finished: ")
+        whenText(job.updated_at)
+      }
+    }
+    if (job.places_found > 0) {
+      progress(classes = "vg-progress mb-2") {
+        attributes["max"] = job.places_found.toString()
+        attributes["value"] = job.scraped.coerceAtMost(job.places_found).toString()
+        attributes["aria-label"] = ui.t(de = "Fortschritt der Suche", en = "Search progress")
+      }
+    }
     p {
       id = "progress"
       +ui.t(
@@ -377,13 +450,13 @@ private fun HTML.jobPage(ui: UiLang, session: AdminSession, room: Room, job: Sea
         +ui.t(de = " Die Seite lädt sich alle $REFRESH_SECONDS s neu.", en = " This page reloads every $REFRESH_SECONDS s.")
       }
     }
-    job.message?.let { p { +"${ui.t(de = "Meldung", en = "Message")}: $it" } }
+    job.message?.let { p(classes = "alert alert-warning") { +"${ui.t(de = "Meldung", en = "Message")}: $it" } }
     roomLine(ui, room)
 
     val safe = candidates.filter { it.looks_safe == 1L }
     val review = candidates.filter { it.looks_safe != 1L }
     val bulk = safe.filter { it.status == "pending" && it.address != null }
-    h2 { +ui.t(de = "Sieht sicher aus (${safe.size})", en = "Looks safe (${safe.size})") }
+    h2(classes = "h4 mt-4") { +ui.t(de = "Sieht sicher aus (${safe.size})", en = "Looks safe (${safe.size})") }
     if (bulk.isNotEmpty()) {
       val willUse = minOf(bulk.count { !it.in_registry }, room.left)
       div {
@@ -415,7 +488,7 @@ private fun HTML.jobPage(ui: UiLang, session: AdminSession, room: Room, job: Sea
       }
     }
     candidateTable(ui, session, safe)
-    h2 { +ui.t(de = "Prüfen (${review.size})", en = "Needs review (${review.size})") }
+    h2(classes = "h4 mt-4") { +ui.t(de = "Prüfen (${review.size})", en = "Needs review (${review.size})") }
     candidateTable(ui, session, review)
     osmAttribution(ui)
   }
@@ -438,16 +511,17 @@ private fun FlowContent.candidateTable(ui: UiLang, session: AdminSession, candid
         }
       }
       tbody {
-        for (c in candidates) {
-          tr {
+        // Open candidates first; decided ones stay visible but muted.
+        for (c in candidates.sortedBy { it.status != "pending" }) {
+          tr(classes = if (c.status == "pending") null else "text-body-secondary") {
             id = "candidate-${c.id}"
-            td { +(c.name ?: "–") }
-            td { websiteLink(c.website) }
+            td(classes = "fw-semibold") { +(c.name ?: "–") }
+            td(classes = "text-break") { websiteLink(c.website) }
             td {
               if (c.address == null) +ui.t(de = "keine Adresse", en = "no address") else code { +c.address }
               if (c.in_registry) +ui.t(de = " (bereits im Register)", en = " (already in the registry)")
             }
-            td { +c.language }
+            td { span(classes = "badge text-bg-light border") { +c.language.uppercase() } }
             td { span(classes = "badge ${candidateStatusBadge(c.status)}") { +candidateStatusText(ui, c.status) } }
             td(classes = "vg-actions") { if (c.status == "pending") candidateActions(ui, session, c) }
           }
@@ -471,31 +545,38 @@ private fun FlowContent.websiteLink(website: String?) {
 }
 
 private fun FlowContent.candidateActions(ui: UiLang, session: AdminSession, c: ListByJob) {
-  if (c.address != null) {
-    adminPostForm(ui.href("/admin/candidates/${c.id}/approve"), session) {
-      button(type = ButtonType.submit, classes = "btn btn-sm btn-success mb-1") { +ui.t(de = "Freigeben", en = "Approve") }
-    }
-  }
-  adminPostForm(ui.href("/admin/candidates/${c.id}/ignore"), session) {
-    button(type = ButtonType.submit, classes = "btn btn-sm btn-outline-secondary mb-1") { +ui.t(de = "Ignorieren", en = "Ignore") }
-  }
-  adminPostForm(ui.href("/admin/candidates/${c.id}/edit"), session) {
-    input(InputType.email, name = "address", classes = "form-control form-control-sm mb-1") {
-      required = true
-      maxLength = "254"
-      c.address?.let { value = it }
-    }
-    select(classes = "form-select form-select-sm mb-1") {
-      name = "language"
-      for (language in listOf("de", "en")) {
-        option {
-          value = language
-          selected = language == c.language
-          +language
-        }
+  div(classes = "d-flex flex-wrap gap-1 mb-1") {
+    if (c.address != null) {
+      adminPostForm(ui.href("/admin/candidates/${c.id}/approve"), session) {
+        button(type = ButtonType.submit, classes = "btn btn-sm btn-success") { +ui.t(de = "Freigeben", en = "Approve") }
       }
     }
-    button(type = ButtonType.submit, classes = "btn btn-sm btn-outline-secondary") { +ui.t(de = "Speichern", en = "Save") }
+    adminPostForm(ui.href("/admin/candidates/${c.id}/ignore"), session) {
+      button(type = ButtonType.submit, classes = "btn btn-sm btn-outline-secondary") { +ui.t(de = "Ignorieren", en = "Ignore") }
+    }
+  }
+  details {
+    summary(classes = "small") { +ui.t(de = "Adresse bearbeiten", en = "Edit address") }
+    adminPostForm(ui.href("/admin/candidates/${c.id}/edit"), session) {
+      input(InputType.email, name = "address", classes = "form-control form-control-sm my-1") {
+        required = true
+        maxLength = "254"
+        attributes["aria-label"] = ui.t(de = "Adresse", en = "Address")
+        c.address?.let { value = it }
+      }
+      select(classes = "form-select form-select-sm mb-1") {
+        name = "language"
+        attributes["aria-label"] = ui.t(de = "Sprache", en = "Language")
+        for (language in listOf("de", "en")) {
+          option {
+            value = language
+            selected = language == c.language
+            +language
+          }
+        }
+      }
+      button(type = ButtonType.submit, classes = "btn btn-sm btn-outline-secondary") { +ui.t(de = "Speichern", en = "Save") }
+    }
   }
 }
 
