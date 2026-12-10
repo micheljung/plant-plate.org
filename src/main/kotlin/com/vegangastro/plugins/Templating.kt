@@ -114,7 +114,7 @@ private fun HTML.landingPage(sent: Long) = page("vegan-gastro.com") {
       }
     }
     div(classes = "col-12 col-md-auto") {
-      button(type = ButtonType.submit, classes = "btn btn-success w-100 mb-2") { +"Submit" }
+      button(type = ButtonType.submit, classes = "btn btn-primary w-100 mb-2") { +"Submit" }
     }
   }
   div(classes = "row row-cols-1 row-cols-lg-2 g-3") {

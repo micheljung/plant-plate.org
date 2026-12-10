@@ -292,14 +292,14 @@ private fun HTML.dashboardPage(session: AdminSession, room: Room, jobs: List<Sea
       table(classes = "table table-sm table-striped table-hover align-middle") {
         thead {
           tr {
-            th { +"#" }
-            th { +"Land / Country" }
-            th { +"Ort / City" }
-            th { +"Region" }
-            th { +"Status" }
-            th { +"Gefunden / Found" }
-            th { +"Durchsucht / Scraped" }
-            th { +"Meldung / Message" }
+            th(classes = "text-nowrap") { +"#" }
+            th(classes = "text-nowrap") { +"Land / Country" }
+            th(classes = "text-nowrap") { +"Ort / City" }
+            th(classes = "text-nowrap") { +"Region" }
+            th(classes = "text-nowrap") { +"Status" }
+            th(classes = "text-nowrap") { +"Gefunden / Found" }
+            th(classes = "text-nowrap") { +"Durchsucht / Scraped" }
+            th(classes = "text-nowrap") { +"Meldung / Message" }
           }
         }
         tbody {
@@ -398,7 +398,7 @@ private fun FlowContent.candidateTable(session: AdminSession, candidates: List<L
             }
             td { +c.language }
             td { span(classes = "badge ${candidateStatusBadge(c.status)}") { +candidateStatusText(c.status) } }
-            td { if (c.status == "pending") candidateActions(session, c) }
+            td(classes = "vg-actions") { if (c.status == "pending") candidateActions(session, c) }
           }
         }
       }

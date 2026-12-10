@@ -241,19 +241,20 @@ fun FlowContent.adminPostForm(action: String, session: AdminSession, content: FO
 }
 
 /**
- * The admin end of the navbar (`page(navEnd = { adminNav(session) })`): a link to the dashboard,
- * who is logged in, and the logout button. One root element, so it stays one flex item.
+ * The admin end of the navbar (`page(navEnd = { adminNav(session) })`): the dashboard link and the
+ * logout button next to the brand, then a full-width small row with who is logged in, so the nav
+ * stays compact on narrow screens.
  */
 fun FlowContent.adminNav(session: AdminSession) {
-  div(classes = "d-flex flex-wrap align-items-center gap-2 ms-auto") {
+  div(classes = "d-flex align-items-center gap-2 ms-auto") {
     a(href = "/admin") { +"Admin" }
-    span {
-      +"Angemeldet als / Logged in as "
-      code(classes = "text-break") { +session.subject }
-    }
     adminPostForm("/admin/logout", session) {
       button(type = ButtonType.submit, classes = "btn btn-outline-secondary btn-sm") { +"Abmelden / Log out" }
     }
+  }
+  div(classes = "w-100 text-end small text-body-secondary text-break") {
+    +"Angemeldet als / Logged in as "
+    code { +session.subject }
   }
 }
 
