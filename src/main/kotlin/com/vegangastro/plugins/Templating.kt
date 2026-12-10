@@ -72,17 +72,16 @@ private fun FlowContent.backLink(ui: UiLang) {
   p { a(href = ui.href("/"), classes = "btn btn-primary") { +ui.t(de = "Zurück", en = "Back") } }
 }
 
-private enum class Status(val css: String, val role: String) {
-  Ok("vg-status-ok", "status"),
-  Warn("vg-status-warn", "alert"),
-  Error("vg-status-error", "alert"),
+private enum class Status(val css: String) {
+  Ok("vg-status-ok"),
+  Warn("vg-status-warn"),
+  Error("vg-status-error"),
 }
 
 /** A result page: a centred card with a status icon (drawn in CSS), the heading, the message and a way back. */
 private fun HTML.statusPage(ui: UiLang, status: Status, title: String, message: String, heading: String = title) =
   page(title, ui) {
     section(classes = "vg-status ${status.css}") {
-      attributes["role"] = status.role
       div(classes = "vg-status-icon") { attributes["aria-hidden"] = "true" }
       h1(classes = "h3") { +heading }
       p(classes = "text-body-secondary mb-4") { +message }
@@ -107,6 +106,7 @@ private fun HTML.landingPage(ui: UiLang, sent: Long) = page("vegan-gastro.com", 
     p(classes = "mb-0") {
       span(classes = "vg-counter") {
         span(classes = "badge text-bg-success") { id = "sent-count"; +sent.toString() }
+        +" "
         +ui.t(de = "Restaurants wurden bereits angeschrieben", en = "restaurants have been contacted")
       }
     }
@@ -158,6 +158,7 @@ private fun HTML.landingPage(ui: UiLang, sent: Long) = page("vegan-gastro.com", 
   }
   h2(classes = "h4 text-center mb-3") { +ui.t(de = "So funktioniert es", en = "How it works") }
   ol(classes = "vg-steps mb-5") {
+    role = "list"
     for (step in listOf(
       ui.t(de = "Die E-Mail-Adresse des gewünschten Restaurants eingeben", en = "Enter the e-mail address of your target restaurant"),
       ui.t(de = "Die gewünschte Sprache wählen", en = "Choose the desired language"),

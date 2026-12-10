@@ -44,6 +44,7 @@ internal fun HTML.page(
     }
     main(classes = "container pb-5") {
       id = "main"
+      attributes["tabindex"] = "-1"
       content()
     }
     footer {

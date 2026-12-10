@@ -85,6 +85,11 @@ h1, h2, h3, h4 {
 .form-control:focus,
 .form-select:focus {
   border-color: var(--vg-green);
+  box-shadow: 0 0 0 0.25rem var(--bs-focus-ring-color);
+}
+
+main:focus {
+  outline: none;
 }
 
 .form-label {
@@ -120,7 +125,7 @@ h1, h2, h3, h4 {
 }
 
 .vg-nav .navbar-brand::before {
-  content: "\1F331";
+  content: "\1F331" / "";
   margin-right: 0.45rem;
 }
 
@@ -315,7 +320,7 @@ details > summary {
 }
 
 /* Admin: tidier tables, and the candidate Actions cell stays usable on narrow screens. */
-.table > :not(caption) > * > * {
+.table:not(.table-sm) > :not(caption) > * > * {
   padding-block: 0.7rem;
 }
 
