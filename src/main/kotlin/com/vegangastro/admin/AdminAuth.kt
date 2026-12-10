@@ -1,6 +1,8 @@
 package com.vegangastro.admin
 
 import com.vegangastro.config.AppConfig
+import com.vegangastro.i18n.UiLang
+import com.vegangastro.i18n.uiLang
 import com.vegangastro.plugins.page
 import com.vegangastro.plugins.sameOrigin
 import io.ktor.http.*
@@ -98,7 +100,7 @@ fun Application.configureAdmin(config: AppConfig, oidcClient: OidcClient?, clock
       val session = call.sessions.get<AdminSession>()
       if (session == null || session.expiresAt <= clock.instant().epochSecond) {
         if (session != null) call.sessions.clear<AdminSession>()
-        call.respondRedirect("/admin/login")
+        call.respondRedirect(call.uiLang().href("/admin/login"))
         return@onCall
       }
       if (call.request.httpMethod == HttpMethod.Post) {
@@ -108,7 +110,8 @@ fun Application.configureAdmin(config: AppConfig, oidcClient: OidcClient?, clock
         val token = form?.get("csrf")
         if (form == null || token == null || !constantTimeEquals(token, session.csrf)) {
           authLog.warn("admin POST refused: origin or CSRF token check failed")
-          call.respondHtml(HttpStatusCode.Forbidden) { adminForbiddenPage() }
+          val ui = call.uiLang()
+          call.respondHtml(HttpStatusCode.Forbidden) { adminForbiddenPage(ui) }
           return@onCall
         }
         call.attributes.put(AdminFormKey, form)
@@ -142,14 +145,15 @@ fun Application.configureAdmin(config: AppConfig, oidcClient: OidcClient?, clock
       }
 
       get("/login") {
+        val ui = call.uiLang()
         val start = try {
           oidc.begin()
         } catch (e: OidcException) {
           authLog.warn("admin login could not start: {}", e.message)
-          return@get call.respondHtml(HttpStatusCode.BadGateway) { providerUnavailablePage() }
+          return@get call.respondHtml(HttpStatusCode.BadGateway) { providerUnavailablePage(ui) }
         } catch (e: IOException) {
           authLog.warn("admin login could not start: {}", e.javaClass.simpleName)
-          return@get call.respondHtml(HttpStatusCode.BadGateway) { providerUnavailablePage() }
+          return@get call.respondHtml(HttpStatusCode.BadGateway) { providerUnavailablePage(ui) }
         }
         val expiresAt = clock.instant().plus(LOGIN_TTL).epochSecond
         call.sessions.set(LoginState(start.state, start.nonce, start.verifier, expiresAt))
@@ -157,6 +161,7 @@ fun Application.configureAdmin(config: AppConfig, oidcClient: OidcClient?, clock
       }
 
       get("/callback") {
+        val ui = call.uiLang()
         // The login state is single use, whatever the outcome.
         val login = call.sessions.get<LoginState>()
         call.sessions.clear<LoginState>()
@@ -164,25 +169,25 @@ fun Application.configureAdmin(config: AppConfig, oidcClient: OidcClient?, clock
         val state = params["state"]
         if (login == null || login.expiresAt <= clock.instant().epochSecond || state == null || !constantTimeEquals(state, login.state)) {
           authLog.warn("admin login refused: missing, expired or mismatched state")
-          return@get call.respondHtml(HttpStatusCode.BadRequest) { loginFailedPage() }
+          return@get call.respondHtml(HttpStatusCode.BadRequest) { loginFailedPage(ui) }
         }
         if (params["error"] != null) {
           authLog.info("admin login cancelled at the provider")
-          return@get call.respondHtml(HttpStatusCode.Forbidden) { loginFailedPage() }
+          return@get call.respondHtml(HttpStatusCode.Forbidden) { loginFailedPage(ui) }
         }
-        val code = params["code"] ?: return@get call.respondHtml(HttpStatusCode.BadRequest) { loginFailedPage() }
+        val code = params["code"] ?: return@get call.respondHtml(HttpStatusCode.BadRequest) { loginFailedPage(ui) }
         val claims = try {
           oidc.complete(code, login.verifier, login.nonce)
         } catch (e: OidcException) {
           authLog.warn("admin login refused: {}", e.message)
-          return@get call.respondHtml(HttpStatusCode.Forbidden) { loginFailedPage() }
+          return@get call.respondHtml(HttpStatusCode.Forbidden) { loginFailedPage(ui) }
         } catch (e: IOException) {
           authLog.warn("admin login failed: {}", e.javaClass.simpleName)
-          return@get call.respondHtml(HttpStatusCode.BadGateway) { providerUnavailablePage() }
+          return@get call.respondHtml(HttpStatusCode.BadGateway) { providerUnavailablePage(ui) }
         }
         if (admin.group !in claims.groups) {
           authLog.info("admin login refused: not in the admin group")
-          return@get call.respondHtml(HttpStatusCode.Forbidden) { notInGroupPage() }
+          return@get call.respondHtml(HttpStatusCode.Forbidden) { notInGroupPage(ui) }
         }
         val csrf = Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes(random, 32))
         call.sessions.set(AdminSession(claims.subject, csrf, clock.instant().plus(ADMIN_SESSION_TTL).epochSecond))
@@ -194,7 +199,8 @@ fun Application.configureAdmin(config: AppConfig, oidcClient: OidcClient?, clock
         pages()
         post("/logout") {
           call.sessions.clear<AdminSession>()
-          call.respondHtml { loggedOutPage() }
+          val ui = call.uiLang()
+          call.respondHtml { loggedOutPage(ui) }
         }
       }
     }
@@ -241,44 +247,51 @@ fun FlowContent.adminPostForm(action: String, session: AdminSession, content: FO
 }
 
 /**
- * The admin end of the navbar (`page(navEnd = { adminNav(session) })`): the dashboard link and the
- * logout button next to the brand, then a full-width small row with who is logged in, so the nav
- * stays compact on narrow screens.
+ * The admin end of the navbar (`page(ui, navEnd = { adminNav(session, ui) })`): the dashboard link
+ * and the logout button after the language switcher, then a full-width small row with who is logged
+ * in, so the nav stays compact on narrow screens.
  */
-fun FlowContent.adminNav(session: AdminSession) {
-  div(classes = "d-flex align-items-center gap-2 ms-auto") {
-    a(href = "/admin") { +"Admin" }
-    adminPostForm("/admin/logout", session) {
-      button(type = ButtonType.submit, classes = "btn btn-outline-secondary btn-sm") { +"Abmelden / Log out" }
+fun FlowContent.adminNav(session: AdminSession, ui: UiLang) {
+  div(classes = "d-flex align-items-center gap-2 ms-3") {
+    a(href = ui.href("/admin")) { +"Admin" }
+    adminPostForm(ui.href("/admin/logout"), session) {
+      button(type = ButtonType.submit, classes = "btn btn-outline-secondary btn-sm") { +ui.t(de = "Abmelden", en = "Log out") }
     }
   }
   div(classes = "w-100 text-end small text-body-secondary text-break") {
-    +"Angemeldet als / Logged in as "
+    +ui.t(de = "Angemeldet als ", en = "Logged in as ")
     code { +session.subject }
   }
 }
 
-private fun HTML.loggedOutPage() = page("Abgemeldet / Logged out") {
-  h1 { +"Abgemeldet / Logged out" }
-  p { a(href = "/admin/login", classes = "btn btn-primary") { +"Wieder anmelden / Log in again" } }
+private fun HTML.loggedOutPage(ui: UiLang) = page(ui.t(de = "Abgemeldet", en = "Logged out"), ui) {
+  h1 { +ui.t(de = "Abgemeldet", en = "Logged out") }
+  p { a(href = ui.href("/admin/login"), classes = "btn btn-primary") { +ui.t(de = "Wieder anmelden", en = "Log in again") } }
 }
 
-private fun HTML.loginFailedPage() = page("Anmeldung fehlgeschlagen / Login failed") {
-  h1 { +"Anmeldung fehlgeschlagen / Login failed" }
-  p { a(href = "/admin/login", classes = "btn btn-primary") { +"Erneut versuchen / Try again" } }
+private fun HTML.loginFailedPage(ui: UiLang) = page(ui.t(de = "Anmeldung fehlgeschlagen", en = "Login failed"), ui) {
+  h1 { +ui.t(de = "Anmeldung fehlgeschlagen", en = "Login failed") }
+  p { a(href = ui.href("/admin/login"), classes = "btn btn-primary") { +ui.t(de = "Erneut versuchen", en = "Try again") } }
 }
 
-private fun HTML.notInGroupPage() = page("Kein Zugriff / No access") {
-  h1 { +"Kein Zugriff / No access" }
-  p(classes = "alert alert-danger") { +"Dieses Konto gehört nicht zur Admin-Gruppe. / This account is not in the admin group." }
+private fun HTML.notInGroupPage(ui: UiLang) = page(ui.t(de = "Kein Zugriff", en = "No access"), ui) {
+  h1 { +ui.t(de = "Kein Zugriff", en = "No access") }
+  p(classes = "alert alert-danger") {
+    +ui.t(de = "Dieses Konto gehört nicht zur Admin-Gruppe.", en = "This account is not in the admin group.")
+  }
 }
 
-private fun HTML.providerUnavailablePage() = page("Anmeldedienst nicht erreichbar / Login provider unavailable") {
-  h1 { +"Anmeldedienst nicht erreichbar / Login provider unavailable" }
-  p(classes = "alert alert-warning") { +"Bitte später erneut versuchen. / Please try again later." }
-}
+private fun HTML.providerUnavailablePage(ui: UiLang) =
+  page(ui.t(de = "Anmeldedienst nicht erreichbar", en = "Login provider unavailable"), ui) {
+    h1 { +ui.t(de = "Anmeldedienst nicht erreichbar", en = "Login provider unavailable") }
+    p(classes = "alert alert-warning") { +ui.t(de = "Bitte später erneut versuchen.", en = "Please try again later.") }
+  }
 
-private fun HTML.adminForbiddenPage() = page("Nicht erlaubt / Forbidden") {
-  h1 { +"Nicht erlaubt / Forbidden" }
-  p { a(href = "/admin", classes = "btn btn-outline-secondary") { +"Zurück zum Admin-Bereich / Back to the admin area" } }
+private fun HTML.adminForbiddenPage(ui: UiLang) = page(ui.t(de = "Nicht erlaubt", en = "Forbidden"), ui) {
+  h1 { +ui.t(de = "Nicht erlaubt", en = "Forbidden") }
+  p {
+    a(href = ui.href("/admin"), classes = "btn btn-outline-secondary") {
+      +ui.t(de = "Zurück zum Admin-Bereich", en = "Back to the admin area")
+    }
+  }
 }

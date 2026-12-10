@@ -105,17 +105,17 @@ class AdminReviewTest {
     val refresh = """<meta http-equiv="refresh" content="5">"""
     val queued = get("/admin/jobs/1").bodyAsText()
     assertTrue(refresh in queued, "refresh while queued")
-    assertTrue("Wartet / Queued" in queued)
+    assertTrue(">Queued." in queued)
     assertTrue(refresh !in get("/admin").bodyAsText(), "the dashboard with its form never refreshes")
 
     assertTrue(t.discoveryWorker().processNext())
     assertEquals(Country.CH, t.placeSource.searches.single().country)
     val done = get("/admin/jobs/1").bodyAsText()
     assertTrue(refresh !in done, "no refresh once done")
-    assertTrue("Found: 4, durchsucht / scraped: 4" in done)
+    assertTrue("Found: 4, scraped: 4" in done)
     val dashboard = get("/admin").bodyAsText()
     assertTrue("href=\"/admin/jobs/1\"" in dashboard)
-    assertTrue("Fertig / Done" in dashboard)
+    assertTrue(">Done</span>" in dashboard)
     assertTrue("Data by OpenStreetMap contributors" in dashboard && "Data by OpenStreetMap contributors" in done)
     assertTrue("href=\"https://www.openstreetmap.org/copyright\"" in done)
     assertEquals(HttpStatusCode.NotFound, get("/admin/jobs/99").status)
@@ -127,7 +127,7 @@ class AdminReviewTest {
     val jobId = search(places)
     val ids = ids(jobId)
     val body = get("/admin/jobs/$jobId").bodyAsText()
-    val (safe, review) = body.split("Prüfen / Needs review").let { it[0] to it[1] }
+    val (safe, review) = body.split("Needs review").let { it[0] to it[1] }
     assertTrue("Looks safe (2)" in safe)
     assertTrue("Safe One" in safe && "Safe Two" in safe && "kontakt@two.ch" in safe)
     assertTrue("Review Three" in review && "Review Four" in review)
@@ -155,7 +155,7 @@ class AdminReviewTest {
 
     val approved = post("/admin/candidates/$one/approve")
     assertEquals(HttpStatusCode.OK, approved.status)
-    assertTrue("Vorgemerkt / Queued" in approved.bodyAsText())
+    assertTrue("id=\"outcome\">Queued<" in approved.bodyAsText())
     assertEquals("approved", status(one))
     assertEquals("queued", t.repo.findByAddress("info@safe-one.ch")!!.status)
     assertTrue("99 approvals left today" in approved.bodyAsText())
@@ -379,7 +379,7 @@ class AdminReviewTest {
     assertTrue(t.repo.markOpened(tokens[0]))
     assertTrue(t.repo.markOpened(tokens[2]))
     val body = get("/admin").bodyAsText()
-    assertTrue("Geöffnete Mails / Opened mails: " in body)
+    assertTrue("Opened mails: " in body)
     assertTrue(Regex("id=\"opened-count\">2<").containsMatchIn(body))
     // An aggregate only: no address or pixel token reaches the page.
     for (secret in tokens + listOf("one.ch", "two.ch", "three.ch")) assertFalse(secret in body, secret)

@@ -46,7 +46,7 @@ class LayoutTest {
 
   private val linkTag = Regex("<link\\b[^>]*>", RegexOption.IGNORE_CASE)
   private val ownStylesheet = Regex("\\bhref=\"(/static/[^\"/][^\"]*)\"")
-  private val brand = Regex("<a\\b[^>]*\\bhref=\"/\"[^>]*>vegan-gastro\\.com</a>")
+  private val brand = Regex("<a\\b[^>]*\\bhref=\"/(\\?lang=(de|en))?\"[^>]*>vegan-gastro\\.com</a>")
 
   /** Strings that tests assert are absent from whole pages; the shell must never contain them. */
   private val neverInShell = listOf("/tips/", "estaurant", "null", "@", "<script", "url(", "@import")
@@ -77,9 +77,14 @@ class LayoutTest {
     val navSlice = body.substringAfter("<nav").substringBefore("</nav>")
     assertTrue(brand.containsMatchIn(navSlice), "$id: brand")
     val footer = body.substringAfter("<footer>", "").substringBefore("</footer>")
-    assertTrue("href=\"/impressum\"" in footer && "href=\"/privacy\"" in footer, "$id: footer")
-    // The CSRF token in the admin nav is random; only the shell's own text is checked.
-    val shell = navSlice.replace(Regex("name=\"csrf\" value=\"[^\"]*\""), "") + footer
+    assertTrue(Regex("href=\"/impressum(\\?lang=(de|en))?\"").containsMatchIn(footer) && "href=\"/privacy" in footer, "$id: footer")
+    // The language switcher: one link per language, the current one active.
+    assertEquals(2, Regex("<a\\b[^>]*\\bhreflang=\"(de|en)\"").findAll(navSlice).count(), "$id: switcher")
+    assertEquals(1, Regex("<a\\b[^>]*\\bclass=\"btn btn-secondary active\"").findAll(navSlice).count(), "$id: active language")
+    // The CSRF token in the admin nav is random; only the shell's own text is checked. On the tips
+    // pages, and only there, the switcher links to the other tips page.
+    var shell = navSlice.replace(Regex("name=\"csrf\" value=\"[^\"]*\""), "") + footer
+    if (id.startsWith("tips-")) shell = shell.replace(Regex("href=\"/tips/(de|en)\""), "")
     for (text in neverInShell) assertFalse(text in shell, "$id: shell contains $text")
 
     val withNav = nav == Nav.AdminWithNav

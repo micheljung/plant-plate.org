@@ -30,7 +30,7 @@ class SubmitTest {
     assertEquals(HttpStatusCode.OK, response.status)
     val body = response.bodyAsText()
     assertTrue(QUEUED_TEXT in body)
-    assertTrue("Thank you! The request is queued and will be sent once." in body)
+    assertTrue("Thank you!" in body)
     assertTrue("info@restaurant.ch" !in body)
     assertTrue("href=\"/impressum\"" in body && "href=\"/privacy\"" in body)
     val row = assertNotNull(t.repo.findByAddress("info@restaurant.ch"))

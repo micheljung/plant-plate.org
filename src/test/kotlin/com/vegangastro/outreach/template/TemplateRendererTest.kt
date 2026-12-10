@@ -1,5 +1,6 @@
 package com.vegangastro.outreach.template
 
+import com.vegangastro.i18n.Lang
 import kotlinx.html.body
 import kotlinx.html.html
 import kotlinx.html.stream.createHTML
@@ -85,8 +86,10 @@ class TemplateRendererTest {
 
   @Test
   fun previewShowsRawTokensInLabelledBox() {
-    val page = createHTML().html { body { preview(GermanTemplate) } }
-    assertTrue("Vorschau / Preview" in page)
+    val page = createHTML().html { body { preview(GermanTemplate, Lang.EN) } }
+    assertTrue("<h2>Preview</h2>" in page && "Subject: " in page, "labels in the UI language")
+    assertTrue("lang=\"de\"" in page, "the mail text keeps its own language")
+    assertTrue("<h2>Vorschau</h2>" in createHTML().html { body { preview(GermanTemplate, Lang.DE) } })
     assertTrue("{{Upload-URL}}" in page)
     assertTrue("{{Website-URL}}" in page)
     assertTrue("Eine Idee für Ihre Speisekarte" in page)

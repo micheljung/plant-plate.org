@@ -1,5 +1,7 @@
 package com.vegangastro.plugins
 
+import com.vegangastro.i18n.Lang
+import com.vegangastro.i18n.UiLang
 import io.ktor.server.application.*
 import io.ktor.server.html.*
 import io.ktor.server.response.*
@@ -10,6 +12,9 @@ import kotlinx.html.*
  * `/tips/de` and `/tips/en`: the pages `{{Website-URL}}` links to when `WEBSITE_URL` is unset.
  * The English page carries the tips article; the German copy is supplied by the site owner and is
  * a marked placeholder until then.
+ *
+ * Each page has a fixed language, which also drives its shell: the switcher links to the other
+ * tips page, and the brand and footer links carry the page's language on (`?lang=`).
  */
 fun Application.configureTips() {
   routing {
@@ -19,10 +24,12 @@ fun Application.configureTips() {
   }
 }
 
-private fun HTML.germanTipsPage() = page("Ideen für eine pflanzliche Speisekarte", "de") {
+private fun tipsUi(lang: Lang) = UiLang(lang, explicit = true) { "/tips/${it.code}" }
+
+private fun HTML.germanTipsPage() = page("Ideen für eine pflanzliche Speisekarte", tipsUi(Lang.DE)) {
   h1 { +"Ideen für eine pflanzliche Speisekarte" }
   p(classes = "vg-placeholder alert alert-warning") {
-    strong { +"PLATZHALTER / PLACEHOLDER: " }
+    strong { +"PLATZHALTER: " }
     +"Die endgültigen Tipps folgen."
   }
   ul(classes = "list-group mb-3") {
@@ -30,13 +37,13 @@ private fun HTML.germanTipsPage() = page("Ideen für eine pflanzliche Speisekart
     li(classes = "list-group-item") { +"Pflanzliche Gerichte auf der Karte gut sichtbar kennzeichnen." }
     li(classes = "list-group-item") { +"Pflanzliche Milch für Kaffee bereithalten." }
   }
-  p { a(href = "/tips/en", classes = "btn btn-outline-secondary btn-sm") { +"English" } }
+  p { otherTipsLink(Lang.EN, "English") }
 }
 
 private const val ENGLISH_TIPS_TITLE = "7 Essential Tips for Adding Vegan and Vegetarian Options to Your Menu"
 
 /** The English article, ported as text from the earlier draft site (no fonts, images or links of its own). */
-private fun HTML.englishTipsPage() = page(ENGLISH_TIPS_TITLE, "en") {
+private fun HTML.englishTipsPage() = page(ENGLISH_TIPS_TITLE, tipsUi(Lang.EN)) {
   article(classes = "mb-4") {
     h1(classes = "mb-4") { +ENGLISH_TIPS_TITLE }
 
@@ -131,12 +138,21 @@ private fun HTML.englishTipsPage() = page(ENGLISH_TIPS_TITLE, "en") {
       p { +"A great way to spread the word is through your restaurant’s social media. Release images of the new dishes on Instagram." }
     }
   }
-  p { a(href = "/tips/de", classes = "btn btn-outline-secondary btn-sm") { +"Deutsch" } }
+  p { otherTipsLink(Lang.DE, "Deutsch") }
 }
 
 private fun FlowContent.tip(heading: String, body: FlowContent.() -> Unit) {
   section(classes = "mt-4") {
     h2(classes = "h4") { +heading }
     body()
+  }
+}
+
+/** The link to the other tips page, labelled with that language's own name. */
+private fun FlowContent.otherTipsLink(lang: Lang, name: String) {
+  a(href = "/tips/${lang.code}", classes = "btn btn-outline-secondary btn-sm") {
+    attributes["hreflang"] = lang.code
+    attributes["lang"] = lang.code
+    +name
   }
 }

@@ -56,15 +56,19 @@ reads `AppConfig.fromEnv()` (exits 1 listing all problems), starts embedded Nett
   job at a time), `DiscoveryRepository` (`search_job`, `candidate`), `ReviewHeuristic` (looks-safe flag);
   runs only when admin is configured
 - `admin/` — `OidcClient.kt` (`NimbusOidcClient`: Pocket ID login, PKCE S256, ID-token validation)
-  and `AdminAuth.kt` (`adminNav` replaces the old `adminHeader`; `/admin/login`, `/admin/callback`, encrypted session cookies, the guard for
+  and `AdminAuth.kt` (`adminNav(session, ui)`; `/admin/login`, `/admin/callback`, encrypted session cookies, the guard for
   `adminArea { }` routes with CSRF via `adminForm`/`adminPostForm`); no `/admin` route exists
   unless all four `OIDC_*` variables are set
-- `plugins/` — `Layout.kt` (`page()`: the one shared shell with a Bootstrap nav holding only the
-  `vegan-gastro.com` brand link, `main.container` and the unchanged footer; admin pages pass
-  `navEnd = { adminNav(session) }`), `Routing.kt` (static assets at `/static`), `Templating.kt`
+- `i18n/Lang.kt` — UI language (de, en): `enum class Lang`, `UiLang` (language, whether it was chosen
+  explicitly, `t(de, en)`, `href()`, switcher targets) and `call.uiLang()`, which resolves per request
+  `?lang=de|en`, else `Accept-Language` (q-values, primary subtag, unsupported skipped), else `en`,
+  and adds `Vary: Accept-Language` when the header was consulted
+- `plugins/` — `Layout.kt` (`page(title, ui, ...)`: the one shared shell, `<html lang>` from `ui`, a
+  Bootstrap nav with the `vegan-gastro.com` brand link and the DE | EN switcher, `main.container` and
+  the footer; admin pages pass `navEnd = { adminNav(session, ui) }`), `Routing.kt` (static assets at `/static`), `Templating.kt`
   (kotlinx.html DSL pages: `GET /` landing page, `POST /submit`; no longer holds the shell), `Health.kt` (`/health`), `Legal.kt` (`/impressum`,
   `/privacy` placeholders), `Admin.kt` (`/admin` search form, job and candidate review, approve into the queue; with `READ_RECEIPT_ENABLED` the dashboard shows the opened-mail count, an aggregate only), `Tips.kt` (`/tips/en` article, `/tips/de` placeholder, the default
-  `{{Website-URL}}` target), `ReadReceipt.kt` (`/o/<token>.gif` pixel), `RateLimiting.kt` (per-IP submit limit, forwarded headers, error
+  `{{Website-URL}}` target; fixed language, the switcher links to the other tips page), `ReadReceipt.kt` (`/o/<token>.gif` pixel), `RateLimiting.kt` (per-IP submit limit, forwarded headers, error
   pages), `Monitoring.kt` (Micrometer + Prometheus at `/metrics-micrometer`)
 - `src/main/resources/static/` — `css/bootstrap.min.css` (vendored, byte-identical, SHA-384 pinned in
   `StaticAssetsTest`, exempt from `.editorconfig`) and `css/app.css`
@@ -79,7 +83,18 @@ on admin pages only wrap existing text, never add visible strings. Do not reuse 
 Bootstrap class name for app semantics (prefix `vg-`, list it in `StaticAssetsTest`). Shell text
 (nav, footer, head) never contains `/tips/`, `estaurant`, `null`, `@`, `<script`, `url(` or
 `@import`, because tests assert these are absent from whole page bodies (`LandingPageTest:63`,
-`SubmitTest:34,78`, `SubmitValidationTest:49-50`, `DailyCapTest:35`); `LayoutTest` checks nav and footer.
+`SubmitTest:34,78`, `SubmitValidationTest:49-50`, `DailyCapTest:35`); `LayoutTest` checks nav and footer
+(only on the tips pages may the switcher link to `/tips/de|en`).
+
+UI language: every page is in one language, the request's `call.uiLang()`. Resolve it in the
+handler before `respondHtml` (it may add the `Vary` header) and pass it to `page(title, ui)`. Write
+each string next to its use as `ui.t(de = "…", en = "…")` (`Lang.t` where only a `Lang` is at
+hand); to add a language, add a `Lang` entry and a parameter to `Lang.t`, and the compiler lists
+every string to translate. Switching uses links only (`?lang=xx`, no cookie, no script): with an
+explicit `?lang` every internal link, form action and redirect goes through `ui.href(path)`, which
+appends it; with only `Accept-Language` links stay clean. The mail-language `<select>` (endonyms
+"Deutsch"/"English") starts at the UI language; the mail templates themselves are not UI text.
+The admin OIDC callback does not carry `?lang` (the header decides after login).
 
 Privacy rule: stored data is the address, language, status, attempts and timestamps, `pixel_token`
 and `opened_at` (only with `READ_RECEIPT_ENABLED`), and discovered candidates (OSM id, name,

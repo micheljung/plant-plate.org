@@ -1,5 +1,6 @@
 package com.vegangastro.outreach.template
 
+import com.vegangastro.i18n.Lang
 import kotlinx.html.FlowContent
 import kotlinx.html.FlowOrPhrasingContent
 import kotlinx.html.a
@@ -73,17 +74,21 @@ object TemplateRenderer {
 
 /**
  * The landing-page preview: shows the template with its raw `{{…}}` tokens (never config values)
- * in a box labelled "Vorschau / Preview". Links are rendered as plain text, not as dead anchors.
+ * in a box whose labels ("Preview", "Subject") are in the UI language [ui]; the mail text itself is
+ * marked with the template's own `lang`. Links are rendered as plain text, not as dead anchors.
  */
-fun FlowContent.preview(template: OutreachTemplate) {
+fun FlowContent.preview(template: OutreachTemplate, ui: Lang) {
   section(classes = "mail-preview card card-body") {
-    attributes["lang"] = template.language
-    h2 { +"Vorschau / Preview" }
+    h2 { +ui.t(de = "Vorschau", en = "Preview") }
     p {
-      strong { +"Betreff / Subject: " }
-      +template.subject
+      strong { +ui.t(de = "Betreff: ", en = "Subject: ") }
+      span {
+        attributes["lang"] = template.language
+        +template.subject
+      }
     }
     div {
+      attributes["lang"] = template.language
       template.paragraphs.forEach { paragraph -> p { paragraph.parts.forEach { inline(it, linkTargets = false) } } }
     }
   }

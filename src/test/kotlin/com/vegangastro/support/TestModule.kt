@@ -62,8 +62,9 @@ suspend fun ApplicationTestBuilder.submit(
   language: String? = "de",
   website: String? = null,
   headers: Map<String, String> = emptyMap(),
+  path: String = "/submit",
 ): HttpResponse = client.submitForm(
-  url = "/submit",
+  url = path,
   formParameters = parameters {
     emailAddress?.let { append("emailAddress", it) }
     language?.let { append("language", it) }
@@ -73,5 +74,6 @@ suspend fun ApplicationTestBuilder.submit(
   headers.forEach { (name, value) -> header(name, value) }
 }
 
-const val QUEUED_TEXT = "Die Anfrage ist vorgemerkt und wird einmalig versendet."
-const val ALREADY_CONTACTED_TEXT = "Diese Adresse wurde bereits eingereicht."
+/** Result-page texts in the default UI language (English: the test client sends no `Accept-Language`). */
+const val QUEUED_TEXT = "The request is queued and will be sent once."
+const val ALREADY_CONTACTED_TEXT = "This address has already been submitted."

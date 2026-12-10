@@ -2,6 +2,7 @@ package com.vegangastro.plugins
 
 import com.vegangastro.config.AppConfig
 import com.vegangastro.db.DatabaseClosedException
+import com.vegangastro.i18n.uiLang
 import com.vegangastro.outreach.DatabaseBusyException
 import io.ktor.http.*
 import io.ktor.server.application.*
@@ -32,10 +33,17 @@ fun Application.configureRateLimiting(config: AppConfig) {
   }
   install(StatusPages) {
     status(HttpStatusCode.TooManyRequests) { call, status ->
-      call.respondHtml(status) { tooManyRequestsPage() }
+      val ui = call.uiLang()
+      call.respondHtml(status) { tooManyRequestsPage(ui) }
     }
-    exception<DatabaseClosedException> { call, _ -> call.respondHtml(HttpStatusCode.ServiceUnavailable) { unavailablePage() } }
-    exception<DatabaseBusyException> { call, _ -> call.respondHtml(HttpStatusCode.ServiceUnavailable) { unavailablePage() } }
+    exception<DatabaseClosedException> { call, _ ->
+      val ui = call.uiLang()
+      call.respondHtml(HttpStatusCode.ServiceUnavailable) { unavailablePage(ui) }
+    }
+    exception<DatabaseBusyException> { call, _ ->
+      val ui = call.uiLang()
+      call.respondHtml(HttpStatusCode.ServiceUnavailable) { unavailablePage(ui) }
+    }
   }
 }
 
