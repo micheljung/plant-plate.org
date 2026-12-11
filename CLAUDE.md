@@ -58,7 +58,7 @@ reads `AppConfig.fromEnv()` (exits 1 listing all problems), starts embedded Nett
 - `discovery/` — `PlaceSource` (`OverpassPlaceSource`), `Scraper` (`WebsiteScraper`), `SafeHttp` +
   `AddressPolicy` (SSRF guard: public addresses only, ports 80/443), `DiscoveryWorker` (one search
   job at a time), `DiscoveryRepository` (`search_job`, `candidate`), `ReviewHeuristic` (looks-safe flag).
-  The public name lookup: `NameLookup` (Overpass name search, then OSM tag or scraped own-domain address,
+  The public name lookup: `NameLookup` (Overpass name search, then an own-domain OSM tag or scraped address,
   up to 5 matches), `PendingLookups` (volatile 15 min map of found addresses, one confirm per lookup),
   `GlobalBudget` (hourly Overpass budget, charged only inside the Overpass lock via the `charge`
   callback of `PlaceSource.findByName`; 0 pauses), `NameFold` (accent and `ß` folding).
