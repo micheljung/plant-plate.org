@@ -41,7 +41,7 @@ class HealthTest {
     val failing = Database(FailingDriver(t.db.driver))
     application {
       // failInterrupted is an update (execute), so the module starts; every query then throws.
-      module(t.config, t.mailer, failing, t.clock, startWorker = false)
+      module(t.config, t.mailer, failing, t.clock, startWorker = false, safeHttp = null)
     }
     assertEquals(HttpStatusCode.ServiceUnavailable, client.get("/health").status)
   }

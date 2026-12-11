@@ -1,9 +1,12 @@
 package com.vegangastro.plugins
 
+import com.vegangastro.discovery.OsmPlace
 import com.vegangastro.support.QUEUED_TEXT
 import com.vegangastro.support.TestModule
 import com.vegangastro.support.install
-import com.vegangastro.support.submit
+import com.vegangastro.support.confirm
+import com.vegangastro.support.lookup
+import com.vegangastro.support.lookupIdIn
 import io.ktor.client.request.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
@@ -12,6 +15,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /** Public pages get the app-wide headers; `/admin` keeps only its own, stricter ones. */
@@ -41,10 +45,16 @@ class SecurityHeadersTest {
       assertEquals(HttpStatusCode.OK, response.status, path)
       assertPublicHeaders(response)
     }
-    val submitted = submit("info@restaurant.ch", "de")
-    assertEquals(HttpStatusCode.OK, submitted.status)
-    assertTrue(QUEUED_TEXT in submitted.bodyAsText())
-    assertPublicHeaders(submitted)
+    t.placeSource.places = listOf(OsmPlace("node/1", "Hiltl", null, "info@restaurant.ch", place = "Zürich"))
+    val matches = lookup(language = "de")
+    assertEquals(HttpStatusCode.OK, matches.status)
+    assertPublicHeaders(matches)
+    val confirmed = confirm(assertNotNull(lookupIdIn(matches.bodyAsText())))
+    assertEquals(HttpStatusCode.OK, confirmed.status)
+    assertTrue(QUEUED_TEXT in confirmed.bodyAsText())
+    assertPublicHeaders(confirmed)
+    assertPublicHeaders(lookup(name = null))
+    assertPublicHeaders(confirm("nope"))
   }
 
   @Test

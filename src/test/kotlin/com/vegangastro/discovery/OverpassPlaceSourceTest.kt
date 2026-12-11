@@ -10,11 +10,15 @@ import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
 import java.net.InetAddress
 import java.net.URLDecoder
+import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -167,5 +171,87 @@ class OverpassPlaceSourceTest {
     (1..3).map { async(Dispatchers.Default) { source.find(Country.CH, "Bern", null) } }.awaitAll()
     assertEquals(3, server.requestCount)
     assertEquals(1, maxInFlight.get())
+  }
+
+  private val noWait: Duration = Duration.ofMillis(200)
+
+  @Test
+  fun theNameQueryFiltersByARegexWithoutBackslashes() {
+    val query = overpassNameQuery(Country.CH, "Zürich", "L’Osteria (1)")
+    assertTrue(query.contains("[\"name\"~\""), query)
+    assertTrue(query.contains("\",i](area.a)(area.c);"), query)
+    assertFalse('\\' in query, query)
+    assertTrue(query.startsWith("[out:json][timeout:20];\n"), query)
+    assertTrue(query.endsWith("out tags center 50;\n"), query)
+    assertTrue(query.contains("[\"name\"=\"Zürich\"]->.a;"), query)
+    assertFailsWith<IllegalArgumentException> { overpassNameQuery(Country.CH, "Zürich", "Bar\"]; out;") }
+    assertFailsWith<IllegalArgumentException> { overpassNameQuery(Country.CH, "Zürich 1", "Hiltl") }
+  }
+
+  @Test
+  fun findByNameChargesOncePostsTheNameQueryAndReadsTheAddressTags() {
+    server.enqueue(
+      json(
+        """{"elements":[{"type":"node","id":7,"tags":{"name":"Hiltl","website":"https://hiltl.ch","addr:street":"Sihlstrasse","addr:housenumber":"28","addr:city":"Zürich"}},""" +
+          """{"type":"node","id":8,"tags":{"name":"Hiltl Dachterrasse","addr:street":"Bahnhofstrasse"}}]}""",
+      ),
+    )
+    val charges = AtomicInteger()
+    val places = runBlocking { source().findByName(Country.CH, "Zürich", "Hiltl", noWait) { charges.incrementAndGet(); true } }
+    assertEquals(1, charges.get())
+    assertEquals(overpassNameQuery(Country.CH, "Zürich", "Hiltl"), queryOf(server.takeRequest()))
+    assertEquals(
+      listOf(
+        OsmPlace("node/7", "Hiltl", "https://hiltl.ch", null, street = "Sihlstrasse 28", place = "Zürich"),
+        OsmPlace("node/8", "Hiltl Dachterrasse", null, null, street = "Bahnhofstrasse"),
+      ),
+      places,
+    )
+  }
+
+  @Test
+  fun aRefusedChargeSendsNothingAndReleasesTheLock() {
+    assertFailsWith<GlobalBudgetExhausted> { runBlocking { source().findByName(Country.CH, "Bern", "Hiltl", noWait) { false } } }
+    assertEquals(0, server.requestCount)
+    val source = source()
+    assertFailsWith<GlobalBudgetExhausted> { runBlocking { source.findByName(Country.CH, "Bern", "Hiltl", noWait) { false } } }
+    server.enqueue(json("""{"elements":[]}"""))
+    assertEquals(emptyList(), runBlocking { source.findByName(Country.CH, "Bern", "Hiltl", noWait) { true } })
+    assertEquals(1, server.requestCount)
+  }
+
+  @Test
+  fun aHeldLockGivesLockBusyWithinTheWaitAndChargesNothing() = runBlocking {
+    val entered = CountDownLatch(1)
+    val release = CountDownLatch(1)
+    server.dispatcher = object : Dispatcher() {
+      override fun dispatch(request: RecordedRequest): MockResponse {
+        entered.countDown()
+        release.await(10, TimeUnit.SECONDS)
+        return json("""{"elements":[]}""")
+      }
+    }
+    val source = source()
+    val adminJob = async(Dispatchers.Default) { source.find(Country.CH, "Bern", null) }
+    assertTrue(entered.await(10, TimeUnit.SECONDS))
+    val charges = AtomicInteger()
+    val started = System.nanoTime()
+    assertFailsWith<OverpassLockBusy> {
+      source.findByName(Country.CH, "Bern", "Hiltl", noWait) { charges.incrementAndGet(); true }
+    }
+    val waitedMs = (System.nanoTime() - started) / 1_000_000
+    assertTrue(waitedMs in 150..5_000, "waited $waitedMs ms")
+    assertEquals(0, charges.get())
+    release.countDown()
+    adminJob.await()
+    assertEquals(1, server.requestCount)
+  }
+
+  @Test
+  fun invalidNameInputNeverReachesTheServer() {
+    for ((city, name) in listOf("Bern" to "Bar\"", "Bern" to "", "Bern1" to "Hiltl")) {
+      assertFailsWith<DiscoveryException> { runBlocking { source().findByName(Country.CH, city, name, noWait) { true } } }
+    }
+    assertEquals(0, server.requestCount)
   }
 }

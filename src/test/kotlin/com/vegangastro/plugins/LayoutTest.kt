@@ -8,7 +8,9 @@ import com.vegangastro.support.csrfOf
 import com.vegangastro.support.getWith
 import com.vegangastro.support.install
 import com.vegangastro.support.postWith
-import com.vegangastro.support.submit
+import com.vegangastro.support.confirm
+import com.vegangastro.support.lookup
+import com.vegangastro.support.lookupIdIn
 import io.ktor.client.request.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
@@ -94,16 +96,30 @@ class LayoutTest {
 
   @Test
   fun publicPagesUseTheSharedLayout() {
-    val t = module("DAILY_QUEUE_CAP" to "2", "RATE_LIMIT_PER_HOUR" to "100")
+    val t = module("DAILY_QUEUE_CAP" to "2", "RATE_LIMIT_PER_HOUR" to "100", "LOOKUP_RATE_LIMIT_PER_HOUR" to "100")
+    t.placeSource.places = listOf(
+      OsmPlace("node/1", "Hiltl", null, "a@restaurant.ch"),
+      OsmPlace("node/2", "Hiltl Zwei", null, "b@restaurant.ch"),
+    )
     testApplication {
       install(t)
       check("landing", client.get("/"), HttpStatusCode.OK, Nav.Public)
-      check("queued", submit("a@restaurant.ch"), HttpStatusCode.OK, Nav.Public)
-      check("already-contacted", submit("a@restaurant.ch"), HttpStatusCode.OK, Nav.Public)
-      check("invalid", submit("not-an-address"), HttpStatusCode.BadRequest, Nav.Public)
-      check("forbidden", submit("b@restaurant.ch", headers = mapOf("Origin" to "https://evil.ch")), HttpStatusCode.Forbidden, Nav.Public)
-      submit("b@restaurant.ch")
-      check("queue-full", submit("c@restaurant.ch"), HttpStatusCode.ServiceUnavailable, Nav.Public)
+      check("lookup-invalid", lookup(name = ""), HttpStatusCode.BadRequest, Nav.Public)
+      check("lookup-forbidden", lookup(headers = mapOf("Origin" to "https://evil.ch")), HttpStatusCode.Forbidden, Nav.Public)
+      check("lookup-not-found", lookup(name = "Nirgendwo"), HttpStatusCode.OK, Nav.Public)
+      val first = lookup()
+      val firstId = assertNotNull(lookupIdIn(first.bodyAsText()))
+      check("lookup-matches", lookup(), HttpStatusCode.OK, Nav.Public)
+      val second = assertNotNull(lookupIdIn(lookup().bodyAsText()))
+      val third = assertNotNull(lookupIdIn(lookup().bodyAsText()))
+      check("confirm-expired", confirm("nope"), HttpStatusCode.BadRequest, Nav.Public)
+      check("confirm-forbidden", confirm(firstId, headers = mapOf("Origin" to "https://evil.ch")), HttpStatusCode.Forbidden, Nav.Public)
+      check("queued", confirm(firstId, "0"), HttpStatusCode.OK, Nav.Public)
+      check("already-contacted", confirm(second, "0"), HttpStatusCode.OK, Nav.Public)
+      confirm(third, "1")
+      check("lookup-queue-full", lookup(), HttpStatusCode.ServiceUnavailable, Nav.Public)
+      t.placeSource.lockHeld = true
+      check("lookup-unavailable", lookup(), HttpStatusCode.ServiceUnavailable, Nav.Public)
       check("tips-de", client.get("/tips/de"), HttpStatusCode.OK, Nav.Public)
       check("tips-en", client.get("/tips/en"), HttpStatusCode.OK, Nav.Public)
       check("impressum", client.get("/impressum"), HttpStatusCode.OK, Nav.Public)
@@ -116,8 +132,8 @@ class LayoutTest {
     val t = module("RATE_LIMIT_PER_HOUR" to "1")
     testApplication {
       install(t)
-      submit("a@restaurant.ch", website = "bot")
-      check("too-many-requests", submit("a@restaurant.ch", website = "bot"), HttpStatusCode.TooManyRequests, Nav.Public)
+      confirm("nope", website = "bot")
+      check("too-many-requests", confirm("nope", website = "bot"), HttpStatusCode.TooManyRequests, Nav.Public)
     }
   }
 

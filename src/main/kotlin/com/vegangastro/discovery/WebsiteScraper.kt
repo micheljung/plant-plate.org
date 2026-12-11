@@ -18,7 +18,7 @@ interface Scraper {
   suspend fun scrape(url: String): ScrapeResult
 }
 
-/** Wired when admin (OIDC) is not configured: discovery is off and nothing may call it. */
+/** Wired when no outbound client exists (tests), and as the admin scraper without OIDC; nothing may call it. */
 object DisabledScraper : Scraper {
   override suspend fun scrape(url: String): ScrapeResult = throw IllegalStateException("discovery is disabled")
 }
@@ -26,11 +26,13 @@ object DisabledScraper : Scraper {
 /**
  * Reads a website's home page and, if it shows no address, up to two same-host contact or
  * impressum pages. All requests go through [SafeHttp]. Logs carry only the host and the exception
- * class, never an address or page content.
+ * class, never an address or page content; with [logHost] false (the visitor name lookup) only the
+ * exception class.
  */
 class HttpWebsiteScraper(
   private val http: SafeHttp,
   private val extraJunkDomains: Set<String>,
+  val logHost: Boolean = true,
 ) : Scraper {
   override suspend fun scrape(url: String): ScrapeResult {
     val start = url.toHttpUrlOrNull() ?: return ScrapeResult(null, null)
@@ -50,7 +52,7 @@ class HttpWebsiteScraper(
     } catch (e: Exception) {
       // OkHttp's "Canceled" IOException from a shutdown's cancelAll() must not become an empty result.
       currentCoroutineContext().ensureActive()
-      log.info("scrape of {} failed ({})", start.host, e.javaClass.simpleName)
+      if (logHost) log.info("scrape of {} failed ({})", start.host, e.javaClass.simpleName) else log.info("scrape failed ({})", e.javaClass.simpleName)
       ScrapeResult(null, lang)
     }
   }

@@ -138,7 +138,7 @@ class ReadReceiptTest {
     val t = testModule(readReceipt = true)
     val token = assertNotNull(queued(t.repo).pixel_token)
     val driver = CountingDriver(t.db.driver)
-    application { module(t.config, t.mailer, Database(driver), t.clock, startWorker = false) }
+    application { module(t.config, t.mailer, Database(driver), t.clock, startWorker = false, safeHttp = null) }
     startApplication()
     driver.writes.set(0)
     for (path in listOf("/o/${"0".repeat(32)}.gif", "/o/${"f".repeat(32)}.gif", "/o/x.gif", "/o/$token.png")) {
@@ -156,7 +156,7 @@ class ReadReceiptTest {
     val t = testModule(readReceipt = true)
     val token = assertNotNull(queued(t.repo).pixel_token)
     val driver = CountingDriver(t.db.driver)
-    application { module(t.config, t.mailer, Database(driver), t.clock, startWorker = false) }
+    application { module(t.config, t.mailer, Database(driver), t.clock, startWorker = false, safeHttp = null) }
     startApplication()
     driver.broken = true
     assertGif("/o/$token.gif")
@@ -190,7 +190,7 @@ class ReadReceiptTest {
     val t = testModule(readReceipt = true)
     val token = assertNotNull(queued(t.repo).pixel_token)
     val driver = BusyDriver(t.db.driver)
-    application { module(t.config, t.mailer, Database(driver), t.clock, startWorker = false) }
+    application { module(t.config, t.mailer, Database(driver), t.clock, startWorker = false, safeHttp = null) }
     startApplication()
     driver.busy = true
     assertGif("/o/$token.gif")

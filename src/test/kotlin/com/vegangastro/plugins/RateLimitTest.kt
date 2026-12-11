@@ -2,7 +2,8 @@ package com.vegangastro.plugins
 
 import com.vegangastro.support.TestModule
 import com.vegangastro.support.install
-import com.vegangastro.support.submit
+import com.vegangastro.support.confirm
+import com.vegangastro.support.lookup
 import io.ktor.client.request.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
@@ -12,7 +13,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** AC 4: per-client rate limit on POST /submit, keyed by [clientKey]. */
+/** AC 4 and 10: per-client rate limits on POST /confirm and POST /lookup, keyed by [clientKey]. */
 class RateLimitTest {
   private var t: TestModule? = null
 
@@ -22,11 +23,17 @@ class RateLimitTest {
   }
 
   private fun module(vararg overrides: Pair<String, String>) =
-    TestModule("RATE_LIMIT_PER_HOUR" to "2", *overrides).also { t = it }
+    TestModule("RATE_LIMIT_PER_HOUR" to "2", "LOOKUP_RATE_LIMIT_PER_HOUR" to "2", "LOOKUP_NET_RATE_LIMIT_PER_HOUR" to "100", *overrides).also { t = it }
 
-  /** A honeypot submit: always 200 when not limited, and it never creates a row. */
+  private fun forwarded(xff: String?) = xff?.let { mapOf("X-Forwarded-For" to it) } ?: emptyMap()
+
+  /** A honeypot confirm: always 200 when not limited, and it never creates a row. */
   private suspend fun ApplicationTestBuilder.hit(xff: String? = null): HttpStatusCode =
-    submit("info@restaurant.ch", website = "bot", headers = xff?.let { mapOf("X-Forwarded-For" to it) } ?: emptyMap()).status
+    confirm("x", website = "bot", headers = forwarded(xff)).status
+
+  /** A honeypot lookup: always 200 when not limited, and it never searches. */
+  private suspend fun ApplicationTestBuilder.lookupHit(xff: String? = null): HttpStatusCode =
+    lookup(website = "bot", headers = forwarded(xff)).status
 
   @Test
   fun clientKeyVectors() {
@@ -52,7 +59,7 @@ class RateLimitTest {
     install(module("TRUST_FORWARDED_HEADERS" to "true"))
     assertEquals(HttpStatusCode.OK, hit("198.51.100.1"))
     assertEquals(HttpStatusCode.OK, hit("198.51.100.1"))
-    val limited = submit("info@restaurant.ch", website = "bot", headers = mapOf("X-Forwarded-For" to "198.51.100.1"))
+    val limited = confirm("x", website = "bot", headers = mapOf("X-Forwarded-For" to "198.51.100.1"))
     assertEquals(HttpStatusCode.TooManyRequests, limited.status)
     val body = limited.bodyAsText()
     assertTrue("Too many requests" in body)
@@ -83,10 +90,29 @@ class RateLimitTest {
   }
 
   @Test
-  fun onlySubmitIsLimited() = testApplication {
+  fun theLookupLimitIsPerClientAndSeparateFromTheConfirmLimit() = testApplication {
+    install(module("TRUST_FORWARDED_HEADERS" to "true"))
+    assertEquals(HttpStatusCode.OK, lookupHit("198.51.100.1"))
+    assertEquals(HttpStatusCode.OK, lookupHit("198.51.100.1"))
+    val limited = lookup(website = "bot", headers = mapOf("X-Forwarded-For" to "198.51.100.1"))
+    assertEquals(HttpStatusCode.TooManyRequests, limited.status)
+    val body = limited.bodyAsText()
+    assertTrue("Too many requests" in body)
+    assertTrue("href=\"/impressum\"" in body && "href=\"/privacy\"" in body)
+    assertEquals(HttpStatusCode.OK, lookupHit("198.51.100.2"))
+    // The same client still has its own confirm budget.
+    assertEquals(HttpStatusCode.OK, hit("198.51.100.1"))
+    assertEquals(HttpStatusCode.OK, hit("198.51.100.1"))
+    assertEquals(HttpStatusCode.TooManyRequests, hit("198.51.100.1"))
+  }
+
+  @Test
+  fun onlyLookupAndConfirmAreLimited() = testApplication {
     install(module())
     repeat(2) { hit() }
     assertEquals(HttpStatusCode.TooManyRequests, hit())
+    repeat(2) { lookupHit() }
+    assertEquals(HttpStatusCode.TooManyRequests, lookupHit())
     repeat(5) { assertEquals(HttpStatusCode.OK, client.get("/").status) }
   }
 }

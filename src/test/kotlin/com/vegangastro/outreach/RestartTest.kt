@@ -58,7 +58,7 @@ class RestartTest {
     }
     val mailer = FakeMailer()
     testApplication {
-      application { module(testConfig(), mailer, Database.open(path), clock, startWorker = false) }
+      application { module(testConfig(), mailer, Database.open(path), clock, startWorker = false, safeHttp = null) }
       startApplication()
     }
     withRepo { repo ->

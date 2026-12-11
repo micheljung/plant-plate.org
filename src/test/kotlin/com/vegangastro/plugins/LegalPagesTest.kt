@@ -2,7 +2,8 @@ package com.vegangastro.plugins
 
 import com.vegangastro.support.TestModule
 import com.vegangastro.support.install
-import com.vegangastro.support.submit
+import com.vegangastro.support.confirm
+import com.vegangastro.support.lookup
 import io.ktor.client.request.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
@@ -85,12 +86,39 @@ class LegalPagesTest {
   }
 
   @Test
-  fun everyPageHasTheFooter() = testApplication {
+  fun privacyPageAlwaysDescribesTheNameLookup() {
+    val admin = arrayOf(
+      "OIDC_ISSUER" to "https://id.vegan-gastro.test",
+      "OIDC_CLIENT_ID" to "vegan-gastro",
+      "OIDC_CLIENT_SECRET" to "secret",
+      "OIDC_ADMIN_GROUP" to "vegan-admins",
+    )
+    val modules = listOf(t, TestModule(*admin), TestModule("READ_RECEIPT_ENABLED" to "true"), TestModule(*admin, "READ_RECEIPT_ENABLED" to "true"))
+    for (module in modules) {
+      try {
+        testApplication {
+          install(module)
+          val en = client.get("/privacy").bodyAsText()
+          assertTrue("Overpass service" in en && "without your IP address" in en, "en")
+          assertTrue("in memory for at most 15 minutes" in en && "nothing is stored until you confirm" in en, "en")
+          val de = client.get("/privacy?lang=de").bodyAsText()
+          assertTrue("Overpass" in de && "ohne Ihre IP-Adresse" in de, "de")
+          assertTrue("höchstens 15 Minuten im Arbeitsspeicher" in de && "bis zur Bestätigung" in de, "de")
+        }
+      } finally {
+        if (module !== t) module.close()
+      }
+    }
+  }
+
+  @Test
+  fun everyPageHasTheFooter()= testApplication {
     install(t)
     assertFooter(client.get("/").bodyAsText(), "landing")
-    assertFooter(submit("a@restaurant.ch").bodyAsText(), "queued")
-    assertFooter(submit("a@restaurant.ch").bodyAsText(), "already contacted")
-    assertFooter(submit("bad").bodyAsText(), "invalid")
-    assertFooter(submit("b@restaurant.ch", headers = mapOf("Origin" to "null")).bodyAsText(), "forbidden")
+    assertFooter(lookup(name = "Hiltl").bodyAsText(), "not found")
+    assertFooter(lookup(name = "").bodyAsText(), "invalid lookup")
+    assertFooter(lookup(headers = mapOf("Origin" to "null")).bodyAsText(), "forbidden lookup")
+    assertFooter(confirm("nope").bodyAsText(), "expired confirm")
+    assertFooter(confirm("nope", website = "bot").bodyAsText(), "queued (honeypot)")
   }
 }

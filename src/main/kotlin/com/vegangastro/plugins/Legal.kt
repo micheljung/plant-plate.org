@@ -39,7 +39,18 @@ private fun HTML.legalPage(ui: UiLang, title: String, extra: FlowContent.() -> U
 private fun FlowContent.storedData(ui: UiLang, readReceiptEnabled: Boolean, adminEnabled: Boolean) {
   h2 { +ui.t(de = "Gespeicherte Daten", en = "Stored data") }
   ul {
-    li { +ui.t(de = "Die eingereichte E-Mail-Adresse und Sprache.", en = "The submitted e-mail address and language.") }
+    li { +ui.t(de = "Die bestätigte E-Mail-Adresse und Sprache.", en = "The confirmed e-mail address and language.") }
+    li {
+      +ui.t(
+        de = "Bei der Suche nach einem Betrieb werden Name, Ort und Land von unserem Server an den Dienst Overpass von " +
+          "OpenStreetMap gesendet, und die Website des Betriebs wird von unserem Server gelesen, jeweils ohne Ihre " +
+          "IP-Adresse. Gefundene Treffer halten wir höchstens 15 Minuten im Arbeitsspeicher; bis zur Bestätigung wird " +
+          "nichts gespeichert.",
+        en = "When you search for a business, its name, city and country are sent from our server to the OpenStreetMap " +
+          "Overpass service, and the business's website is read by our server, in both cases without your IP address. " +
+          "We keep found matches in memory for at most 15 minutes; nothing is stored until you confirm.",
+      )
+    }
     li { +ui.t(de = "Der Versandstatus der Anfrage.", en = "The send status of the request.") }
     if (readReceiptEnabled) {
       li {

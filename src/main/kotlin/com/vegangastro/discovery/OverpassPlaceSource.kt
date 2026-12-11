@@ -2,6 +2,7 @@ package com.vegangastro.discovery
 
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -14,6 +15,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import java.io.IOException
 import java.text.Normalizer
+import java.time.Duration
 
 /** City and region names as typed by the admin. */
 object PlaceName {
@@ -23,6 +25,52 @@ object PlaceName {
   fun normalize(raw: String?): String? {
     val name = Normalizer.normalize(raw?.trim().orEmpty(), Normalizer.Form.NFC)
     return name.takeIf { allowed.matches(it) }
+  }
+}
+
+/** Restaurant names as typed by a visitor for the name lookup. */
+object RestaurantName {
+  private val allowed = Regex("""^[\p{L}\p{N} &'.,/()+-]{1,100}$""")
+
+  /**
+   * Curly apostrophes and dashes mapped to `'` and `-`, NFC-normalised and trimmed, or null if the
+   * name is empty, longer than 100 characters or has characters outside the allow-list.
+   */
+  fun normalize(raw: String?): String? {
+    val name = Normalizer.normalize(mapPunctuation(raw.orEmpty()), Normalizer.Form.NFC).trim()
+    return name.takeIf { allowed.matches(it) }
+  }
+}
+
+/** The country and city area statements (`.c`, optional `.r`, `.a`) shared by both queries. */
+private fun StringBuilder.appendAreas(country: Country, cityName: String, regionName: String?) {
+  append("area[\"ISO3166-1\"=\"${country.iso}\"][\"admin_level\"=\"2\"]->.c;\n")
+  if (regionName != null) {
+    val boundary = "area[\"boundary\"=\"administrative\"]${country.regionAdminLevel}"
+    append("($boundary[\"name\"=\"${qlEscape(regionName)}\"];$boundary[\"name:de\"=\"${qlEscape(regionName)}\"];)->.r;\n")
+  }
+  append("area[\"boundary\"=\"administrative\"]${country.cityAdminLevel}[\"name\"=\"${qlEscape(cityName)}\"]->.a;\n")
+}
+
+private val addressTags = listOf("website", "contact:website", "email", "contact:email")
+
+/**
+ * Overpass QL for the visitor name lookup: places in [city] whose `name` contains [name] (see
+ * [overpassNameRegex]), with a website or e-mail tag, at most 50 elements. No region: an ambiguous
+ * city name matches every municipality of that name in the country.
+ */
+fun overpassNameQuery(country: Country, city: String, name: String): String {
+  val cityName = requireNotNull(PlaceName.normalize(city)) { "invalid city" }
+  val regex = overpassNameRegex(name)
+  return buildString {
+    append("[out:json][timeout:20];\n")
+    appendAreas(country, cityName, null)
+    append("(\n")
+    for (tag in addressTags) {
+      append("  nwr[\"amenity\"~\"^(restaurant|cafe|fast_food)$\"][\"$tag\"][\"name\"~\"${qlEscape(regex)}\",i](area.a)(area.c);\n")
+    }
+    append(");\n")
+    append("out tags center 50;\n")
   }
 }
 
@@ -38,14 +86,9 @@ fun overpassQuery(country: Country, city: String, region: String?): String {
   val filters = if (regionName == null) "(area.a)(area.c)" else "(area.a)(area.r)(area.c)"
   return buildString {
     append("[out:json][timeout:60];\n")
-    append("area[\"ISO3166-1\"=\"${country.iso}\"][\"admin_level\"=\"2\"]->.c;\n")
-    if (regionName != null) {
-      val boundary = "area[\"boundary\"=\"administrative\"]${country.regionAdminLevel}"
-      append("($boundary[\"name\"=\"${qlEscape(regionName)}\"];$boundary[\"name:de\"=\"${qlEscape(regionName)}\"];)->.r;\n")
-    }
-    append("area[\"boundary\"=\"administrative\"]${country.cityAdminLevel}[\"name\"=\"${qlEscape(cityName)}\"]->.a;\n")
+    appendAreas(country, cityName, regionName)
     append("(\n")
-    for (tag in listOf("website", "contact:website", "email", "contact:email")) {
+    for (tag in addressTags) {
       append("  nwr[\"amenity\"~\"^(restaurant|cafe|fast_food)$\"][\"$tag\"]$filters;\n")
     }
     append(");\n")
@@ -53,7 +96,7 @@ fun overpassQuery(country: Country, city: String, region: String?): String {
   }
 }
 
-/** QL string escaping; the name allow-list already excludes both characters. */
+/** QL string escaping; the name allow-lists already exclude both characters. */
 private fun qlEscape(value: String): String = value.replace("\\", "\\\\").replace("\"", "\\\"")
 
 /**
@@ -75,34 +118,57 @@ class OverpassPlaceSource internal constructor(
     } catch (e: IllegalArgumentException) {
       throw DiscoveryException("City or region contains characters that are not allowed")
     }
+    return parse(mutex.withLock { post(query) })
+  }
+
+  /**
+   * Waits at most [lockWait] for the lock an admin job may hold ([OverpassLockBusy] otherwise, with
+   * nothing charged), then calls [charge] inside the lock, right before the request:
+   * false throws [GlobalBudgetExhausted] and sends nothing.
+   */
+  override suspend fun findByName(country: Country, city: String, name: String, lockWait: Duration, charge: () -> Boolean): List<OsmPlace> {
+    val query = try {
+      overpassNameQuery(country, city, name)
+    } catch (e: IllegalArgumentException) {
+      throw DiscoveryException("Name or city contains characters that are not allowed")
+    }
+    withTimeoutOrNull(lockWait.toMillis()) { mutex.lock() } ?: throw OverpassLockBusy()
+    val body = try {
+      if (!charge()) throw GlobalBudgetExhausted()
+      post(query)
+    } finally {
+      mutex.unlock()
+    }
+    return parse(body)
+  }
+
+  /** One Overpass request; the caller holds [mutex]. */
+  private suspend fun post(query: String): String {
     val target = url.toHttpUrl()
     val request = Request.Builder()
       .url(target)
       .header("Accept", "application/json")
       .post(FormBody.Builder().add("data", query).build())
       .build()
-    val body = mutex.withLock {
-      try {
-        http.checkTarget(target)
-        http.execute(http.overpassClient, request) { response ->
-          when {
-            response.code == 429 -> throw DiscoveryException("Overpass is busy (HTTP 429); try again later")
-            response.code == 504 -> throw DiscoveryException("Overpass timed out (HTTP 504); narrow the search")
-            !response.isSuccessful -> throw DiscoveryException("Overpass returned HTTP ${response.code}")
-          }
-          val type = response.body.contentType()
-          if ("${type?.type}/${type?.subtype}".lowercase() != "application/json") {
-            throw DiscoveryException("Overpass returned an unexpected content type")
-          }
-          val source = response.body.source()
-          if (source.request(maxBytes + 1)) throw DiscoveryException("Result too large; narrow the search")
-          source.buffer.readUtf8()
+    return try {
+      http.checkTarget(target)
+      http.execute(http.overpassClient, request) { response ->
+        when {
+          response.code == 429 -> throw DiscoveryException("Overpass is busy (HTTP 429); try again later")
+          response.code == 504 -> throw DiscoveryException("Overpass timed out (HTTP 504); narrow the search")
+          !response.isSuccessful -> throw DiscoveryException("Overpass returned HTTP ${response.code}")
         }
-      } catch (e: IOException) {
-        throw DiscoveryException("Overpass is unreachable (${e.javaClass.simpleName})")
+        val type = response.body.contentType()
+        if ("${type?.type}/${type?.subtype}".lowercase() != "application/json") {
+          throw DiscoveryException("Overpass returned an unexpected content type")
+        }
+        val source = response.body.source()
+        if (source.request(maxBytes + 1)) throw DiscoveryException("Result too large; narrow the search")
+        source.buffer.readUtf8()
       }
+    } catch (e: IOException) {
+      throw DiscoveryException("Overpass is unreachable (${e.javaClass.simpleName})")
     }
-    return parse(body)
   }
 
   private fun parse(body: String): List<OsmPlace> {
@@ -126,6 +192,8 @@ class OverpassPlaceSource internal constructor(
           name = tag("name"),
           website = tag("website") ?: tag("contact:website"),
           email = tag("email") ?: tag("contact:email"),
+          street = tag("addr:street")?.let { street -> tag("addr:housenumber")?.let { "$street $it" } ?: street },
+          place = tag("addr:city"),
         )
       }
     } catch (e: IllegalArgumentException) {
