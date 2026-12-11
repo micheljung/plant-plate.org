@@ -1,1 +1,1 @@
-rootProject.name = "vegan-gastro"
+rootProject.name = "plant-plate"
