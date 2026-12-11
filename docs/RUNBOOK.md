@@ -31,6 +31,7 @@ be >= 1 (except `LOOKUP_GLOBAL_PER_HOUR` and `SUGGEST_GLOBAL_PER_HOUR`, which ma
 | `LOOKUP_GLOBAL_PER_HOUR` | `120` | no | Overpass requests per hour for visitor lookups, process-wide. Integer >= 0; `0` pauses the lookup (see Pausing the lookup). |
 | `LOOKUP_TIMEOUT_SECONDS` | `25` | no | Time budget of one lookup (Overpass and website scrapes together). |
 | `LOOKUP_LOCK_WAIT_SECONDS` | `2` | no | Longest a lookup waits behind an admin job's Overpass query before answering "try later". Must be less than `LOOKUP_TIMEOUT_SECONDS`. |
+| `OVERPASS_API_KEY` | none | no | API key sent as the `X-API-Key` header to `OVERPASS_URL` only (never logged, printed as `***`). Required by overpass.ch; leave unset for an endpoint without keys such as `https://overpass-api.de/api/interpreter`. No spaces or control characters. |
 | `PHOTON_URL` | `https://photon.komoot.io/api/` | no | Photon endpoint for the name suggestions (called by the server only). Same rules as `OVERPASS_URL`: a public `https://` endpoint on port 443 (or 80). |
 | `SUGGEST_RATE_LIMIT_PER_HOUR` | `120` | no | Suggestion requests (`POST /suggest`) per client IP per hour. |
 | `SUGGEST_NET_RATE_LIMIT_PER_HOUR` | `360` | no | Suggestion requests per IPv4 /24 or IPv6 /48 per hour. |
@@ -53,7 +54,7 @@ be >= 1 (except `LOOKUP_GLOBAL_PER_HOUR` and `SUGGEST_GLOBAL_PER_HOUR`, which ma
 | `OIDC_CLIENT_SECRET` | unset | with admin | OIDC client secret (masked in logs). |
 | `OIDC_ADMIN_GROUP` | unset | with admin | Group name that grants admin access (read from the `groups` claim). |
 | `OIDC_ALLOW_PRIVATE_ISSUER` | `false` | no | `true` lets the app reach an issuer on a private network address (for example Pocket ID in the same Docker network). Only the issuer host is allowed this; scraping stays public-only. |
-| `OVERPASS_URL` | `https://overpass-api.de/api/interpreter` | no | Overpass endpoint for place discovery. Must be a public `https://` endpoint on port 443 (or 80); localhost and private or numeric-only addresses are refused at start, and a host name resolving to a private address fails every search. A self-hosted Overpass on a private network is not supported. |
+| `OVERPASS_URL` | `https://api.overpass.ch/v1/interpreter` | no | Overpass endpoint for place discovery and the name lookup (overpass.ch, which needs `OVERPASS_API_KEY`). Must be a public `https://` endpoint on port 443 (or 80); localhost and private or numeric-only addresses are refused at start, and a host name resolving to a private address fails every search. A self-hosted Overpass on a private network is not supported. |
 | `DISCOVERY_MAX_PLACES` | `300` | no | Upper bound of places one search job stores. |
 | `ADMIN_QUEUE_RESERVE` | `0` | no | Slots of `DAILY_QUEUE_CAP` that admin approvals leave for visitors. Must be below `DAILY_QUEUE_CAP`; checked only when admin is configured. |
 | `READ_RECEIPT_ENABLED` | `false` | no | `true` adds a 1x1 image `/o/<token>.gif` to each mail's HTML part (never the text part); its first load stores `opened_at`, nothing else. While `false`, mails carry no image and loads record nothing. Get a legal check (TDDDG §25 / ePrivacy) before enabling; opens are unreliable (image blocking, Apple Mail pre-fetch). |

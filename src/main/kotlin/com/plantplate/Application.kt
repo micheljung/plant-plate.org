@@ -84,7 +84,7 @@ fun defaultSafeHttp(config: AppConfig): SafeHttp = SafeHttp(SafeHttp.userAgent(c
 
 /** One instance serves both the admin worker and the name lookup, so they share its Overpass lock. */
 fun defaultPlaceSource(config: AppConfig, safeHttp: SafeHttp?): PlaceSource =
-  safeHttp?.let { OverpassPlaceSource(it, config.overpassUrl) } ?: DisabledPlaceSource
+  safeHttp?.let { OverpassPlaceSource(it, config.overpassUrl, config.overpassApiKey?.value) } ?: DisabledPlaceSource
 
 /** Photon, called by the server only; tests never build it (`safeHttp = null`). */
 fun defaultSuggestionSource(config: AppConfig, safeHttp: SafeHttp?): SuggestionSource =

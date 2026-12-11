@@ -11,6 +11,11 @@ class ConfigException(val problems: List<String>) :
 
 enum class SmtpSecurity { STARTTLS, SSL, NONE }
 
+/** A credential that prints as `***`, so a logged [AppConfig] never carries it. */
+class Secret(val value: String) {
+  override fun toString(): String = "***"
+}
+
 data class SmtpConfig(
   val host: String,
   val port: Int,
@@ -75,6 +80,8 @@ data class AppConfig(
   /** `ADMIN_QUEUE_RESERVE`: admin approvals stop at `dailyQueueCap - adminQueueReserve` rows a day. */
   val adminQueueReserve: Int,
   val overpassUrl: String,
+  /** `OVERPASS_API_KEY`: sent as `X-API-Key` to [overpassUrl] only; null sends none. */
+  val overpassApiKey: Secret?,
   /** `DISCOVERY_MAX_PLACES`: upper bound of places one search job stores. */
   val discoveryMaxPlaces: Int,
   /** `LOOKUP_RATE_LIMIT_PER_HOUR`: name lookups per client IP per hour. */
@@ -271,7 +278,12 @@ data class AppConfig(
         readReceiptEnabled = bool("READ_RECEIPT_ENABLED", false),
         admin = admin,
         adminQueueReserve = adminQueueReserve,
-        overpassUrl = publicEndpoint("OVERPASS_URL", "Overpass", value("OVERPASS_URL") ?: "https://overpass-api.de/api/interpreter"),
+        overpassUrl = publicEndpoint("OVERPASS_URL", "Overpass", value("OVERPASS_URL") ?: "https://api.overpass.ch/v1/interpreter"),
+        overpassApiKey = value("OVERPASS_API_KEY")?.let { key ->
+          // A header value: no spaces or control characters. The value is never echoed.
+          if (key.any { it.code <= 32 || it.code >= 127 }) problems += "OVERPASS_API_KEY must not contain spaces or control characters"
+          Secret(key)
+        },
         discoveryMaxPlaces = int("DISCOVERY_MAX_PLACES", 300),
         lookupRateLimitPerHour = int("LOOKUP_RATE_LIMIT_PER_HOUR", 10),
         lookupNetRateLimitPerHour = int("LOOKUP_NET_RATE_LIMIT_PER_HOUR", 30),

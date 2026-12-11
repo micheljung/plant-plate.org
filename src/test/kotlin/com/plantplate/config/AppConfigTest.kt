@@ -54,7 +54,8 @@ class AppConfigTest {
     assertFalse(config.readReceiptEnabled)
     assertNull(config.admin)
     assertEquals(0, config.adminQueueReserve)
-    assertEquals("https://overpass-api.de/api/interpreter", config.overpassUrl)
+    assertEquals("https://api.overpass.ch/v1/interpreter", config.overpassUrl)
+    assertNull(config.overpassApiKey)
     assertEquals(300, config.discoveryMaxPlaces)
     assertEquals(10, config.lookupRateLimitPerHour)
     assertEquals(30, config.lookupNetRateLimitPerHour)
@@ -206,6 +207,15 @@ class AppConfigTest {
     )
     assertEquals(1, AppConfig.fromEnv(validEnv + oidcEnv + mapOf("DAILY_QUEUE_CAP" to "2", "ADMIN_QUEUE_RESERVE" to "1")).adminQueueReserve)
     assertEquals(0, AppConfig.fromEnv(validEnv + oidcEnv + ("DAILY_QUEUE_CAP" to "1")).adminQueueReserve)
+  }
+
+  @Test
+  fun overpassApiKeyIsOptionalHeaderSafeAndNeverPrinted() {
+    val config = AppConfig.fromEnv(validEnv + ("OVERPASS_API_KEY" to " abc123 "))
+    assertEquals("abc123", config.overpassApiKey?.value)
+    assertFalse(config.toString().contains("abc123"))
+    val problems = problemsOf(validEnv + ("OVERPASS_API_KEY" to "ab c\u0001"))
+    assertEquals(listOf("OVERPASS_API_KEY must not contain spaces or control characters"), problems)
   }
 
   @Test

@@ -36,7 +36,7 @@ class OverpassPlaceSourceTest {
   private fun url(path: String) = server.url(path).newBuilder().host("127.0.0.1").build()
 
   private fun source(maxBytes: Long = OverpassPlaceSource.MAX_RESPONSE_BYTES) =
-    OverpassPlaceSource(http, url("/api/interpreter").toString(), maxBytes)
+    OverpassPlaceSource(http, url("/api/interpreter").toString(), null, maxBytes)
 
   private fun json(body: String) = MockResponse.Builder().addHeader("Content-Type", "application/json").body(body).build()
 
@@ -50,6 +50,15 @@ class OverpassPlaceSourceTest {
   }
 
   private fun find(country: Country, city: String, region: String? = null) = runBlocking { source().find(country, city, region) }
+
+  @Test
+  fun sendsTheApiKeyHeaderOnlyWhenConfigured() {
+    repeat(2) { server.enqueue(json("""{"elements":[]}""")) }
+    runBlocking { OverpassPlaceSource(http, url("/v1/interpreter").toString(), "k3y").find(Country.CH, "Bern", null) }
+    assertEquals("k3y", server.takeRequest().headers["X-API-Key"])
+    find(Country.CH, "Bern")
+    assertNull(server.takeRequest().headers["X-API-Key"])
+  }
 
   @Test
   fun queriesMatchTheCheckedInFixturesByteForByte() {
