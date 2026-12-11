@@ -75,6 +75,24 @@ fun overpassNameQuery(country: Country, city: String, name: String): String {
 }
 
 /**
+ * Overpass QL for one picked object [ref]: returned only if it is a restaurant, café or fast-food
+ * place with a website or e-mail tag inside CH or DE, so a posted arbitrary id yields nothing. The id
+ * is a number, so nothing needs escaping.
+ */
+fun overpassIdQuery(ref: OsmRef): String = buildString {
+  append("[out:json][timeout:10];\n")
+  append("(")
+  for (country in Country.entries) append("area[\"ISO3166-1\"=\"${country.iso}\"][\"admin_level\"=\"2\"];")
+  append(")->.c;\n")
+  append("(\n")
+  for (tag in addressTags) {
+    append("  ${ref.type.overpass}(${ref.id})[\"amenity\"~\"^(restaurant|cafe|fast_food)$\"][\"$tag\"](area.c);\n")
+  }
+  append(");\n")
+  append("out tags center 1;\n")
+}
+
+/**
  * Overpass QL for restaurants, cafés and fast-food places in a city. Areas are selected by tag only
  * (the `(area.x)` filter does not apply to `area` statements) and intersected on the element query.
  * A region (canton or German state) is matched by `name` or `name:de`, because many Swiss cantons
@@ -132,14 +150,25 @@ class OverpassPlaceSource internal constructor(
     } catch (e: IllegalArgumentException) {
       throw DiscoveryException("Name or city contains characters that are not allowed")
     }
+    return parse(chargedPost(query, lockWait, charge))
+  }
+
+  /** Like [findByName]: the same lock wait, the charge inside the lock. */
+  override suspend fun findById(ref: OsmRef, lockWait: Duration, charge: () -> Boolean): OsmPlace? =
+    parse(chargedPost(overpassIdQuery(ref), lockWait, charge)).firstOrNull()
+
+  /**
+   * Waits at most [lockWait] for the lock ([OverpassLockBusy] otherwise, nothing charged), then
+   * [charge] inside the lock right before the request (false: [GlobalBudgetExhausted], nothing sent).
+   */
+  private suspend fun chargedPost(query: String, lockWait: Duration, charge: () -> Boolean): String {
     withTimeoutOrNull(lockWait.toMillis()) { mutex.lock() } ?: throw OverpassLockBusy()
-    val body = try {
+    try {
       if (!charge()) throw GlobalBudgetExhausted()
-      post(query)
+      return post(query)
     } finally {
       mutex.unlock()
     }
-    return parse(body)
   }
 
   /** One Overpass request; the caller holds [mutex]. */

@@ -10,6 +10,11 @@ restaurant by name and city (country CH or DE) and confirm one match; the app lo
 sends that restaurant a templated request to offer a vegan menu. Each address is contacted only
 once (unique address, at-most-once sending). Sending is off by default (`SENDING_ENABLED=false`). There is no flag for the lookup: it is
 always on, `LOOKUP_GLOBAL_PER_HOUR=0` pauses it.
+While the visitor types a name, a first-party script asks our server (`POST /suggest`) for
+suggestions from Photon (komoot, OSM data; the browser never contacts Photon); a pick posts its OSM
+ref to `POST /lookup`, which resolves that one object through Overpass. Suggestions run only when
+`suggestionsEnabled` (`SUGGEST_GLOBAL_PER_HOUR > 0` and `LOOKUP_GLOBAL_PER_HOUR > 0`); without JS,
+or when they fail, the name + city + country form works as before. Settings: `SUGGEST_*`, `PHOTON_URL`.
 With Pocket ID OIDC configured, an admin area (`/admin`) discovers restaurants through OSM/Overpass
 and an admin reviews the candidates before they are queued. DE/EN tips pages live at `/tips/{de,en}`;
 an opt-in first-open pixel exists (`READ_RECEIPT_ENABLED`, off by default).
@@ -33,11 +38,12 @@ docker build -t plant-plate .                    # multi-stage image, see docs/R
 
 Tests live in `src/test/kotlin/`. The test stack is `ktor-server-test-host` +
 `kotlin-test-junit` — use `testApplication { }` for endpoint tests. The `lookup(...)`/`confirm(...)`
-helpers in `support/TestModule.kt` take a `path` (for `?lang=`) and `headers`; tests pass
+helpers in `support/TestModule.kt` take a `path` (for `?lang=`) and `headers` (`lookup` also an
+`osm` ref for the resolve path; `suggest(q, ...)` posts to `/suggest`); tests pass
 `safeHttp = null` so they never build a real client. `support/` holds the
 shared fixtures (`TestModule`, `TestConfig`, `FakeMailer`, `ScriptedSmtpStub`, `MutableClock`,
-`FailingDriver`, `FakePlaceSource`, `FakeScraper`, `FakeOidcClient`, `FakeOidcProvider` (loopback OIDC provider signing ID tokens with
-an in-test key), `CookieJar`); tests call `module(..., startWorker = false)` and drive `processDue()` directly.
+`FailingDriver`, `FakePlaceSource` (also `findById`), `FakeScraper`, `FakeSuggestionSource`, `FakeOidcClient`, `FakeOidcProvider` (loopback OIDC provider signing ID tokens with
+an in-test key), `CookieJar`, `Csp.kt` (the shared `PUBLIC_CSP` expected by `SecurityHeadersTest` and `StaticAssetsTest`)); tests call `module(..., startWorker = false)` and drive `processDue()` directly.
 There is no lint task; formatting follows `.editorconfig` (2-space indent).
 
 ## Architecture
@@ -61,7 +67,11 @@ reads `AppConfig.fromEnv()` (exits 1 listing all problems), starts embedded Nett
   The public name lookup: `NameLookup` (Overpass name search, then an own-domain OSM tag or scraped address,
   up to 5 matches), `PendingLookups` (volatile 15 min map of found addresses, one confirm per lookup),
   `GlobalBudget` (hourly Overpass budget, charged only inside the Overpass lock via the `charge`
-  callback of `PlaceSource.findByName`; 0 pauses), `NameFold` (accent and `ß` folding).
+  callback of `PlaceSource.findByName`/`findById`; 0 pauses), `NameFold` (accent and `ß` folding).
+  Suggestions: `SuggestionSource` (`PhotonSuggestionSource` on `SafeHttp.photonClient` with its own
+  dispatcher, `DisabledSuggestionSource`), `Suggestion` and `OsmRef` (`N|W|R` + id, strict parse,
+  `toString()` prints only the type); `NameLookup.resolve(ref)` resolves one picked object via
+  `PlaceSource.findById` (Overpass id query, CH/DE, restaurant/cafe/fast_food).
   `SafeHttp` and `OverpassPlaceSource` are always built for the lookup (`module()` also takes a
   `lookupScraper`, a host-silent `HttpWebsiteScraper`); `DiscoveryWorker`, the admin scraper and
   `/admin` run only when admin is configured
@@ -76,18 +86,24 @@ reads `AppConfig.fromEnv()` (exits 1 listing all problems), starts embedded Nett
 - `plugins/` — `Layout.kt` (`page(title, ui, ...)`: the one shared shell, `<html lang>` from `ui`, a
   Bootstrap nav with the `plant-plate.org` brand link and the DE | EN switcher, `main.container` and
   the footer; admin pages pass `navEnd = { adminNav(session, ui) }`), `Routing.kt` (static assets at `/static`), `Templating.kt`
-  (kotlinx.html DSL pages: `GET /` landing page with the lookup form and the result pages; no longer holds the shell), `Lookup.kt` (`POST /lookup`, `POST /confirm`; `POST /submit` no longer exists), `Health.kt` (`/health`), `Legal.kt` (`/impressum`,
+  (kotlinx.html DSL pages: `GET /` landing page with the lookup form and the result pages; no longer holds the shell), `Lookup.kt` (`POST /lookup`, with an `osm` field the resolve of a pick, whose failures re-render the landing form with 503; `POST /confirm`; `POST /submit` no longer exists), `Suggest.kt` (`POST /suggest`: JSON suggestions, `Cache-Control: no-store`, every refusal except 429 (400, 403, 503) answers `{"fallback":true}`; 429 is the shared HTML page), `Health.kt` (`/health`), `Legal.kt` (`/impressum`,
   `/privacy` placeholders), `Admin.kt` (`/admin` search form, job and candidate review, approve into the queue; with `READ_RECEIPT_ENABLED` the dashboard shows the opened-mail count, an aggregate only), `Tips.kt` (`/tips/en` article, `/tips/de` placeholder, the default
-  `{{Website-URL}}` target; fixed language, the switcher links to the other tips page), `ReadReceipt.kt` (`/o/<token>.gif` pixel), `RateLimiting.kt` (per-IP confirm limit, per-IP and per-network lookup limits, forwarded headers, error
+  `{{Website-URL}}` target; fixed language, the switcher links to the other tips page), `ReadReceipt.kt` (`/o/<token>.gif` pixel), `RateLimiting.kt` (per-IP confirm limit, per-IP and per-network lookup and suggest limits, forwarded headers, error
   pages), `Monitoring.kt` (Micrometer + Prometheus at `/metrics-micrometer`)
 - `src/main/resources/static/` — `css/bootstrap.min.css` (vendored, byte-identical, SHA-384 pinned in
-  `StaticAssetsTest`, exempt from `.editorconfig`) and `css/app.css` (green theme set through Bootstrap variables, landing, status and prose styles)
+  `StaticAssetsTest`, exempt from `.editorconfig`), `css/app.css` (green theme set through Bootstrap variables, landing, status, prose and suggestion-list styles)
+  and `js/suggest.js` (the suggestion dropdown: vanilla, `textContent` only, no absolute URLs, SHA-384 pinned in `StaticAssetsTest`;
+  its visible strings come from `data-vg-*` attributes rendered with `ui.t`; any failure reveals city and country)
 - `tools/` — `InspectDb.kt` (`inspectDb` task) and `HealthCheck.kt` (Docker `HEALTHCHECK`)
 
 To add a page or endpoint, add a `routing { }` block inside the relevant `configure*`
 function (or create a new plugin module and call it from `Application.kt`). HTML is written
 in Kotlin, not in separate template files: render through `page()` from `plugins/Layout.kt` and style
-with Bootstrap classes (no inline styles, no scripts). The admin CSP has `img-src 'self' data:` so
+with Bootstrap classes (no inline styles; no scripts except the one first-party `/static/js/suggest.js`
+on the landing form, including its 503 fallback after a failed resolve (CSP `script-src 'self'`), never
+in the shell and on no other page; `NoThirdPartyAssetsTest` pins it). The public CSP adds only
+`script-src 'self'; connect-src 'self'; object-src 'none'`, never `default-src` or `style-src` (the
+honeypot's inline style would break). The admin CSP has `img-src 'self' data:` so
 Bootstrap's inline `data:` icons (select caret, checkboxes, close button) render there; badges/alerts
 on admin pages only wrap existing text, never add visible strings. Do not reuse a
 Bootstrap class name for app semantics (prefix `vg-`, list it in `StaticAssetsTest`). Shell text
@@ -108,9 +124,11 @@ The admin OIDC callback does not carry `?lang` (the header decides after login).
 
 Privacy rule: stored data is the address, language, status, attempts and timestamps, `pixel_token`
 and `opened_at` (only with `READ_RECEIPT_ENABLED`), and discovered candidates (OSM id, name,
-website, found address, language, looks-safe flag, status) kept only for admin approval. Lookups store nothing before the confirm. Never
+website, found address, language, looks-safe flag, status) kept only for admin approval. Lookups store nothing before the confirm; the 503 page after a failed resolve echoes the validated
+(`RestaurantName`-normalised) name back into the name input's `value` attribute, neither logged nor
+stored; suggestions store nothing (`/privacy` discloses Photon when `suggestionsEnabled`). Never
 logged or put in metrics: client IPs, full addresses, upload tokens, pixel tokens, OIDC codes, state, nonces,
-verifiers, ID tokens, lookup ids, the lookup's name and city terms, found candidate data, bare hosts of lookup scrapes, admin subjects, session or CSRF values and candidate names, addresses and URLs
+verifiers, ID tokens, lookup ids, the lookup's name and city terms, typed suggestion fragments, suggestion rows and OSM refs, found candidate data, bare hosts of lookup scrapes, admin subjects, session or CSRF values and candidate names, addresses and URLs
 (`PrivacyLogTest` enforces it); worker logs carry only row id, recipient domain and failure
 kind, admin login logs only a fixed reason. Visitors never get a cookie (`VisitorCookieTest`); the
 only cookies are the admin login and session cookies, `Path=/admin`. The read receipt (`/o/<pixel_token>.gif`, `ReadReceipt.kt`) is off by default:

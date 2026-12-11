@@ -1,7 +1,9 @@
 package com.plantplate.plugins
 
+import com.plantplate.discovery.Country
 import com.plantplate.outreach.SubmitResult
 import com.plantplate.outreach.TerminalFailure
+import com.plantplate.support.SUGGEST_SCRIPT_TAG
 import com.plantplate.support.TestModule
 import com.plantplate.support.install
 import io.ktor.client.request.*
@@ -64,6 +66,77 @@ class LandingPageTest {
 
     assertTrue("action=\"/lookup\"" in body && "method=\"post\"" in body)
     assertTrue("href=\"/impressum\"" in body && "href=\"/privacy\"" in body)
+  }
+
+  @Test
+  fun nameFieldIsAComboboxWithAnEmptyPickField() = testApplication {
+    install(t)
+    val body = client.get("/").bodyAsText()
+    val name = tag(body, "input", "name")
+    for (attribute in listOf("role=\"combobox\"", "aria-autocomplete=\"list\"", "aria-expanded=\"false\"", "aria-controls=\"vg-suggest-list\"", "autocomplete=\"off\"")) {
+      assertTrue(attribute in name, "$attribute in $name")
+    }
+    val osm = tag(body, "input", "osm")
+    assertTrue("type=\"hidden\"" in osm && "autocomplete=\"off\"" in osm, osm)
+    assertFalse("value=" in osm, osm)
+    val list = assertNotNull(Regex("<ul\\b[^>]*id=\"vg-suggest-list\"[^>]*>").find(body)).value
+    assertTrue("role=\"listbox\"" in list && "hidden" in list, list)
+    assertTrue(Regex("<div\\b[^>]*id=\"vg-suggest-status\"[^>]*aria-live=\"polite\"").containsMatchIn(body), "live region")
+    // The endpoint and the dropdown's strings come from the server, in the UI language.
+    assertTrue("data-vg-suggest=\"/suggest\"" in body, body)
+    assertTrue("data-vg-msg-results=\"{n} suggestions" in body, body)
+    val german = client.get("/?lang=de").bodyAsText()
+    assertTrue("data-vg-suggest=\"/suggest?lang=de\"" in german, german)
+    assertTrue("data-vg-country-ch=\"Schweiz\"" in german, german)
+    // Without the script the old form is complete: town still required, no data-vg-reveal.
+    assertTrue("required" in tag(body, "input", "city"))
+    assertFalse("data-vg-reveal" in body, "reveal only in the resolve fallback")
+  }
+
+  /**
+   * Every `data-vg-*` key that `suggest.js` reads from the form exists on the rendered form, in both
+   * UI languages: literal keys, `text("x")` (`data-vg-msg-x`) and the per-country prefix.
+   */
+  @Test
+  fun everyDataKeyTheScriptReadsIsOnTheForm() = testApplication {
+    install(t)
+    val js = assertNotNull(javaClass.classLoader.getResourceAsStream("static/js/suggest.js")).use { String(it.readBytes(), Charsets.UTF_8) }
+    val keys = buildSet {
+      Regex("""form\.getAttribute\("(data-vg-[a-z-]*[a-z])"\)""").findAll(js).forEach { add(it.groupValues[1]) }
+      Regex("""text\("([a-z-]+)"\)""").findAll(js).forEach { add("data-vg-msg-" + it.groupValues[1]) }
+      val prefixes = Regex("""form\.getAttribute\("(data-vg-[a-z-]*-)" \+""").findAll(js).map { it.groupValues[1] }.toList()
+      for (prefix in prefixes) {
+        if (prefix == "data-vg-msg-") continue // the text() helper, covered above
+        Country.entries.forEach { add(prefix + it.iso.lowercase()) }
+      }
+    }
+    assertTrue("data-vg-suggest" in keys && "data-vg-country-ch" in keys && "data-vg-msg-results" in keys, keys.toString())
+    for (path in listOf("/?lang=en", "/?lang=de")) {
+      val form = assertNotNull(Regex("<form\\b[^>]*>").find(client.get(path).bodyAsText())).value
+      for (key in keys) assertTrue(Regex("\\s${Regex.escape(key)}=\"[^\"]+\"").containsMatchIn(form), "$path: $key missing on $form")
+    }
+  }
+
+  @Test
+  fun scriptOnlyWhenSuggestionsAreEnabled() {
+    testApplication {
+      install(t)
+      val body = client.get("/").bodyAsText()
+      assertEquals(1, Regex("<script\\b").findAll(body).count(), body)
+      assertTrue(SUGGEST_SCRIPT_TAG in body, body)
+    }
+    for (off in listOf("SUGGEST_GLOBAL_PER_HOUR", "LOOKUP_GLOBAL_PER_HOUR")) {
+      TestModule(off to "0").use { module ->
+        testApplication {
+          install(module)
+          val body = client.get("/").bodyAsText()
+          assertFalse("<script" in body, off)
+          // The form itself does not change shape.
+          tag(body, "input", "osm")
+          tag(body, "input", "city")
+        }
+      }
+    }
   }
 
   @Test

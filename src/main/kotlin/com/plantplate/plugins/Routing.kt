@@ -10,7 +10,7 @@ import io.ktor.server.routing.*
  * `/admin` is skipped: its own, stricter headers (see `configureAdmin`) must not be doubled.
  */
 private val PUBLIC_HEADERS = mapOf(
-  "Content-Security-Policy" to "frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  "Content-Security-Policy" to "frame-ancestors 'none'; base-uri 'none'; form-action 'self'; script-src 'self'; connect-src 'self'; object-src 'none'",
   "X-Content-Type-Options" to "nosniff",
 )
 

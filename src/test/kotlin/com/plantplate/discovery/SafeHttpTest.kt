@@ -86,6 +86,50 @@ class SafeHttpTest {
   }
 
   @Test
+  fun photonHasItsOwnDispatcherAndTheSameGuards() {
+    val http = SafeHttp("test-agent")
+    val photon = http.photonClient
+    assertTrue(photon.dispatcher !== http.client.dispatcher, "not queued behind scrapes or Overpass")
+    assertTrue(photon.dispatcher === http.photonDispatcher)
+    assertEquals(8, photon.dispatcher.maxRequests)
+    assertEquals(8, photon.dispatcher.maxRequestsPerHost)
+    assertEquals(Proxy.NO_PROXY, photon.proxy)
+    assertEquals(false, photon.followRedirects)
+    assertEquals(false, photon.followSslRedirects)
+    assertEquals(false, photon.retryOnConnectionFailure)
+    assertEquals(5_000, photon.connectTimeoutMillis)
+    assertEquals(5_000, photon.callTimeoutMillis)
+    assertTrue(photon.dns === http.client.dns, "the vetted Dns")
+    assertEquals(http.client.networkInterceptors, photon.networkInterceptors)
+    assertTrue(photon.connectionPool === http.client.connectionPool)
+  }
+
+  @Test
+  fun cancelAllAlsoEndsAPhotonCall() = runBlocking<Unit> {
+    server.enqueue(MockResponse.Builder().headersDelay(30, TimeUnit.SECONDS).build())
+    val http = loopbackHttp()
+    val request = Request.Builder().url(url("/api")).build()
+    val call = async(Dispatchers.Default) { runCatching { http.execute(http.photonClient, request) { it.code } } }
+    server.takeRequest(5, TimeUnit.SECONDS)
+    http.cancelAll()
+    val result = withTimeout(4_000) { call.await() }
+    assertTrue(result.exceptionOrNull() is IOException, result.toString())
+  }
+
+  @Test
+  fun shutdownAlsoStopsThePhotonExecutor() = runBlocking {
+    server.enqueue(MockResponse.Builder().body("{}").build())
+    val http = loopbackHttp()
+    assertEquals(200, http.execute(http.photonClient, Request.Builder().url(url("/api")).build()) { it.code })
+    http.shutdown()
+    val executor = http.photonDispatcher.executorService
+    assertTrue(executor.isShutdown)
+    assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS), "no Photon dispatcher thread left")
+    val after = runCatching { http.execute(http.photonClient, Request.Builder().url(url("/api")).build()) { it.code } }
+    assertTrue(after.exceptionOrNull() is IOException, after.toString())
+  }
+
+  @Test
   fun nonHtmlIsRejected() = runBlocking<Unit> {
     server.enqueue(MockResponse.Builder().addHeader("Content-Type", "application/json").body("{}").build())
     assertFailsWith<UnacceptableResponseException> { loopbackHttp().getHtml(url("/")) }

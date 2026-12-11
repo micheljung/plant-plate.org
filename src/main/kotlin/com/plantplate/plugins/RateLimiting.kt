@@ -16,10 +16,13 @@ import kotlin.time.Duration.Companion.hours
 val SubmitRateLimit = RateLimitName("submit")
 val LookupRateLimit = RateLimitName("lookup")
 val LookupNetRateLimit = RateLimitName("lookup-net")
+val SuggestRateLimit = RateLimitName("suggest")
+val SuggestNetRateLimit = RateLimitName("suggest-net")
 
 /**
  * Per-client rate limits: [SubmitRateLimit] for `POST /confirm`, and for `POST /lookup`
- * [LookupRateLimit] per client ([clientKey]) outside [LookupNetRateLimit] per network ([networkKey]).
+ * [LookupRateLimit] per client ([clientKey]) outside [LookupNetRateLimit] per network ([networkKey]);
+ * `POST /suggest` likewise with [SuggestRateLimit] outside [SuggestNetRateLimit].
  * The client's address lives only in the limiters' in-memory buckets: never in the DB, logs or
  * metrics. Forwarded headers are trusted only with `TRUST_FORWARDED_HEADERS=true`, and then only
  * the entry added by the outermost of `TRUSTED_PROXY_COUNT` proxies is used.
@@ -39,6 +42,14 @@ fun Application.configureRateLimiting(config: AppConfig) {
     }
     register(LookupNetRateLimit) {
       rateLimiter(limit = config.lookupNetRateLimitPerHour, refillPeriod = 1.hours)
+      requestKey { call -> networkKey(call.request.origin.remoteAddress) }
+    }
+    register(SuggestRateLimit) {
+      rateLimiter(limit = config.suggestRateLimitPerHour, refillPeriod = 1.hours)
+      requestKey { call -> clientKey(call.request.origin.remoteAddress) }
+    }
+    register(SuggestNetRateLimit) {
+      rateLimiter(limit = config.suggestNetRateLimitPerHour, refillPeriod = 1.hours)
       requestKey { call -> networkKey(call.request.origin.remoteAddress) }
     }
   }

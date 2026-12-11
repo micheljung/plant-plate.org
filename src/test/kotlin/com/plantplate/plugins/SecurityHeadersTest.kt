@@ -2,6 +2,7 @@ package com.plantplate.plugins
 
 import com.plantplate.discovery.OsmPlace
 import com.plantplate.support.QUEUED_TEXT
+import com.plantplate.support.PUBLIC_CSP
 import com.plantplate.support.TestModule
 import com.plantplate.support.install
 import com.plantplate.support.confirm
@@ -81,7 +82,6 @@ class SecurityHeadersTest {
   }
 
   private companion object {
-    const val PUBLIC_CSP = "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
     const val ADMIN_CSP =
       "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
   }

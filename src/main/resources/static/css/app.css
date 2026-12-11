@@ -313,6 +313,56 @@ body > footer a:hover {
   color: var(--bs-secondary-color);
 }
 
+/* Name suggestions (static/js/suggest.js): a listbox under the name field. Hidden via the
+   hidden attribute, which Bootstrap's reboot enforces. */
+.vg-suggest {
+  position: relative;
+}
+
+.vg-suggest-list {
+  position: absolute;
+  top: calc(100% + 0.35rem);
+  left: 0;
+  right: 0;
+  z-index: 1000;
+  max-height: 22rem;
+  margin: 0;
+  padding: 0.35rem;
+  overflow-y: auto;
+  list-style: none;
+  background: var(--bs-body-bg);
+  border: 1px solid var(--vg-line);
+  border-radius: 0.9rem;
+  box-shadow: var(--vg-shadow-lg);
+}
+
+.vg-suggest-item {
+  display: flex;
+  flex-direction: column;
+  padding: 0.55rem 0.85rem;
+  border-radius: 0.65rem;
+  cursor: pointer;
+}
+
+.vg-suggest-item:hover,
+.vg-suggest-active {
+  background: var(--vg-green-soft);
+}
+
+.vg-suggest-active {
+  outline: 2px solid var(--vg-green);
+  outline-offset: -2px;
+}
+
+.vg-suggest-name {
+  font-weight: 700;
+}
+
+.vg-suggest-meta {
+  font-size: 0.88rem;
+  color: var(--bs-secondary-color);
+}
+
 /* "How it works": three cards with lime numbers. */
 .vg-steps {
   counter-reset: vg-step;

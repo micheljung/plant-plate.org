@@ -254,4 +254,64 @@ class OverpassPlaceSourceTest {
     }
     assertEquals(0, server.requestCount)
   }
+
+  @Test
+  fun theIdQueryIsExactForNodesWaysAndRelations() {
+    val expected = """
+      [out:json][timeout:10];
+      (area["ISO3166-1"="CH"]["admin_level"="2"];area["ISO3166-1"="DE"]["admin_level"="2"];)->.c;
+      (
+        node(123)["amenity"~"^(restaurant|cafe|fast_food)$"]["website"](area.c);
+        node(123)["amenity"~"^(restaurant|cafe|fast_food)$"]["contact:website"](area.c);
+        node(123)["amenity"~"^(restaurant|cafe|fast_food)$"]["email"](area.c);
+        node(123)["amenity"~"^(restaurant|cafe|fast_food)$"]["contact:email"](area.c);
+      );
+      out tags center 1;
+
+    """.trimIndent()
+    assertEquals(expected, overpassIdQuery(OsmRef.parse("N123")!!))
+    assertEquals(expected.replace("node(123)", "way(45)"), overpassIdQuery(OsmRef.parse("W45")!!))
+    assertEquals(expected.replace("node(123)", "relation(999999999999)"), overpassIdQuery(OsmRef.parse("R999999999999")!!))
+    for (ref in listOf("N1", "W2", "R3")) {
+      val query = overpassIdQuery(OsmRef.parse(ref)!!)
+      assertFalse("\"ISO3166-1\"~" in query, "equality area statements")
+      assertTrue(query.endsWith("out tags center 1;\n"), query)
+    }
+  }
+
+  @Test
+  fun findByIdChargesInsideTheLockAndReadsTheFirstElement() {
+    server.enqueue(json("""{"elements":[{"type":"node","id":123,"tags":{"name":"Hiltl","email":"info@hiltl.ch","addr:street":"Sihlstrasse","addr:housenumber":"28","addr:city":"Zürich"}}]}"""))
+    val charges = AtomicInteger()
+    val place = runBlocking { source().findById(OsmRef.parse("N123")!!, noWait) { charges.incrementAndGet(); true } }
+    assertEquals(1, charges.get())
+    assertEquals(overpassIdQuery(OsmRef.parse("N123")!!), queryOf(server.takeRequest()))
+    assertEquals(OsmPlace("node/123", "Hiltl", null, "info@hiltl.ch", street = "Sihlstrasse 28", place = "Zürich"), place)
+    server.enqueue(json("""{"elements":[]}"""))
+    assertNull(runBlocking { source().findById(OsmRef.parse("W5")!!, noWait) { true } })
+  }
+
+  @Test
+  fun findByIdWithARefusedChargeSendsNothingAndWithAHeldLockChargesNothing() = runBlocking {
+    assertFailsWith<GlobalBudgetExhausted> { source().findById(OsmRef.parse("N1")!!, noWait) { false } }
+    assertEquals(0, server.requestCount)
+    val entered = CountDownLatch(1)
+    val release = CountDownLatch(1)
+    server.dispatcher = object : Dispatcher() {
+      override fun dispatch(request: RecordedRequest): MockResponse {
+        entered.countDown()
+        release.await(10, TimeUnit.SECONDS)
+        return json("""{"elements":[]}""")
+      }
+    }
+    val source = source()
+    val adminJob = async(Dispatchers.Default) { source.find(Country.CH, "Bern", null) }
+    assertTrue(entered.await(10, TimeUnit.SECONDS))
+    val charges = AtomicInteger()
+    assertFailsWith<OverpassLockBusy> { source.findById(OsmRef.parse("N1")!!, noWait) { charges.incrementAndGet(); true } }
+    assertEquals(0, charges.get())
+    release.countDown()
+    adminJob.await()
+    assertEquals(1, server.requestCount)
+  }
 }

@@ -13,6 +13,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.slf4j.LoggerFactory
 import java.time.Duration
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration as KotlinDuration
 import kotlin.time.TimeSource
 import kotlin.time.toKotlinDuration
 
@@ -67,18 +68,9 @@ class NameLookup(
     val budgetTime = timeout.toKotlinDuration()
     fun remaining() = budgetTime - start.elapsedNow()
 
-    val found = try {
-      withTimeout(remaining()) { placeSource.findByName(country, city, name, config.lookupLockWait, budget::tryCharge) }
-    } catch (e: OverpassLockBusy) {
-      return LookupOutcome.LockBusy
-    } catch (e: GlobalBudgetExhausted) {
-      return LookupOutcome.GlobalLimited
-    } catch (e: TimeoutCancellationException) {
-      log.warn("lookup unavailable ({})", e.javaClass.simpleName)
-      return LookupOutcome.Unavailable
-    } catch (e: DiscoveryException) {
-      log.warn("lookup unavailable ({})", e.javaClass.simpleName)
-      return LookupOutcome.Unavailable
+    val found = when (val fetched = fetch(remaining()) { placeSource.findByName(country, city, name, config.lookupLockWait, budget::tryCharge) }) {
+      is Fetched.Places -> fetched.places
+      is Fetched.Failed -> return fetched.outcome
     }
 
     val query = foldName(name)
@@ -88,7 +80,53 @@ class NameLookup(
       .distinctBy { it.osmId }
       .sortedBy { rank(foldName(it.name!!), query) }
       .toList()
+    return settle(ranked, ::remaining)
+  }
 
+  /**
+   * A picked suggestion: the one object [ref] through Overpass (same lock, budget and time budget as
+   * [lookup]), then the same address logic: its e-mail tag, else its website scraped on its own domain.
+   * An unknown or unsuitable object is [LookupOutcome.NotFound] without websites.
+   */
+  suspend fun resolve(ref: OsmRef, timeout: Duration = config.lookupTimeout): LookupOutcome {
+    if (config.lookupGlobalPerHour == 0) return LookupOutcome.Paused
+    val start = TimeSource.Monotonic.markNow()
+    val budgetTime = timeout.toKotlinDuration()
+    fun remaining() = budgetTime - start.elapsedNow()
+
+    val found = when (val fetched = fetch(remaining()) { listOfNotNull(placeSource.findById(ref, config.lookupLockWait, budget::tryCharge)) }) {
+      is Fetched.Places -> fetched.places
+      is Fetched.Failed -> return fetched.outcome
+    }
+    return settle(found.map(DiscoveryWorker::sanitize).filter { it.name != null }, ::remaining)
+  }
+
+  private sealed interface Fetched {
+    class Places(val places: List<OsmPlace>) : Fetched
+    class Failed(val outcome: LookupOutcome) : Fetched
+  }
+
+  /** The Overpass step of both [lookup] and [resolve], its failures mapped to outcomes. */
+  private suspend fun fetch(within: KotlinDuration, block: suspend () -> List<OsmPlace>): Fetched =
+    try {
+      Fetched.Places(withTimeout(within) { block() })
+    } catch (e: OverpassLockBusy) {
+      Fetched.Failed(LookupOutcome.LockBusy)
+    } catch (e: GlobalBudgetExhausted) {
+      Fetched.Failed(LookupOutcome.GlobalLimited)
+    } catch (e: TimeoutCancellationException) {
+      log.warn("lookup unavailable ({})", e.javaClass.simpleName)
+      Fetched.Failed(LookupOutcome.Unavailable)
+    } catch (e: DiscoveryException) {
+      log.warn("lookup unavailable ({})", e.javaClass.simpleName)
+      Fetched.Failed(LookupOutcome.Unavailable)
+    }
+
+  /**
+   * The address of each [ranked] place (named, sanitised, best first): its OSM e-mail tag as is, else
+   * its website scraped, at most three at a time, until the best five usable matches are settled.
+   */
+  private suspend fun settle(ranked: List<OsmPlace>, remaining: () -> KotlinDuration): LookupOutcome {
     val addresses = arrayOfNulls<String>(ranked.size)
     val settled = BooleanArray(ranked.size)
     val toScrape = mutableListOf<Int>()

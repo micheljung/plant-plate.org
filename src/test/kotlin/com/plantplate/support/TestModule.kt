@@ -17,7 +17,7 @@ import java.nio.file.Files
 import java.time.Instant
 
 /**
- * A temp SQLite file, a [FakeMailer], [FakePlaceSource], [FakeScraper], [FakeOidcClient] and a fixed clock for
+ * A temp SQLite file, a [FakeMailer], [FakePlaceSource], [FakeScraper], [FakeSuggestionSource], [FakeOidcClient] and a fixed clock for
  * `module(...)` with `startWorker = false` and no outbound HTTP client. Tests drive the workers
  * themselves through [worker] and [discoveryWorker]. The module closes [db] when the application
  * stops, so DB assertions belong inside the `testApplication` block.
@@ -32,6 +32,7 @@ class TestModule(vararg overrides: Pair<String, String>) : AutoCloseable {
   val repo = RecipientRepository(db, clock, config.dailyQueueCap)
   val placeSource = FakePlaceSource()
   val scraper = FakeScraper()
+  val suggestions = FakeSuggestionSource()
 
   /** The name lookup's scraper: the same fake, so lookup tests script [scraper]. */
   val lookupScraper: FakeScraper get() = scraper
@@ -57,11 +58,15 @@ fun ApplicationTestBuilder.install(t: TestModule) {
       t.config, t.mailer, t.db, t.clock, startWorker = false, safeHttp = null, placeSource = t.placeSource, scraper = t.scraper,
       lookupScraper = t.lookupScraper,
       oidcClient = t.oidc,
+      suggestionSource = t.suggestions,
     )
   }
 }
 
-/** Posts the landing form to `/lookup` (or [path], e.g. `/lookup?lang=de`); null leaves a field out. */
+/**
+ * Posts the landing form to `/lookup` (or [path], e.g. `/lookup?lang=de`); null leaves a field out.
+ * [osm] is a picked suggestion's ref (`N123`), sent as the `osm` field.
+ */
 suspend fun ApplicationTestBuilder.lookup(
   name: String? = "Hiltl",
   city: String? = "Zürich",
@@ -70,6 +75,7 @@ suspend fun ApplicationTestBuilder.lookup(
   website: String? = null,
   headers: Map<String, String> = emptyMap(),
   path: String = "/lookup",
+  osm: String? = null,
 ): HttpResponse = client.submitForm(
   url = path,
   formParameters = parameters {
@@ -78,7 +84,20 @@ suspend fun ApplicationTestBuilder.lookup(
     country?.let { append("country", it) }
     language?.let { append("language", it) }
     website?.let { append("website", it) }
+    osm?.let { append("osm", it) }
   },
+) {
+  headers.forEach { (name, value) -> header(name, value) }
+}
+
+/** Posts a typed name fragment to `/suggest` (or [path]); null leaves `q` out. */
+suspend fun ApplicationTestBuilder.suggest(
+  q: String? = "Hil",
+  headers: Map<String, String> = emptyMap(),
+  path: String = "/suggest",
+): HttpResponse = client.submitForm(
+  url = path,
+  formParameters = parameters { q?.let { append("q", it) } },
 ) {
   headers.forEach { (name, value) -> header(name, value) }
 }

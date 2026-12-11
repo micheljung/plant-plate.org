@@ -61,6 +61,82 @@ class AppConfigTest {
     assertEquals(120, config.lookupGlobalPerHour)
     assertEquals(Duration.ofSeconds(25), config.lookupTimeout)
     assertEquals(Duration.ofSeconds(2), config.lookupLockWait)
+    assertEquals("https://photon.komoot.io/api", config.photonUrl)
+    assertEquals(120, config.suggestRateLimitPerHour)
+    assertEquals(360, config.suggestNetRateLimitPerHour)
+    assertEquals(1800, config.suggestGlobalPerHour)
+    assertEquals(Duration.ofSeconds(3), config.suggestTimeout)
+    assertEquals(6, config.suggestMaxRows)
+    assertTrue(config.suggestionsEnabled)
+  }
+
+  @Test
+  fun suggestSettingsAreReadAndValidated() {
+    val config = AppConfig.fromEnv(
+      validEnv + mapOf(
+        "PHOTON_URL" to "https://photon.example.org/api/",
+        "SUGGEST_RATE_LIMIT_PER_HOUR" to "7",
+        "SUGGEST_NET_RATE_LIMIT_PER_HOUR" to "21",
+        "SUGGEST_GLOBAL_PER_HOUR" to "99",
+        "SUGGEST_TIMEOUT_SECONDS" to "4",
+        "SUGGEST_MAX_ROWS" to "8",
+      ),
+    )
+    assertEquals("https://photon.example.org/api", config.photonUrl)
+    assertEquals(7, config.suggestRateLimitPerHour)
+    assertEquals(21, config.suggestNetRateLimitPerHour)
+    assertEquals(99, config.suggestGlobalPerHour)
+    assertEquals(Duration.ofSeconds(4), config.suggestTimeout)
+    assertEquals(8, config.suggestMaxRows)
+    for (name in listOf("SUGGEST_RATE_LIMIT_PER_HOUR", "SUGGEST_NET_RATE_LIMIT_PER_HOUR", "SUGGEST_TIMEOUT_SECONDS", "SUGGEST_MAX_ROWS")) {
+      for (bad in listOf("0", "-1", "x")) {
+        assertEquals(listOf("$name must be an integer >= 1"), problemsOf(validEnv + (name to bad)), "$name=$bad")
+      }
+    }
+    assertEquals(0, AppConfig.fromEnv(validEnv + ("SUGGEST_GLOBAL_PER_HOUR" to "0")).suggestGlobalPerHour)
+    for (bad in listOf("-1", "x")) {
+      assertEquals(listOf("SUGGEST_GLOBAL_PER_HOUR must be an integer >= 0"), problemsOf(validEnv + ("SUGGEST_GLOBAL_PER_HOUR" to bad)), bad)
+    }
+  }
+
+  @Test
+  fun photonUrlFollowsTheOverpassRules() {
+    for (bad in listOf(
+      "http://photon.example.org/api",
+      "https://localhost/api",
+      "https://photon.localhost/api",
+      "https://127.0.0.1/api",
+      "https://10.0.0.5/api",
+      "https://[::1]/api",
+      "https://2130706433/api",
+      "https://photon.example.org:8443/api",
+      "https://user@photon.example.org/api",
+      "https://user:secret@photon.example.org/api",
+      "https://:secret@photon.example.org/api",
+      "not a url",
+    )) {
+      assertEquals(
+        listOf(
+          "PHOTON_URL must be a public https:// URL on port 443 or 80 " +
+            "(no localhost, private or numeric-only address, no user or password); a private Photon instance is not supported",
+        ),
+        problemsOf(validEnv + ("PHOTON_URL" to bad)),
+        bad,
+      )
+    }
+  }
+
+  @Test
+  fun suggestionsNeedBothBudgets() {
+    for ((suggest, lookup, enabled) in listOf(
+      Triple("1", "1", true),
+      Triple("0", "1", false),
+      Triple("1", "0", false),
+      Triple("0", "0", false),
+    )) {
+      val config = AppConfig.fromEnv(validEnv + mapOf("SUGGEST_GLOBAL_PER_HOUR" to suggest, "LOOKUP_GLOBAL_PER_HOUR" to lookup))
+      assertEquals(enabled, config.suggestionsEnabled, "$suggest/$lookup")
+    }
   }
 
   private val oidcEnv = mapOf(
@@ -160,7 +236,7 @@ class AppConfigTest {
       assertEquals(
         listOf(
           "OVERPASS_URL must be a public https:// URL on port 443 or 80 " +
-            "(no localhost, private or numeric-only address); a private Overpass instance is not supported",
+            "(no localhost, private or numeric-only address, no user or password); a private Overpass instance is not supported",
         ),
         problemsOf(validEnv + ("OVERPASS_URL" to bad)),
         bad,

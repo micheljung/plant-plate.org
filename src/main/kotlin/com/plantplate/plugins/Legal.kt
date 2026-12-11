@@ -10,9 +10,10 @@ import kotlinx.html.*
 /**
  * Impressum and privacy routes. The legal text is supplied by the site owner; until then a marked
  * placeholder. The privacy page also lists the data the app stores, following [readReceiptEnabled]
- * and [adminEnabled] (discovered candidates and the admin login cookie).
+ * and [adminEnabled] (discovered candidates and the admin login cookie) and, with
+ * [suggestionsEnabled], discloses the Photon name suggestions.
  */
-fun Application.configureLegal(readReceiptEnabled: Boolean, adminEnabled: Boolean = false) {
+fun Application.configureLegal(readReceiptEnabled: Boolean, adminEnabled: Boolean = false, suggestionsEnabled: Boolean = false) {
   routing {
     get("/impressum") {
       val ui = call.uiLang()
@@ -20,7 +21,7 @@ fun Application.configureLegal(readReceiptEnabled: Boolean, adminEnabled: Boolea
     }
     get("/privacy") {
       val ui = call.uiLang()
-      call.respondHtml { legalPage(ui, ui.t(de = "Datenschutz", en = "Privacy")) { storedData(ui, readReceiptEnabled, adminEnabled) } }
+      call.respondHtml { legalPage(ui, ui.t(de = "Datenschutz", en = "Privacy")) { storedData(ui, readReceiptEnabled, adminEnabled, suggestionsEnabled) } }
     }
   }
 }
@@ -36,7 +37,7 @@ private fun HTML.legalPage(ui: UiLang, title: String, extra: FlowContent.() -> U
   }
 }
 
-private fun FlowContent.storedData(ui: UiLang, readReceiptEnabled: Boolean, adminEnabled: Boolean) {
+private fun FlowContent.storedData(ui: UiLang, readReceiptEnabled: Boolean, adminEnabled: Boolean, suggestionsEnabled: Boolean) {
   h2 { +ui.t(de = "Gespeicherte Daten", en = "Stored data") }
   ul {
     li { +ui.t(de = "Die bestätigte E-Mail-Adresse und Sprache.", en = "The confirmed e-mail address and language.") }
@@ -50,6 +51,18 @@ private fun FlowContent.storedData(ui: UiLang, readReceiptEnabled: Boolean, admi
           "Overpass service, and the business's website is read by our server, in both cases without your IP address. " +
           "We keep found matches in memory for at most 15 minutes; nothing is stored until you confirm.",
       )
+    }
+    if (suggestionsEnabled) {
+      li {
+        +ui.t(
+          de = "Während Sie einen Namen eingeben, sendet unser Server die eingegebenen Zeichen ohne Ihre IP-Adresse an " +
+            "den Dienst Photon der komoot GmbH (Daten von OpenStreetMap), um Vorschläge anzuzeigen. Vorschläge werden " +
+            "nicht gespeichert. Wählen Sie einen Vorschlag, sendet unser Server dessen OpenStreetMap-Kennung an Overpass.",
+          en = "While you type a name, our server sends the typed characters, without your IP address, to the Photon " +
+            "service operated by komoot GmbH (OpenStreetMap data) to show suggestions. Suggestions are not stored. When " +
+            "you pick a suggestion, our server sends its OpenStreetMap id to Overpass.",
+        )
+      }
     }
     li { +ui.t(de = "Der Versandstatus der Anfrage.", en = "The send status of the request.") }
     if (readReceiptEnabled) {

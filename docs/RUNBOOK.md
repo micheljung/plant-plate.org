@@ -6,7 +6,7 @@ Operating notes for the plant-plate.org outreach service. One instance per SQLit
 
 All configuration is read from environment variables at start. An invalid configuration prints
 every problem and exits with status 1. Values are trimmed; empty counts as unset. Integers must
-be >= 1 (except `LOOKUP_GLOBAL_PER_HOUR`, which may be 0); booleans are `true` or `false`.
+be >= 1 (except `LOOKUP_GLOBAL_PER_HOUR` and `SUGGEST_GLOBAL_PER_HOUR`, which may be 0); booleans are `true` or `false`.
 
 | Variable | Default | Required | Meaning |
 |---|---|---|---|
@@ -31,6 +31,12 @@ be >= 1 (except `LOOKUP_GLOBAL_PER_HOUR`, which may be 0); booleans are `true` o
 | `LOOKUP_GLOBAL_PER_HOUR` | `120` | no | Overpass requests per hour for visitor lookups, process-wide. Integer >= 0; `0` pauses the lookup (see Pausing the lookup). |
 | `LOOKUP_TIMEOUT_SECONDS` | `25` | no | Time budget of one lookup (Overpass and website scrapes together). |
 | `LOOKUP_LOCK_WAIT_SECONDS` | `2` | no | Longest a lookup waits behind an admin job's Overpass query before answering "try later". Must be less than `LOOKUP_TIMEOUT_SECONDS`. |
+| `PHOTON_URL` | `https://photon.komoot.io/api/` | no | Photon endpoint for the name suggestions (called by the server only). Same rules as `OVERPASS_URL`: a public `https://` endpoint on port 443 (or 80). |
+| `SUGGEST_RATE_LIMIT_PER_HOUR` | `120` | no | Suggestion requests (`POST /suggest`) per client IP per hour. |
+| `SUGGEST_NET_RATE_LIMIT_PER_HOUR` | `360` | no | Suggestion requests per IPv4 /24 or IPv6 /48 per hour. |
+| `SUGGEST_GLOBAL_PER_HOUR` | `1800` | no | Photon requests per hour, process-wide. Integer >= 0; `0` switches suggestions off (see Suggestions). Suggestions are also off while `LOOKUP_GLOBAL_PER_HOUR=0`. |
+| `SUGGEST_TIMEOUT_SECONDS` | `3` | no | Time budget of one suggestion request; a slower Photon answer falls back to the name + city form. |
+| `SUGGEST_MAX_ROWS` | `6` | no | Suggestion rows shown (15 are asked of Photon, then filtered to CH/DE and deduplicated). |
 | `DAILY_QUEUE_CAP` | `100` | no | New addresses accepted per UTC day. |
 | `DAILY_SEND_CAP` | `50` | no | Attempts that reached (or may have reached) SMTP DATA per day. |
 | `MAX_ATTEMPTS` | `5` | no | Attempts before `retry_exhausted`. |
@@ -174,6 +180,36 @@ later" (503, metric outcome `paused`), and nothing reaches Overpass or any resta
 restart also drops pending lookups. Restore the value and restart to resume.
 `SENDING_ENABLED=false` stays the switch for mail.
 
+## Suggestions
+
+While a visitor types a name (at least 3 characters), the landing form asks `POST /suggest` for
+matching restaurants, cafés and fast-food places in CH and DE. Our server asks Photon
+(`PHOTON_URL`, OSM autocomplete by komoot); the browser never contacts Photon, so Photon sees the
+typed text but not the visitor's IP. Nothing is stored or logged. A picked row posts its OSM id
+(`osm`) with the form to `POST /lookup`, which resolves that one object with one Overpass query
+(charged to `LOOKUP_GLOBAL_PER_HOUR` and the per-IP lookup limit like a name lookup, also when it
+ends not-found) and then reads its e-mail tag or scrapes its website as usual. If that fails (busy
+lock, budget, Overpass down, paused) the landing form comes back (503) with the name filled in and
+the city field shown, so the old name + city search is one submit away.
+
+Suggestions are on only while both `SUGGEST_GLOBAL_PER_HOUR` and `LOOKUP_GLOBAL_PER_HOUR` are above 0.
+
+**Photon fair use.** The public instance is free with "please be fair": extensive use is throttled
+and there is no availability guarantee. `SUGGEST_GLOBAL_PER_HOUR` (default 1800, about 0.5 requests
+per second) is the binding cap, at most 8 Photon requests run at once, and every Photon failure,
+timeout or limit falls back to the name + city form. To use another instance, point `PHOTON_URL` at
+it (public https only).
+
+**Not-found picks.** Photon cannot tell which places lack a website or e-mail tag, so some picks end
+not-found and still cost a lookup token and an Overpass unit. If `lookup_resolve_total` shows more
+than about 60 % `not_found`, or `global_limited` appears daily, raise `LOOKUP_RATE_LIMIT_PER_HOUR`
+and/or `LOOKUP_GLOBAL_PER_HOUR` within Overpass fair use.
+
+### Pausing suggestions
+
+Set `SUGGEST_GLOBAL_PER_HOUR=0` and restart: `/suggest` answers 503 (metric outcome `disabled`) and
+the form works as name + city + country. Restore the value and restart to resume.
+
 ## Read receipt
 
 Off by default. With `READ_RECEIPT_ENABLED=true`, each mail's HTML part carries a 1x1 image
@@ -224,6 +260,11 @@ At `/metrics-micrometer` (Prometheus format):
   `global_limited`, `paused`, `queue_full`, `invalid`). Alert on the share of `unavailable` plus
   `global_limited`. `lock_busy` means an admin search was running; it says nothing about Overpass health.
 - `lookup_confirm_total{outcome}`: confirms (`queued`, `already_contacted`, `queue_full`, `expired`).
+- `suggest_total{outcome}`: suggestion requests (`ok`, `empty`, `invalid`, `forbidden`, `disabled`,
+  `global_limited`, `timeout`, `error`). Alert on the share of `timeout` plus `error` (Photon health).
+- `lookup_resolve_total{outcome}`: picked suggestions resolved through `POST /lookup` (`found`,
+  `not_found`, `not_found_website`, `invalid`, `queue_full`, `unavailable`, `lock_busy`,
+  `global_limited`, `paused`).
 - `lookup_pending`: searches waiting for a confirm; bounded by `2 x LOOKUP_GLOBAL_PER_HOUR`.
 - The standard Ktor/JVM Micrometer metrics.
 

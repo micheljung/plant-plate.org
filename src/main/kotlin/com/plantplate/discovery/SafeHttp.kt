@@ -3,6 +3,7 @@ package com.plantplate.discovery
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.Dispatcher
 import okhttp3.Dns
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
@@ -79,6 +80,21 @@ class SafeHttp internal constructor(
     .callTimeout(Duration.ofSeconds(90))
     .build()
 
+  /**
+   * Photon's own dispatcher: suggestions are latency-sensitive and must not queue behind scrapes or
+   * Overpass on the shared one; at most [PHOTON_MAX_REQUESTS] calls run, more wait in its queue.
+   */
+  internal val photonDispatcher = Dispatcher().apply {
+    maxRequests = PHOTON_MAX_REQUESTS
+    maxRequestsPerHost = PHOTON_MAX_REQUESTS
+  }
+
+  /** Photon: same guards and connection pool, its own dispatcher, a short call timeout. */
+  internal val photonClient: OkHttpClient = client.newBuilder()
+    .dispatcher(photonDispatcher)
+    .callTimeout(Duration.ofSeconds(5))
+    .build()
+
   /** Throws [BlockedRequestException] unless [url] may be requested. */
   fun checkTarget(url: HttpUrl) {
     if (url.scheme != "http" && url.scheme != "https") throw BlockedRequestException("scheme not allowed")
@@ -142,22 +158,25 @@ class SafeHttp internal constructor(
     }
   }
 
-  /** Shutdown backstop: cancels every live call of both clients (they share one dispatcher). */
+  /** Shutdown backstop: cancels every live call of all clients (the shared dispatcher and Photon's). */
   fun cancelAll() {
     client.dispatcher.cancelAll()
+    photonDispatcher.cancelAll()
   }
 
   /**
-   * Stop: releases the dispatcher threads and pooled connections both clients share. Idempotent; a
-   * call made afterwards fails instead of starting a thread.
+   * Stop: releases the threads of both dispatchers and the pooled connections all clients share.
+   * Idempotent; a call made afterwards fails instead of starting a thread.
    */
   fun shutdown() {
     client.dispatcher.executorService.shutdown()
+    photonDispatcher.executorService.shutdown()
     client.connectionPool.evictAll()
   }
 
   companion object {
     const val MAX_REDIRECTS = 3
+    const val PHOTON_MAX_REQUESTS = 8
 
     /** Ports of the public client (scraping and Overpass); `OVERPASS_URL` is validated against them. */
     val ALLOWED_PORTS = setOf(80, 443)
