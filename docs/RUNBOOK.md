@@ -1,6 +1,6 @@
 # Runbook
 
-Operating notes for the vegan-gastro.com outreach service. One instance per SQLite file.
+Operating notes for the plant-plate.org outreach service. One instance per SQLite file.
 
 ## Configuration
 
@@ -17,7 +17,7 @@ be >= 1 (except `LOOKUP_GLOBAL_PER_HOUR`, which may be 0); booleans are `true` o
 | `SENDER_NAME` | none | yes | `{{Absendername}}` in the e-mail. |
 | `INITIATIVE_NAME` | none | yes | `{{Initiativenname}}` in the e-mail. |
 | `PORT` | `8080` | no | HTTP port. |
-| `DB_PATH` | `./data/vegan-gastro.db` | no | SQLite file. The image sets `/data/vegan-gastro.db`. |
+| `DB_PATH` | `./data/plant-plate.db` | no | SQLite file. The image sets `/data/plant-plate.db`. |
 | `SENDING_ENABLED` | `false` | no | `true` turns on real sending. While `false`, confirmed lookups are queued and never sent. |
 | `SMTP_HOST` | empty | if sending | SMTP server. |
 | `SMTP_PORT` | `587` | no | SMTP port. |
@@ -58,10 +58,10 @@ be >= 1 (except `LOOKUP_GLOBAL_PER_HOUR`, which may be 0); booleans are `true` o
 ## Image, volume, backup
 
 ```bash
-docker build -t vegan-gastro .
-docker run -d --name vegan-gastro -p 8080:8080 -v vegan-gastro-data:/data \
-  -e PUBLIC_BASE_URL=https://vegan-gastro.com -e DIRECTORY_URL=... \
-  -e UPLOAD_BASE_URL=... -e SENDER_NAME=... -e INITIATIVE_NAME=... vegan-gastro
+docker build -t plant-plate .
+docker run -d --name plant-plate -p 8080:8080 -v plant-plate-data:/data \
+  -e PUBLIC_BASE_URL=https://plant-plate.org -e DIRECTORY_URL=... \
+  -e UPLOAD_BASE_URL=... -e SENDER_NAME=... -e INITIATIVE_NAME=... plant-plate
 ```
 
 The SQLite file (WAL mode, so also `-wal` and `-shm` files) lives in the `/data` volume, owned by
@@ -69,9 +69,9 @@ uid 10001. Losing it loses the "already contacted" memory, so back it up. Stop t
 copy with a throwaway container that has the `sqlite3` CLI (the app image does not):
 
 ```bash
-docker stop -t 60 vegan-gastro
-docker run --rm -v vegan-gastro-data:/data -v "$PWD":/backup alpine \
-  sh -c 'apk add --no-cache sqlite && sqlite3 /data/vegan-gastro.db ".backup /backup/vegan-gastro.db"'
+docker stop -t 60 plant-plate
+docker run --rm -v plant-plate-data:/data -v "$PWD":/backup alpine \
+  sh -c 'apk add --no-cache sqlite && sqlite3 /data/plant-plate.db ".backup /backup/plant-plate.db"'
 ```
 
 ## Enabling sending
@@ -184,7 +184,7 @@ with `SENDING_ENABLED=true`. The privacy page follows the switch.
 ## Health
 
 `GET /health` returns 200 `ok` while the database can be read, otherwise 503. The image
-`HEALTHCHECK` runs a small Java client (`com.vegangastro.tools.HealthCheckKt`, honouring `PORT`)
+`HEALTHCHECK` runs a small Java client (`com.plantplate.tools.HealthCheckKt`, honouring `PORT`)
 because the JRE image should not be assumed to ship curl or wget.
 
 ## Shutdown
@@ -261,7 +261,7 @@ UPDATE recipient
    AND failure_kind IN ('pre_data_permanent', 'retry_exhausted', 'internal');
 ```
 
-Run it with the Alpine container from the backup section (`sqlite3 /data/vegan-gastro.db`),
+Run it with the Alpine container from the backup section (`sqlite3 /data/plant-plate.db`),
 after taking a backup.
 
 ## Inspecting the database
@@ -269,11 +269,11 @@ after taking a backup.
 The app image has no `sqlite3` CLI. From a checkout, with the app stopped or running (read-only):
 
 ```bash
-./gradlew inspectDb --args=data/vegan-gastro.db
+./gradlew inspectDb --args=data/plant-plate.db
 ```
 
 It prints address, status, `failure_kind` and attempts per row. To inspect a Docker volume, copy
-the file out first (`docker cp vegan-gastro:/data/vegan-gastro.db .`), or use the Alpine
+the file out first (`docker cp plant-plate:/data/plant-plate.db .`), or use the Alpine
 `sqlite3` container. The table is `recipient`; statuses are `queued`, `sending`, `sent`, `failed`.
 
 ## Known limitations
@@ -297,6 +297,6 @@ configuration, the first-open time (`READ_RECEIPT_ENABLED`) and discovered candi
 ## Published image
 
 `.github/workflows/ci.yml` runs `./gradlew build` on every pull request and on pushes to `main` and `v*` tags. Pushes to `main`
-and `v*` tags then publish `ghcr.io/micheljung/vegan-gastro.com` with these tags: `latest` (from
+and `v*` tags then publish `ghcr.io/micheljung/plant-plate.org` with these tags: `latest` (from
 `main`), `sha-<commit>`, and the version for a `vX.Y.Z` tag. After the first push, set the package
 visibility under the repository's Packages settings if the image should be pullable without login.

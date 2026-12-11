@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What This Is
 
-A Ktor 3 (Kotlin/JVM) web server for vegan-gastro.com. The site lets visitors search a
+A Ktor 3 (Kotlin/JVM) web server for plant-plate.org. The site lets visitors search a
 restaurant by name and city (country CH or DE) and confirm one match; the app looks the address up
 (OSM tag or the restaurant's own website), never shows it, and queues the confirmed one in SQLite and a background worker
 sends that restaurant a templated request to offer a vegan menu. Each address is contacted only
@@ -25,10 +25,10 @@ Requires JDK 21 (set via `kotlin { jvmToolchain(21) }` in `build.gradle.kts`).
 ```bash
 ./gradlew build          # compile + test
 ./gradlew test           # run tests
-./gradlew test --tests "com.vegangastro.ApplicationTest"   # run a single test class
+./gradlew test --tests "com.plantplate.ApplicationTest"   # run a single test class
 ./gradlew run            # start the server on http://0.0.0.0:8080 (needs the env vars below)
-./gradlew inspectDb --args=data/vegan-gastro.db   # read-only dump: address, status, failure_kind, attempts
-docker build -t vegan-gastro .                    # multi-stage image, see docs/RUNBOOK.md
+./gradlew inspectDb --args=data/plant-plate.db   # read-only dump: address, status, failure_kind, attempts
+docker build -t plant-plate .                    # multi-stage image, see docs/RUNBOOK.md
 ```
 
 Tests live in `src/test/kotlin/`. The test stack is `ktor-server-test-host` +
@@ -42,7 +42,7 @@ There is no lint task; formatting follows `.editorconfig` (2-space indent).
 
 ## Architecture
 
-Standard Ktor plugin-module layout under `src/main/kotlin/com/vegangastro/`. `Application.kt`
+Standard Ktor plugin-module layout under `src/main/kotlin/com/plantplate/`. `Application.kt`
 reads `AppConfig.fromEnv()` (exits 1 listing all problems), starts embedded Netty (5 s grace,
 10 s timeout) and `module(config, ...)` wires everything: metrics registry, repository,
 `failInterrupted()` at start, `configure*` plugin modules, the worker, and the shutdown hook
@@ -74,7 +74,7 @@ reads `AppConfig.fromEnv()` (exits 1 listing all problems), starts embedded Nett
   `?lang=de|en`, else `Accept-Language` (q-values, primary subtag, unsupported skipped), else `en`,
   and adds `Vary: Accept-Language` when the header was consulted
 - `plugins/` — `Layout.kt` (`page(title, ui, ...)`: the one shared shell, `<html lang>` from `ui`, a
-  Bootstrap nav with the `vegan-gastro.com` brand link and the DE | EN switcher, `main.container` and
+  Bootstrap nav with the `plant-plate.org` brand link and the DE | EN switcher, `main.container` and
   the footer; admin pages pass `navEnd = { adminNav(session, ui) }`), `Routing.kt` (static assets at `/static`), `Templating.kt`
   (kotlinx.html DSL pages: `GET /` landing page with the lookup form and the result pages; no longer holds the shell), `Lookup.kt` (`POST /lookup`, `POST /confirm`; `POST /submit` no longer exists), `Health.kt` (`/health`), `Legal.kt` (`/impressum`,
   `/privacy` placeholders), `Admin.kt` (`/admin` search form, job and candidate review, approve into the queue; with `READ_RECEIPT_ENABLED` the dashboard shows the opened-mail count, an aggregate only), `Tips.kt` (`/tips/en` article, `/tips/de` placeholder, the default

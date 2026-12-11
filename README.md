@@ -1,6 +1,6 @@
-# vegan-gastro.com
+# plant-plate.org
 
-A web service for the vegan-gastro.com initiative. Visitors submit a restaurant's e-mail address
+A web service for the plant-plate.org initiative. Visitors submit a restaurant's e-mail address
 and a language. The app queues the address, and a background worker sends that restaurant one
 templated, non-commercial request to offer a vegan menu. Each address is contacted at most once;
 there are no follow-ups.
@@ -49,7 +49,7 @@ flowchart LR
 
 ## Architecture
 
-Standard Ktor plugin-module layout under `src/main/kotlin/com/vegangastro/`. `Application.kt`
+Standard Ktor plugin-module layout under `src/main/kotlin/com/plantplate/`. `Application.kt`
 reads the configuration, starts Netty and wires the modules.
 
 | Package | Role |
@@ -70,7 +70,7 @@ classes and load CSS from `/static/css`. HTML is Kotlin (`kotlinx.html`), not te
 
 Every page is in one UI language (German or English), resolved per request by `call.uiLang()`:
 a `?lang=de|en` query parameter, else the browser's `Accept-Language`, else English. The shared nav
-holds the `vegan-gastro.com` brand link and a DE | EN switcher (plain links, no cookie, no script;
+holds the `plant-plate.org` brand link and a DE | EN switcher (plain links, no cookie, no script;
 admin pages add `adminNav`). A language chosen with `?lang` is carried on to links, forms and
 redirects. UI strings live next to their use as `ui.t(de = "…", en = "…")`. The tips pages have a
 fixed language; there the switcher links to the other tips page. Otherwise the tips pages are reached
@@ -120,14 +120,14 @@ Requires JDK 21.
 
 ```bash
 ./gradlew test                                              # all tests
-./gradlew test --tests "com.vegangastro.ApplicationTest"    # one test class
+./gradlew test --tests "com.plantplate.ApplicationTest"    # one test class
 PUBLIC_BASE_URL=http://localhost:8080 DIRECTORY_URL=https://example.org/dir \
   UPLOAD_BASE_URL=https://example.org/upload SENDER_NAME=Test INITIATIVE_NAME=Test \
   ./gradlew run                                             # http://localhost:8080
-./gradlew inspectDb --args=data/vegan-gastro.db             # read-only dump of the queue
+./gradlew inspectDb --args=data/plant-plate.db             # read-only dump of the queue
 ```
 
-Tests use `testApplication { }` with the fixtures in `src/test/kotlin/com/vegangastro/support`
+Tests use `testApplication { }` with the fixtures in `src/test/kotlin/com/plantplate/support`
 and call `module(..., startWorker = false)`, driving `processDue()` directly. Formatting follows
 `.editorconfig` (2-space indent; the vendored CSS is exempt). There is no lint task.
 

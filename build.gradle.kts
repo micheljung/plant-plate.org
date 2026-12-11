@@ -15,10 +15,10 @@ plugins {
   id("app.cash.sqldelight") version "2.4.1"
 }
 
-group = "com.vegangastro"
+group = "com.plantplate"
 version = "0.0.1"
 application {
-  mainClass.set("com.vegangastro.ApplicationKt")
+  mainClass.set("com.plantplate.ApplicationKt")
 
   val isDevelopment: Boolean = project.ext.has("development")
   applicationDefaultJvmArgs = listOf("-Dio.ktor.development=$isDevelopment")
@@ -30,8 +30,8 @@ kotlin {
 
 sqldelight {
   databases {
-    create("VeganGastroDb") {
-      packageName.set("com.vegangastro.db")
+    create("PlantPlateDb") {
+      packageName.set("com.plantplate.db")
       dialect("app.cash.sqldelight:sqlite-3-38-dialect:$sqldelightVersion")
     }
   }
@@ -68,5 +68,5 @@ tasks.register<JavaExec>("inspectDb") {
   group = "application"
   description = "Prints address, status, failure_kind and attempts of every recipient (--args=<dbPath>)"
   classpath = sourceSets["main"].runtimeClasspath
-  mainClass.set("com.vegangastro.tools.InspectDbKt")
+  mainClass.set("com.plantplate.tools.InspectDbKt")
 }
