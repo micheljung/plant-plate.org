@@ -86,6 +86,40 @@ class NameLookupTest {
   }
 
   @Test
+  fun anOsmTagNextToAWebsiteCountsOnlyOnThatWebsitesDomain() {
+    places.places = listOf(
+      place(1, "Hiltl Own Tag", email = "info@own.ch", website = "https://www.own.ch"),
+      place(2, "Hiltl Foreign Tag", email = "victim@target.ch", website = "https://foreign.ch"),
+      place(3, "Hiltl Foreign Fallback", email = "victim@target.ch", website = "https://fallback.ch"),
+      place(4, "Hiltl Foreign Dropped", email = "victim@target.ch", website = "https://dropped.ch"),
+      place(5, "Hiltl No Website", email = "hiltl.mail@gmail.com"),
+    )
+    // A foreign tag is ignored and the website is scraped instead: its own-domain address is used,
+    // anything else (or nothing) drops the place.
+    scraper.results["https://foreign.ch/"] = ScrapeResult("kontakt@foreign.ch", "de")
+    scraper.results["https://fallback.ch/"] = ScrapeResult("victim@target.ch", "de")
+    val matches = found(lookup().run("Hiltl"))
+    assertEquals(
+      setOf(
+        "Hiltl Own Tag" to "info@own.ch",
+        "Hiltl Foreign Tag" to "kontakt@foreign.ch",
+        "Hiltl No Website" to "hiltl.mail@gmail.com",
+      ),
+      matches.map { it.name to it.address }.toSet(),
+    )
+    assertEquals("www.own.ch", matches.first { it.name == "Hiltl Own Tag" }.websiteHost)
+    // The matching tag needed no scrape; the three places with a foreign tag were scraped.
+    assertEquals(setOf("https://foreign.ch/", "https://fallback.ch/", "https://dropped.ch/"), scraper.calls.toSet())
+  }
+
+  @Test
+  fun ownDomainIgnoresCaseAndWww() {
+    assertTrue(NameLookup.ownDomain("Info@Own.CH", "https://www.own.ch/menu"))
+    assertFalse(NameLookup.ownDomain("info@mail.own.ch", "https://own.ch"))
+    assertFalse(NameLookup.ownDomain("info@own.ch.evil.example", "https://own.ch"))
+  }
+
+  @Test
   fun withoutUsableMatchesUpToThreeWebsitesAreHinted() {
     places.places = (1..5).map { place(it, "Hiltl $it", website = "https://hiltl$it.ch") } + place(6, "Hiltl 6")
     val outcome = assertIs<LookupOutcome.NotFound>(lookup().run("Hiltl"))

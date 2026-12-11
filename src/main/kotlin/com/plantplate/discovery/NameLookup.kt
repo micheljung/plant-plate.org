@@ -47,9 +47,10 @@ sealed interface LookupOutcome {
 /**
  * The visitor name lookup, synchronous within one time budget: Overpass by name in the city (the
  * global budget is charged inside the Overpass lock), the [foldName] filter and ranking (exact, then
- * prefix, then substring), OSM e-mail tags as is, then the remaining websites scraped in rank order,
- * at most three at a time, until the best five usable matches are settled. A scraped address counts
- * only on the OSM website's own domain (without `www.`).
+ * prefix, then substring), OSM e-mail tags, then the remaining websites scraped in rank order,
+ * at most three at a time, until the best five usable matches are settled. An address (tag or scraped)
+ * counts only on the OSM website's own domain (without `www.`); a tag on a place without a website
+ * stands unchecked.
  *
  * Logs carry only outcome classes and exception class names: never the query, names, hosts or addresses.
  */
@@ -92,7 +93,11 @@ class NameLookup(
     val settled = BooleanArray(ranked.size)
     val toScrape = mutableListOf<Int>()
     ranked.forEachIndexed { i, place ->
+      // A tag next to a website must be on that website's own domain: anyone can edit an OSM tag, so a
+      // foreign address is ignored and the website is scraped instead. Without a website the tag
+      // cannot be checked and stands (the daily queue cap is the backstop).
       val tagged = osmTagAddress(place.email, config.extraJunkDomains)
+        ?.takeIf { place.website == null || ownDomain(it, place.website) }
       when {
         tagged != null -> { addresses[i] = tagged; settled[i] = true }
         place.website != null -> toScrape += i

@@ -141,7 +141,10 @@ version, as usual.
 
 The public form on `/` asks for a business name, city and country (CH or DE) and the mail
 language. `POST /lookup` searches Overpass by name inside the city, reads the website of places
-without an OSM e-mail tag, and shows up to 5 matches without their address. The visitor confirms
+without a usable OSM e-mail tag, and shows up to 5 matches without their address. An address
+(OSM tag or scraped) counts only on the place's own website domain; an OSM e-mail tag on a foreign
+domain is ignored and the website is read instead. A tag on a place without a website cannot be
+checked and is used as is, so the daily queue cap is the only backstop there. The visitor confirms
 one match (`POST /confirm`), which queues its address through the usual dedupe and daily cap. One
 search confirms at most one match. There is no feature flag: the lookup is always on, with or
 without OIDC, and **every deployment talks to Overpass and to restaurant websites as soon as a
