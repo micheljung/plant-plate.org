@@ -13,12 +13,12 @@ import io.ktor.server.routing.*
 import kotlinx.html.*
 import java.net.URI
 
-fun Application.configureTemplating(repo: RecipientRepository) {
+fun Application.configureTemplating(repo: RecipientRepository, suggestionsEnabled: Boolean) {
   routing {
     get("/") {
       val ui = call.uiLang()
       val sent = repo.countSent()
-      call.respondHtml { landingPage(ui, sent) }
+      call.respondHtml { landingPage(ui, sent, suggestionsEnabled = suggestionsEnabled) }
     }
   }
 }
@@ -81,18 +81,25 @@ internal fun FlowContent.honeypot(ui: UiLang) {
 }
 
 /**
+ * The landing form re-shown after a picked suggestion could not be resolved (`POST /lookup` with
+ * `osm`): [name] is the posted name if valid (else empty), city and country stay visible.
+ */
+internal data class LandingFallback(val name: String?)
+
+/**
  * The form posts a restaurant's name, city and country to `/lookup` (with `?lang=` when chosen
  * explicitly, so the result pages stay in that language); the mail-language select starts at the UI
  * language, and the mail preview shows the UI language's template; the other one is folded into a
- * `<details>` block.
+ * `<details>` block. With [fallback] the name is pre-filled, a notice asks for the town, and the
+ * city/country wrapper (`#vg-place-fields`) carries `data-vg-reveal` so it stays shown.
  */
-private fun HTML.landingPage(ui: UiLang, sent: Long) = page("plant-plate.org", ui) {
+internal fun HTML.landingPage(ui: UiLang, sent: Long, fallback: LandingFallback? = null, suggestionsEnabled: Boolean) = page("plant-plate.org", ui) {
   section(classes = "vg-hero vg-narrow") {
     h1 { +ui.t(de = "Bitten wir alle Restaurants, vegane Menüs anzubieten", en = "Let's ask all restaurants to offer vegan menus") }
     p(classes = "lead text-body-secondary mt-3") {
       +ui.t(
-        de = "Suchen Sie das Restaurant nach Name und Ort. Wir finden seine Kontaktadresse und senden ihm eine freundliche, einmalige Anfrage.",
-        en = "Search for the restaurant by name and town. We'll find its contact address and send it one friendly, one-time request.",
+        de = "Geben Sie den Namen des Restaurants ein und wählen Sie es aus. Wir finden seine Kontaktadresse und senden ihm eine freundliche, einmalige Anfrage.",
+        en = "Type the restaurant's name and pick it. We'll find its contact address and send it one friendly, one-time request.",
       )
     }
     p(classes = "mb-0") {
@@ -104,19 +111,57 @@ private fun HTML.landingPage(ui: UiLang, sent: Long) = page("plant-plate.org", u
     }
   }
   form(action = ui.href("/lookup"), method = FormMethod.post, encType = FormEncType.applicationXWwwFormUrlEncoded, classes = "vg-form vg-narrow card card-body p-4 mb-5") {
+    // Read by static/js/suggest.js: the endpoint and every visible string of the dropdown.
+    attributes["data-vg-suggest"] = ui.href("/suggest")
+    attributes["data-vg-msg-results"] = ui.t(de = "{n} Vorschläge, mit Pfeiltasten wählen", en = "{n} suggestions, choose with the arrow keys")
+    attributes["data-vg-msg-none"] = ui.t(de = "Keine Vorschläge. Sie können trotzdem suchen.", en = "No suggestions. You can still search.")
+    attributes["data-vg-msg-fallback"] = ui.t(de = "Bitte auch den Ort angeben.", en = "Please also enter the town.")
+    attributes["data-vg-msg-picked"] = ui.t(de = "Ausgewählt", en = "Selected")
+    attributes["data-vg-country-ch"] = ui.t(de = "Schweiz", en = "Switzerland")
+    attributes["data-vg-country-de"] = ui.t(de = "Deutschland", en = "Germany")
+    if (fallback != null) {
+      div(classes = "alert alert-warning") {
+        role = "status"
+        +ui.t(
+          de = "Diesen Ort konnten wir gerade nicht prüfen. Bitte Ort ergänzen und erneut suchen.",
+          en = "We could not check this place just now. Please add the town and search again.",
+        )
+      }
+    }
     div(classes = "mb-3") {
       label(classes = "form-label") {
         htmlFor = "name"
         +ui.t(de = "Name des Restaurants", en = "Restaurant name")
       }
-      input(InputType.text, name = "name", classes = "form-control form-control-lg") {
-        id = "name"
-        required = true
-        maxLength = "100"
-        autoComplete = "off"
+      div(classes = "vg-suggest") {
+        input(InputType.text, name = "name", classes = "form-control form-control-lg") {
+          id = "name"
+          required = true
+          maxLength = "100"
+          autoComplete = "off"
+          role = "combobox"
+          attributes["aria-autocomplete"] = "list"
+          attributes["aria-expanded"] = "false"
+          attributes["aria-controls"] = "vg-suggest-list"
+          fallback?.name?.let { value = it }
+        }
+        ul(classes = "vg-suggest-list") {
+          id = "vg-suggest-list"
+          role = "listbox"
+          hidden = true
+          attributes["aria-label"] = ui.t(de = "Vorschläge", en = "Suggestions")
+        }
       }
+      div(classes = "visually-hidden") {
+        id = "vg-suggest-status"
+        attributes["aria-live"] = "polite"
+      }
+      // A pick's OSM ref; always rendered empty, cleared again by the script on load.
+      hiddenInput(name = "osm") { autoComplete = "off" }
     }
     div(classes = "row g-3 mb-3") {
+      id = "vg-place-fields"
+      if (fallback != null) attributes["data-vg-reveal"] = "true"
       div(classes = "col-sm-8") {
         label(classes = "form-label") {
           htmlFor = "city"
@@ -183,6 +228,7 @@ private fun HTML.landingPage(ui: UiLang, sent: Long) = page("plant-plate.org", u
       div(classes = "mt-3") { preview(other, ui.lang) }
     }
   }
+  if (suggestionsEnabled) script(src = "/static/js/suggest.js") { defer = true }
 }
 
 internal fun HTML.queuedPage(ui: UiLang) = statusPage(

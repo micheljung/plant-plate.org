@@ -87,7 +87,25 @@ data class AppConfig(
   val lookupTimeout: Duration,
   /** `LOOKUP_LOCK_WAIT_SECONDS`: longest wait for the Overpass lock behind an admin job; below [lookupTimeout]. */
   val lookupLockWait: Duration,
+  /** `PHOTON_URL`: the Photon instance the name suggestions query (server-side only). */
+  val photonUrl: String,
+  /** `SUGGEST_RATE_LIMIT_PER_HOUR`: suggestion requests per client IP per hour. */
+  val suggestRateLimitPerHour: Int,
+  /** `SUGGEST_NET_RATE_LIMIT_PER_HOUR`: suggestion requests per IPv4 /24 or IPv6 /48 per hour. */
+  val suggestNetRateLimitPerHour: Int,
+  /** `SUGGEST_GLOBAL_PER_HOUR`: Photon requests per hour, process-wide; 0 switches suggestions off. */
+  val suggestGlobalPerHour: Int,
+  /** `SUGGEST_TIMEOUT_SECONDS`: time budget of one suggestion request. */
+  val suggestTimeout: Duration,
+  /** `SUGGEST_MAX_ROWS`: suggestion rows returned to the browser. */
+  val suggestMaxRows: Int,
 ) {
+  /**
+   * Suggestions need both budgets: without the lookup budget a pick could never be resolved, so the
+   * dropdown would only lead to fallbacks. Computed here once; routes and pages read only this.
+   */
+  val suggestionsEnabled: Boolean get() = suggestGlobalPerHour > 0 && lookupGlobalPerHour > 0
+
   companion object {
     private val localHosts = setOf("localhost", "127.0.0.1", "::1", "[::1]")
 
@@ -146,22 +164,23 @@ data class AppConfig(
 
       fun url(name: String): String = checkedUrl(name, required(name))
 
-      // The rule SafeHttp applies to every Overpass call, checked here so a bad value fails at start
-      // instead of at the first search. A host name resolving to a private address is still refused
-      // at runtime by SafeHttp's Dns: a private Overpass is not supported.
-      fun overpassUrl(raw: String): String {
+      // The rule SafeHttp applies to every Overpass and Photon call, checked here so a bad value fails
+      // at start instead of at the first request. A host name resolving to a private address is still
+      // refused at runtime by SafeHttp's Dns: a private instance is not supported.
+      fun publicEndpoint(name: String, service: String, raw: String): String {
         val url = raw.toHttpUrlOrNull()
         val host = url?.host?.lowercase()
         val literal = host?.let { AddressPolicy.literalAddress(it) }
         val ok = url != null && host != null &&
           url.scheme == "https" &&
+          url.username.isEmpty() && url.password.isEmpty() &&
           url.port in SafeHttp.ALLOWED_PORTS &&
           host != "localhost" && !host.endsWith(".localhost") &&
           !AddressPolicy.isAmbiguousNumericHost(host) &&
           (literal == null || AddressPolicy.isAllowed(literal))
         if (!ok) {
-          problems += "OVERPASS_URL must be a public https:// URL on port 443 or 80 " +
-            "(no localhost, private or numeric-only address); a private Overpass instance is not supported"
+          problems += "$name must be a public https:// URL on port 443 or 80 " +
+            "(no localhost, private or numeric-only address, no user or password); a private $service instance is not supported"
         }
         return raw.trimEnd('/')
       }
@@ -252,13 +271,19 @@ data class AppConfig(
         readReceiptEnabled = bool("READ_RECEIPT_ENABLED", false),
         admin = admin,
         adminQueueReserve = adminQueueReserve,
-        overpassUrl = overpassUrl(value("OVERPASS_URL") ?: "https://overpass-api.de/api/interpreter"),
+        overpassUrl = publicEndpoint("OVERPASS_URL", "Overpass", value("OVERPASS_URL") ?: "https://overpass-api.de/api/interpreter"),
         discoveryMaxPlaces = int("DISCOVERY_MAX_PLACES", 300),
         lookupRateLimitPerHour = int("LOOKUP_RATE_LIMIT_PER_HOUR", 10),
         lookupNetRateLimitPerHour = int("LOOKUP_NET_RATE_LIMIT_PER_HOUR", 30),
         lookupGlobalPerHour = nonNegativeInt("LOOKUP_GLOBAL_PER_HOUR", 120),
         lookupTimeout = lookupTimeout,
         lookupLockWait = lookupLockWait,
+        photonUrl = publicEndpoint("PHOTON_URL", "Photon", value("PHOTON_URL") ?: "https://photon.komoot.io/api/"),
+        suggestRateLimitPerHour = int("SUGGEST_RATE_LIMIT_PER_HOUR", 120),
+        suggestNetRateLimitPerHour = int("SUGGEST_NET_RATE_LIMIT_PER_HOUR", 360),
+        suggestGlobalPerHour = nonNegativeInt("SUGGEST_GLOBAL_PER_HOUR", 1800),
+        suggestTimeout = seconds("SUGGEST_TIMEOUT_SECONDS", 3),
+        suggestMaxRows = int("SUGGEST_MAX_ROWS", 6),
       )
       if (problems.isNotEmpty()) throw ConfigException(problems)
       return config

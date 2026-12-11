@@ -34,6 +34,12 @@ interface PlaceSource {
    * inside the lock [charge] runs right before the request, and false throws [GlobalBudgetExhausted].
    */
   suspend fun findByName(country: Country, city: String, name: String, lockWait: Duration, charge: () -> Boolean): List<OsmPlace>
+
+  /**
+   * The one object [ref] if it is a restaurant, café or fast-food place with a website or e-mail tag
+   * in CH or DE, else null (a picked suggestion). Same lock and [charge] contract as [findByName].
+   */
+  suspend fun findById(ref: OsmRef, lockWait: Duration, charge: () -> Boolean): OsmPlace?
 }
 
 /** Wired when no outbound client exists (tests): nothing may call it. */
@@ -42,5 +48,8 @@ object DisabledPlaceSource : PlaceSource {
     throw IllegalStateException("discovery is disabled")
 
   override suspend fun findByName(country: Country, city: String, name: String, lockWait: Duration, charge: () -> Boolean): List<OsmPlace> =
+    throw IllegalStateException("discovery is disabled")
+
+  override suspend fun findById(ref: OsmRef, lockWait: Duration, charge: () -> Boolean): OsmPlace? =
     throw IllegalStateException("discovery is disabled")
 }

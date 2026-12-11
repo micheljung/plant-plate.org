@@ -1,5 +1,6 @@
 package com.plantplate.plugins
 
+import com.plantplate.support.PUBLIC_CSP
 import com.plantplate.support.TestModule
 import com.plantplate.support.install
 import io.ktor.client.request.*
@@ -17,7 +18,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * The self-hosted stylesheets: served from `/static` with the public headers and no cookie, the
+ * The self-hosted stylesheets and the suggestion script: served from `/static` with the public headers and no cookie, the
  * vendored Bootstrap byte-identical to upstream, nothing loaded from another origin, and no app
  * class name that Bootstrap also styles.
  */
@@ -44,6 +45,29 @@ class StaticAssetsTest {
   }
 
   @Test
+  fun suggestScriptIsServedAsJavaScriptWithThePublicHeadersAndNoCookie() = testApplication {
+    install(t)
+    val response = client.get("/static/js/suggest.js")
+    assertEquals(HttpStatusCode.OK, response.status)
+    // Pinned as Ktor sends it; under nosniff the browser runs only a JavaScript MIME type.
+    assertEquals(SUGGEST_JS_CONTENT_TYPE, response.headers[HttpHeaders.ContentType])
+    assertEquals(listOf(PUBLIC_CSP), response.headers.getAll("Content-Security-Policy"))
+    assertEquals(listOf("nosniff"), response.headers.getAll("X-Content-Type-Options"))
+    assertNull(response.headers[HttpHeaders.SetCookie])
+  }
+
+  @Test
+  fun suggestScriptIsPinnedAndTalksOnlyToItsOwnOrigin() {
+    val bytes = resource("static/js/suggest.js")
+    val sri = "sha384-" + Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-384").digest(bytes))
+    assertEquals(SUGGEST_JS_SHA384, sri, "suggest.js changed: review it, then update the pin")
+    val js = String(bytes, Charsets.UTF_8)
+    for (forbidden in listOf("http", "//", "eval", "innerHTML", "outerHTML", "insertAdjacentHTML", "document.write")) {
+      assertFalse(forbidden in js, forbidden)
+    }
+  }
+
+  @Test
   fun bootstrapIsTheUnmodifiedUpstreamFile() {
     val bytes = resource("static/css/bootstrap.min.css")
     val sri = "sha384-" + Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-384").digest(bytes))
@@ -65,15 +89,18 @@ class StaticAssetsTest {
   @Test
   fun appClassNamesAreNotBootstrapSelectors() {
     val bootstrap = String(resource("static/css/bootstrap.min.css"), Charsets.UTF_8)
-    for (name in listOf("vg-placeholder", "vg-actions", "vg-progress", "vg-nav", "vg-hero", "vg-form", "vg-steps", "vg-status", "vg-prose", "vg-narrow", "vg-skip", "vg-counter", "vg-note", "vg-status-icon", "vg-status-ok", "vg-status-warn", "vg-status-error", "hp", "token", "mail-preview")) {
+    for (name in listOf("vg-placeholder", "vg-actions", "vg-progress", "vg-nav", "vg-hero", "vg-form", "vg-steps", "vg-status", "vg-prose", "vg-narrow", "vg-skip", "vg-counter", "vg-note", "vg-status-icon", "vg-status-ok", "vg-status-warn", "vg-status-error", "vg-suggest", "vg-suggest-list", "vg-suggest-item", "vg-suggest-active", "vg-suggest-name", "vg-suggest-meta", "hp", "token", "mail-preview")) {
       assertFalse(Regex("""\.${Regex.escape(name)}(?![\w-])""").containsMatchIn(bootstrap), name)
     }
   }
 
   private companion object {
-    const val PUBLIC_CSP = "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 
     /** Bootstrap 5.3.9 `dist/css/bootstrap.min.css`, the SRI hash published on getbootstrap.com. */
+    const val SUGGEST_JS_SHA384 = "sha384-2Q0DRVjkATj1EH5gE36aObI+eS9EvsYEOVQ/MsIoPs/TtMhZawdG6tG5CTM3/RuI"
+
+    const val SUGGEST_JS_CONTENT_TYPE = "text/javascript; charset=UTF-8"
+
     const val BOOTSTRAP_SRI = "sha384-yEPZ7jP9S0QKiUQ0m3jjsO4ProIW7wvR9gXkI7JOGa2XVsw53Yke2bsdkBbjmmiX"
   }
 }

@@ -6,8 +6,12 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.classic.spi.IThrowableProxy
 import ch.qos.logback.core.read.ListAppender
 import com.plantplate.admin.NimbusOidcClient
+import com.plantplate.discovery.Country
+import com.plantplate.discovery.DiscoveryException
 import com.plantplate.discovery.OsmPlace
+import com.plantplate.discovery.OsmRef
 import com.plantplate.discovery.ScrapeResult
+import com.plantplate.discovery.Suggestion
 import com.plantplate.mail.FailureKind
 import com.plantplate.outreach.OutreachWorker
 import com.plantplate.outreach.SubmitResult
@@ -23,6 +27,7 @@ import com.plantplate.support.install
 import com.plantplate.support.postWith
 import com.plantplate.support.lookup
 import com.plantplate.support.lookupIdIn
+import com.plantplate.support.suggest
 import io.ktor.client.request.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
@@ -281,6 +286,55 @@ class PrivacyLogTest {
     assertTrue("lookup_total" in metrics, "outcome counters exist")
     for (secret in secrets) assertTrue(secret !in metrics, "metrics leak a secret")
     assertTrue(logs.list.any { "lookup unavailable" in it.formattedMessage }, "timeout logged")
+    assertNoneLogged(secrets)
+  }
+
+  /**
+   * Suggestions and the resolve of a pick: success, empty, an error whose message carries the typed
+   * fragment, a timeout, a 429, and resolves that end found, not-found and lock busy. No fragment,
+   * returned row (name, street, city), OSM ref or resolved address appears in any log event or in
+   * `/metrics-micrometer`.
+   */
+  @Test
+  fun noSuggestDataInAnyLogEventOrMetric() {
+    val fragment = "Zq7frag"
+    val refs = listOf("N7731", "W7732")
+    val secrets = mutableListOf(fragment, "Zq7Name", "Zq7strasse 9", "Zq7stadt", "zq7pick@pick.ch", "zq7pick", "pick.ch") + refs
+    val metrics = StringBuilder()
+    TestModule(
+      "RATE_LIMIT_PER_HOUR" to "100",
+      "LOOKUP_RATE_LIMIT_PER_HOUR" to "100",
+      "LOOKUP_NET_RATE_LIMIT_PER_HOUR" to "100",
+      "LOOKUP_LOCK_WAIT_SECONDS" to "1",
+      "SUGGEST_RATE_LIMIT_PER_HOUR" to "5",
+      "SUGGEST_TIMEOUT_SECONDS" to "1",
+    ).use { m ->
+      m.suggestions.items = listOf(Suggestion(OsmRef.parse(refs[0])!!, "Zq7Name", "Zq7strasse 9", "Zq7stadt", Country.CH))
+      m.placeSource.byId[OsmRef.parse(refs[0])!!] = OsmPlace("node/7731", "Zq7Name", null, "zq7pick@pick.ch", street = "Zq7strasse 9", place = "Zq7stadt")
+      testApplication {
+        install(m)
+        val ok = suggest(q = fragment)
+        assertEquals(HttpStatusCode.OK, ok.status)
+        assertTrue(refs[0] in ok.bodyAsText(), "rows returned")
+        m.suggestions.then { emptyList() }
+        assertEquals(HttpStatusCode.OK, suggest(q = fragment).status) // empty
+        m.suggestions.then { q -> throw DiscoveryException("photon failed for ${q.query}") }
+        assertEquals(HttpStatusCode.ServiceUnavailable, suggest(q = fragment).status) // error
+        m.suggestions.then { awaitCancellation() }
+        assertEquals(HttpStatusCode.ServiceUnavailable, suggest(q = fragment).status) // timeout
+        assertEquals(HttpStatusCode.OK, suggest(q = fragment).status)
+        assertEquals(HttpStatusCode.TooManyRequests, suggest(q = fragment).status)
+
+        assertEquals(HttpStatusCode.OK, lookup(name = "Zq7Name", city = null, country = null, osm = refs[0]).status) // found
+        assertEquals(HttpStatusCode.OK, lookup(name = "Zq7Name", city = null, country = null, osm = refs[1]).status) // not found
+        m.placeSource.lockHeld = true
+        assertEquals(HttpStatusCode.ServiceUnavailable, lookup(name = "Zq7Name", city = null, country = null, osm = refs[0]).status) // lock busy
+        metrics.append(client.get("/metrics-micrometer").bodyAsText())
+      }
+    }
+    assertTrue("suggest_total" in metrics && "lookup_resolve_total" in metrics, "outcome counters exist")
+    for (secret in secrets) assertTrue(secret !in metrics, "metrics leak a secret")
+    assertTrue(logs.list.any { "suggest unavailable" in it.formattedMessage }, "error logged")
     assertNoneLogged(secrets)
   }
 

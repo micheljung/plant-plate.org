@@ -112,6 +112,30 @@ class LegalPagesTest {
   }
 
   @Test
+  fun privacyPageDisclosesPhotonOnlyWhenSuggestionsAreEnabled() {
+    val cases = listOf(
+      t to true,
+      TestModule("SUGGEST_GLOBAL_PER_HOUR" to "0") to false,
+      TestModule("LOOKUP_GLOBAL_PER_HOUR" to "0") to false,
+    )
+    for ((module, enabled) in cases) {
+      try {
+        testApplication {
+          install(module)
+          val en = client.get("/privacy?lang=en").bodyAsText()
+          assertEquals(enabled, "Photon" in en, "en, enabled=$enabled")
+          assertEquals(enabled, "operated by komoot GmbH" in en && "Suggestions are not stored." in en, "en, enabled=$enabled")
+          val de = client.get("/privacy?lang=de").bodyAsText()
+          assertEquals(enabled, "Photon" in de, "de, enabled=$enabled")
+          assertEquals(enabled, "der komoot GmbH" in de && "Vorschläge werden nicht gespeichert." in de, "de, enabled=$enabled")
+        }
+      } finally {
+        if (module !== t) module.close()
+      }
+    }
+  }
+
+  @Test
   fun everyPageHasTheFooter()= testApplication {
     install(t)
     assertFooter(client.get("/").bodyAsText(), "landing")

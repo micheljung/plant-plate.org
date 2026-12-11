@@ -8,6 +8,7 @@ import com.plantplate.config.ConfigException
 import com.plantplate.db.Database
 import com.plantplate.discovery.DisabledPlaceSource
 import com.plantplate.discovery.DisabledScraper
+import com.plantplate.discovery.DisabledSuggestionSource
 import com.plantplate.discovery.DiscoveryRepository
 import com.plantplate.discovery.DiscoveryWorker
 import com.plantplate.discovery.GlobalBudget
@@ -15,9 +16,11 @@ import com.plantplate.discovery.HttpWebsiteScraper
 import com.plantplate.discovery.NameLookup
 import com.plantplate.discovery.OverpassPlaceSource
 import com.plantplate.discovery.PendingLookups
+import com.plantplate.discovery.PhotonSuggestionSource
 import com.plantplate.discovery.PlaceSource
 import com.plantplate.discovery.SafeHttp
 import com.plantplate.discovery.Scraper
+import com.plantplate.discovery.SuggestionSource
 import com.plantplate.mail.DisabledMailer
 import com.plantplate.mail.JakartaMailer
 import com.plantplate.mail.Mailer
@@ -31,6 +34,7 @@ import com.plantplate.plugins.configureMonitoring
 import com.plantplate.plugins.configureRateLimiting
 import com.plantplate.plugins.configureReadReceipt
 import com.plantplate.plugins.configureRouting
+import com.plantplate.plugins.configureSuggest
 import com.plantplate.plugins.configureTemplating
 import com.plantplate.plugins.configureTips
 import io.ktor.server.application.*
@@ -82,6 +86,10 @@ fun defaultSafeHttp(config: AppConfig): SafeHttp = SafeHttp(SafeHttp.userAgent(c
 fun defaultPlaceSource(config: AppConfig, safeHttp: SafeHttp?): PlaceSource =
   safeHttp?.let { OverpassPlaceSource(it, config.overpassUrl) } ?: DisabledPlaceSource
 
+/** Photon, called by the server only; tests never build it (`safeHttp = null`). */
+fun defaultSuggestionSource(config: AppConfig, safeHttp: SafeHttp?): SuggestionSource =
+  safeHttp?.let { PhotonSuggestionSource(it, config.photonUrl) } ?: DisabledSuggestionSource
+
 /** The admin discovery scraper (logs the host of a failed scrape); exists only with admin configured. */
 fun defaultScraper(config: AppConfig, safeHttp: SafeHttp?): Scraper =
   safeHttp?.takeIf { config.admin != null }?.let { HttpWebsiteScraper(it, config.extraJunkDomains) } ?: DisabledScraper
@@ -107,6 +115,7 @@ fun Application.module(
   scraper: Scraper = defaultScraper(config, safeHttp),
   lookupScraper: Scraper = defaultLookupScraper(config, safeHttp),
   oidcClient: OidcClient? = defaultOidcClient(config),
+  suggestionSource: SuggestionSource = defaultSuggestionSource(config, safeHttp),
 ) {
   val registry = PrometheusMeterRegistry(PrometheusConfig.DEFAULT)
   configureMonitoring(registry)
@@ -120,14 +129,15 @@ fun Application.module(
   if (interruptedJobs > 0) log.warn("marked {} interrupted search job(s) as failed", interruptedJobs)
   configureRateLimiting(config)
   configureRouting()
-  configureTemplating(repo)
+  configureTemplating(repo, config.suggestionsEnabled)
   // The public name lookup, in every configuration; it shares placeSource (and its Overpass lock) with admin discovery.
   val pendingLookups = PendingLookups(clock)
   Gauge.builder("lookup.pending", pendingLookups) { it.size.toDouble() }.register(registry)
   val nameLookup = NameLookup(placeSource, lookupScraper, config, GlobalBudget(config.lookupGlobalPerHour, clock))
   configureLookup(config, repo, nameLookup, pendingLookups, clock, registry)
+  configureSuggest(config, suggestionSource, clock, registry)
   configureHealth(repo)
-  configureLegal(config.readReceiptEnabled, adminEnabled = config.admin != null)
+  configureLegal(config.readReceiptEnabled, adminEnabled = config.admin != null, suggestionsEnabled = config.suggestionsEnabled)
   configureTips()
   configureReadReceipt(config, repo)
   val discoveryWorker = config.admin?.let { DiscoveryWorker(discoveryRepo, placeSource, scraper, config) }

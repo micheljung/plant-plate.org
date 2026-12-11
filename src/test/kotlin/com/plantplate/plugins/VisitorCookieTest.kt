@@ -1,12 +1,16 @@
 package com.plantplate.plugins
 
 import com.plantplate.discovery.DiscoveryException
+import com.plantplate.discovery.Country
 import com.plantplate.discovery.OsmPlace
+import com.plantplate.discovery.OsmRef
+import com.plantplate.discovery.Suggestion
 import com.plantplate.support.TestModule
 import com.plantplate.support.install
 import com.plantplate.support.confirm
 import com.plantplate.support.lookup
 import com.plantplate.support.lookupIdIn
+import com.plantplate.support.suggest
 import io.ktor.client.request.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
@@ -49,6 +53,18 @@ class VisitorCookieTest {
         t.placeSource.lockHeld = false
         t.placeSource.then { throw DiscoveryException("down") }
         responses += lookup() // unavailable: 503
+        // Suggestions: rows, invalid, cross-origin, error; and a picked suggestion's resolve.
+        t.suggestions.items = listOf(Suggestion(OsmRef.parse("N1")!!, "Hiltl", "Sihlstrasse 28", "Zürich", Country.CH))
+        responses += suggest()
+        responses += suggest(q = "H")
+        responses += suggest(headers = mapOf("Origin" to "https://evil.example"))
+        t.suggestions.then { throw DiscoveryException("down") }
+        responses += suggest()
+        t.placeSource.byId[OsmRef.parse("N1")!!] = OsmPlace("node/1", "Hiltl", null, "zq7tag@hiltl.ch", place = "Zürich")
+        responses += lookup(city = null, country = null, osm = "N1") // found
+        t.placeSource.lockHeld = true
+        responses += lookup(city = null, country = null, osm = "N1") // fallback: 503 landing form
+        t.placeSource.lockHeld = false
         // Every confirm outcome.
         val matches = lookup()
         responses += matches

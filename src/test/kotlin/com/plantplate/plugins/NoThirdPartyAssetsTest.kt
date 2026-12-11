@@ -3,6 +3,7 @@ package com.plantplate.plugins
 import com.plantplate.discovery.Country
 import com.plantplate.discovery.OsmPlace
 import com.plantplate.support.CookieJar
+import com.plantplate.support.SUGGEST_SCRIPT_TAG
 import com.plantplate.support.TestModule
 import com.plantplate.support.confirm
 import com.plantplate.support.getWith
@@ -20,7 +21,8 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * AC 9: no page loads anything from another origin: no script, no stylesheet link except the app's own
+ * AC 9: no page loads anything from another origin: no script (except the one pinned first-party
+ * suggestion script on the landing form, `/` and its resolve fallback), no inline handler, no stylesheet link except the app's own
  * `/static/` stylesheets (`rel="stylesheet"`, relative `/static/` href), no CSS import or `url(`, no
  * absolute `src`. Absolute links are allowed only as plain navigation: the OSM copyright
  * page, outgoing candidate websites (marked `nofollow`, admin pages only) and the restaurant websites on the
@@ -45,7 +47,19 @@ class NoThirdPartyAssetsTest {
   private fun isAbsolute(value: String): Boolean =
     value.startsWith("//") || value.startsWith("http:", ignoreCase = true) || value.startsWith("https:", ignoreCase = true)
 
-  private fun assertSelfContained(path: String, body: String, admin: Boolean) {
+  private val eventHandler = Regex("""\son[a-z]+\s*=""", RegexOption.IGNORE_CASE)
+
+  /**
+   * With [allowSuggestScript] (the landing form only) the one pinned suggestion script tag must be
+   * present exactly once; it is removed and the rest is checked by the same rules as every page.
+   */
+  private fun assertSelfContained(path: String, page: String, admin: Boolean, allowSuggestScript: Boolean = false) {
+    val body = if (allowSuggestScript) {
+      assertEquals(1, page.split(SUGGEST_SCRIPT_TAG).size - 1, "$path: the pinned suggestion script exactly once")
+      page.replace(SUGGEST_SCRIPT_TAG, "")
+    } else {
+      page
+    }
     for (forbidden in listOf("<script", "<iframe", "<object", "<embed", "@import", "url(")) {
       assertFalse(forbidden in body.lowercase(), "$path contains $forbidden")
     }
@@ -55,6 +69,7 @@ class NoThirdPartyAssetsTest {
       assertFalse("href=\"//" in value || "href=\"http" in value.lowercase(), "$path: $value")
     }
     for (match in tag.findAll(body)) {
+      assertFalse(eventHandler.containsMatchIn(match.value), "$path: inline handler in ${match.value}")
       val element = match.groupValues[1].lowercase()
       for (attribute in url.findAll(match.value)) {
         val (name, value) = attribute.destructured
@@ -74,7 +89,7 @@ class NoThirdPartyAssetsTest {
     for (path in listOf("/", "/impressum", "/privacy", "/tips/de", "/tips/en")) {
       val response = client.getWith(CookieJar(), path)
       assertEquals(HttpStatusCode.OK, response.status, path)
-      assertSelfContained(path, response.bodyAsText(), admin = false)
+      assertSelfContained(path, response.bodyAsText(), admin = false, allowSuggestScript = path == "/")
     }
 
     // The lookup and confirm pages, every outcome that renders a body.
@@ -90,7 +105,13 @@ class NoThirdPartyAssetsTest {
     bodies["forbidden"] = lookup(headers = mapOf("Origin" to "https://evil.ch")).bodyAsText()
     bodies["queued"] = confirm(assertNotNull(lookupIdIn(bodies.getValue("matches"))), "0").bodyAsText()
     bodies["expired"] = confirm("nope").bodyAsText()
+    // A picked suggestion that cannot be resolved re-renders the landing form (503), script included.
+    t.placeSource.lockHeld = true
+    val fallback = lookup(city = null, country = null, osm = "N1")
+    t.placeSource.lockHeld = false
+    assertEquals(HttpStatusCode.ServiceUnavailable, fallback.status)
     for ((name, body) in bodies) assertSelfContained("lookup page $name", body, admin = false)
+    assertSelfContained("lookup page resolve-fallback", fallback.bodyAsText(), admin = false, allowSuggestScript = true)
     assertTrue("href=\"https://restaurant.example/\"" in bodies.getValue("not-found-with-website"))
 
     val jar = CookieJar()
