@@ -124,9 +124,10 @@ private fun qlEscape(value: String): String = value.replace("\\", "\\\\").replac
 class OverpassPlaceSource internal constructor(
   private val http: SafeHttp,
   private val url: String,
+  private val apiKey: String?,
   private val maxBytes: Long,
 ) : PlaceSource {
-  constructor(http: SafeHttp, url: String) : this(http, url, MAX_RESPONSE_BYTES)
+  constructor(http: SafeHttp, url: String, apiKey: String? = null) : this(http, url, apiKey, MAX_RESPONSE_BYTES)
 
   private val mutex = Mutex()
 
@@ -177,6 +178,7 @@ class OverpassPlaceSource internal constructor(
     val request = Request.Builder()
       .url(target)
       .header("Accept", "application/json")
+      .apply { if (apiKey != null) header("X-API-Key", apiKey) }
       .post(FormBody.Builder().add("data", query).build())
       .build()
     return try {
