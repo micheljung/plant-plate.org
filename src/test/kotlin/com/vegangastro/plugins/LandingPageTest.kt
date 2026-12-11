@@ -11,6 +11,7 @@ import io.ktor.server.testing.*
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -25,13 +26,31 @@ class LandingPageTest {
     assertNotNull(Regex("<$name\\b[^>]*name=\"$nameAttr\"[^>]*>").find(body), "<$name name=$nameAttr>").value
 
   @Test
-  fun formHasAddressLanguageAndHoneypot() = testApplication {
-    install(t)
+  fun formHasNameCityCountryLanguageAndHoneypot() = formFields(t)
+
+  @Test
+  fun formIsTheSameWithAdminConfigured() {
+    TestModule(
+      "OIDC_ISSUER" to "https://id.vegan-gastro.test",
+      "OIDC_CLIENT_ID" to "vegan-gastro",
+      "OIDC_CLIENT_SECRET" to "secret",
+      "OIDC_ADMIN_GROUP" to "vegan-admins",
+    ).use { admin -> formFields(admin) }
+  }
+
+  private fun formFields(module: TestModule) = testApplication {
+    install(module)
     val response = client.get("/")
     assertEquals(HttpStatusCode.OK, response.status)
     val body = response.bodyAsText()
 
-    tag(body, "input", "emailAddress")
+    tag(body, "input", "name")
+    tag(body, "input", "city")
+    assertTrue("<option value=\"CH\" selected=\"selected\">" in body, body)
+    assertTrue("<option value=\"DE\">" in body, body)
+    assertFalse("emailAddress" in body, "no e-mail input")
+    assertFalse("type=\"email\"" in body, "no e-mail input type")
+    tag(body, "select", "country")
     tag(body, "select", "language")
     // Endonyms; the UI language (English by default) is preselected.
     assertTrue("<option value=\"de\">Deutsch</option>" in body, body)
@@ -43,7 +62,7 @@ class LandingPageTest {
     val wrapper = assertNotNull(Regex("<div[^>]*>\\s*<label>[^<]*<input[^>]*name=\"website\"").find(body)).value
     assertTrue("aria-hidden=\"true\"" in wrapper && "left: -10000px" in wrapper, wrapper)
 
-    assertTrue("action=\"/submit\"" in body && "method=\"post\"" in body)
+    assertTrue("action=\"/lookup\"" in body && "method=\"post\"" in body)
     assertTrue("href=\"/impressum\"" in body && "href=\"/privacy\"" in body)
   }
 

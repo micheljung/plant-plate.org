@@ -70,13 +70,23 @@ data class AppConfig(
   val trustedProxyCount: Int,
   /** `READ_RECEIPT_ENABLED`: the HTML part carries a first-open pixel and `/o/<token>.gif` records it. */
   val readReceiptEnabled: Boolean,
-  /** Null unless all four OIDC variables are set; admin routes and discovery exist only then. */
+  /** Null unless all four OIDC variables are set; admin routes and admin discovery exist only then. */
   val admin: AdminConfig?,
   /** `ADMIN_QUEUE_RESERVE`: admin approvals stop at `dailyQueueCap - adminQueueReserve` rows a day. */
   val adminQueueReserve: Int,
   val overpassUrl: String,
   /** `DISCOVERY_MAX_PLACES`: upper bound of places one search job stores. */
   val discoveryMaxPlaces: Int,
+  /** `LOOKUP_RATE_LIMIT_PER_HOUR`: name lookups per client IP per hour. */
+  val lookupRateLimitPerHour: Int,
+  /** `LOOKUP_NET_RATE_LIMIT_PER_HOUR`: name lookups per IPv4 /24 or IPv6 /48 per hour. */
+  val lookupNetRateLimitPerHour: Int,
+  /** `LOOKUP_GLOBAL_PER_HOUR`: visitor Overpass requests per hour, process-wide; 0 pauses the lookup. */
+  val lookupGlobalPerHour: Int,
+  /** `LOOKUP_TIMEOUT_SECONDS`: time budget of one name lookup. */
+  val lookupTimeout: Duration,
+  /** `LOOKUP_LOCK_WAIT_SECONDS`: longest wait for the Overpass lock behind an admin job; below [lookupTimeout]. */
+  val lookupLockWait: Duration,
 ) {
   companion object {
     private val localHosts = setOf("localhost", "127.0.0.1", "::1", "[::1]")
@@ -198,6 +208,9 @@ data class AppConfig(
       if (admin != null && adminQueueReserve >= dailyQueueCap) {
         problems += "ADMIN_QUEUE_RESERVE ($adminQueueReserve) must be below DAILY_QUEUE_CAP ($dailyQueueCap); lower it"
       }
+      val lookupTimeout = seconds("LOOKUP_TIMEOUT_SECONDS", 25)
+      val lookupLockWait = seconds("LOOKUP_LOCK_WAIT_SECONDS", 2)
+      if (lookupLockWait >= lookupTimeout) problems += "LOOKUP_LOCK_WAIT_SECONDS must be less than LOOKUP_TIMEOUT_SECONDS"
       val config = AppConfig(
         port = int("PORT", 8080),
         dbPath = value("DB_PATH") ?: "./data/vegan-gastro.db",
@@ -241,6 +254,11 @@ data class AppConfig(
         adminQueueReserve = adminQueueReserve,
         overpassUrl = overpassUrl(value("OVERPASS_URL") ?: "https://overpass-api.de/api/interpreter"),
         discoveryMaxPlaces = int("DISCOVERY_MAX_PLACES", 300),
+        lookupRateLimitPerHour = int("LOOKUP_RATE_LIMIT_PER_HOUR", 10),
+        lookupNetRateLimitPerHour = int("LOOKUP_NET_RATE_LIMIT_PER_HOUR", 30),
+        lookupGlobalPerHour = nonNegativeInt("LOOKUP_GLOBAL_PER_HOUR", 120),
+        lookupTimeout = lookupTimeout,
+        lookupLockWait = lookupLockWait,
       )
       if (problems.isNotEmpty()) throw ConfigException(problems)
       return config

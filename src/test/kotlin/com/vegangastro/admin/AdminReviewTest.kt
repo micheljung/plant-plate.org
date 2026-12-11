@@ -3,14 +3,13 @@ package com.vegangastro.admin
 import com.vegangastro.discovery.Country
 import com.vegangastro.discovery.OsmPlace
 import com.vegangastro.discovery.ScrapeResult
+import com.vegangastro.outreach.SubmitResult
 import com.vegangastro.support.CookieJar
-import com.vegangastro.support.QUEUED_TEXT
 import com.vegangastro.support.TestModule
 import com.vegangastro.support.csrfOf
 import com.vegangastro.support.getWith
 import com.vegangastro.support.install
 import com.vegangastro.support.postWith
-import com.vegangastro.support.submit
 import io.ktor.client.*
 import io.ktor.client.request.*
 import io.ktor.client.statement.*
@@ -206,7 +205,7 @@ class AdminReviewTest {
   fun visitorSubmittedAddressIsAlreadyInTheRegistry() = withAdmin {
     val jobId = search(places)
     val one = ids(jobId).getValue("node/1")
-    assertTrue(QUEUED_TEXT in app.submit("info@safe-one.ch").bodyAsText())
+    assertEquals(SubmitResult.Queued, t.repo.submit("info@safe-one.ch", "de"))
     assertTrue("already in the registry" in get("/admin/jobs/$jobId").bodyAsText())
     assertTrue("Already contacted or queued" in post("/admin/candidates/$one/approve").bodyAsText())
     assertEquals("duplicate", status(one))
@@ -242,7 +241,7 @@ class AdminReviewTest {
     val ids = ids(jobId)
     val otherJob = search(listOf(OsmPlace("node/9", "Elsewhere", "https://nine.ch", "info@nine.ch")), city = "Thun")
     val nine = ids(otherJob).getValue("node/9")
-    assertTrue(QUEUED_TEXT in app.submit("kontakt@two.ch").bodyAsText())
+    assertEquals(SubmitResult.Queued, t.repo.submit("kontakt@two.ch", "de"))
 
     // Injected: a review id, one without an address, another job's safe id and an unknown id.
     val posted = listOf(ids["node/1"], ids["node/3"], ids["node/4"], ids["node/2"], nine, 999L).map { "id" to it.toString() }
@@ -284,9 +283,9 @@ class AdminReviewTest {
       assertEquals("pending", status(4))
 
       // Visitors still have the reserve: rows 4 and 5, then their own cap.
-      assertTrue(QUEUED_TEXT in app.submit("a@restaurant.ch").bodyAsText())
-      assertTrue(QUEUED_TEXT in app.submit("b@restaurant.ch").bodyAsText())
-      assertEquals(HttpStatusCode.ServiceUnavailable, app.submit("c@restaurant.ch").status)
+      assertEquals(SubmitResult.Queued, t.repo.submit("a@restaurant.ch", "de"))
+      assertEquals(SubmitResult.Queued, t.repo.submit("b@restaurant.ch", "de"))
+      assertEquals(SubmitResult.QueueCapReached, t.repo.submit("c@restaurant.ch", "de"))
       assertTrue("0 approvals left today" in get("/admin").bodyAsText())
       assertEquals(5, t.rowCount())
     }
@@ -302,7 +301,7 @@ class AdminReviewTest {
 
     val result = post("/admin/jobs/$jobId/approve-safe", "id" to "1", "id" to "2", "id" to "3").bodyAsText()
     assertTrue("Approved: 2<" in result && "daily limit reached: 1<" in result, result)
-    assertEquals(HttpStatusCode.ServiceUnavailable, app.submit("a@restaurant.ch").status)
+    assertEquals(SubmitResult.QueueCapReached, t.repo.submit("a@restaurant.ch", "de"))
     assertEquals(2, t.rowCount())
   }
 

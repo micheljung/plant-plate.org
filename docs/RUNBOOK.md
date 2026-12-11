@@ -6,11 +6,11 @@ Operating notes for the vegan-gastro.com outreach service. One instance per SQLi
 
 All configuration is read from environment variables at start. An invalid configuration prints
 every problem and exits with status 1. Values are trimmed; empty counts as unset. Integers must
-be >= 1; booleans are `true` or `false`.
+be >= 1 (except `LOOKUP_GLOBAL_PER_HOUR`, which may be 0); booleans are `true` or `false`.
 
 | Variable | Default | Required | Meaning |
 |---|---|---|---|
-| `PUBLIC_BASE_URL` | none | yes | Public `https://` origin of the site (`http://` only for localhost). Used by the `Origin`/`Referer` check on `POST /submit`. |
+| `PUBLIC_BASE_URL` | none | yes | Public `https://` origin of the site (`http://` only for localhost). Used by the `Origin`/`Referer` check on `POST /lookup` and `POST /confirm`. |
 | `WEBSITE_URL` | `$PUBLIC_BASE_URL/tips/<lang>` | no | `{{Website-URL}}` in the e-mail. `https://` URL, used verbatim when set. Unset, each mail links the built-in tips page in its own language (`/tips/de`, `/tips/en`). |
 | `DIRECTORY_URL` | none | yes | `{{Verzeichnis-URL}}` in the e-mail. `https://` URL. |
 | `UPLOAD_BASE_URL` | none | yes | Base of `{{Upload-URL}}` in the e-mail. `https://` URL. |
@@ -18,14 +18,19 @@ be >= 1; booleans are `true` or `false`.
 | `INITIATIVE_NAME` | none | yes | `{{Initiativenname}}` in the e-mail. |
 | `PORT` | `8080` | no | HTTP port. |
 | `DB_PATH` | `./data/vegan-gastro.db` | no | SQLite file. The image sets `/data/vegan-gastro.db`. |
-| `SENDING_ENABLED` | `false` | no | `true` turns on real sending. While `false`, submissions are queued and never sent. |
+| `SENDING_ENABLED` | `false` | no | `true` turns on real sending. While `false`, confirmed lookups are queued and never sent. |
 | `SMTP_HOST` | empty | if sending | SMTP server. |
 | `SMTP_PORT` | `587` | no | SMTP port. |
 | `SMTP_USER` | unset | no | SMTP login. |
 | `SMTP_PASSWORD` | unset | no | SMTP password (masked in logs). |
 | `SMTP_FROM` | empty | if sending | Envelope and header sender. Bounces go here and are never processed. |
 | `SMTP_SECURITY` | `starttls` | no | `starttls`, `ssl` or `none`. `none` is accepted only for a localhost `SMTP_HOST`. |
-| `RATE_LIMIT_PER_HOUR` | `5` | no | Submits per client IP per hour. |
+| `RATE_LIMIT_PER_HOUR` | `5` | no | Confirms (`POST /confirm`) per client IP per hour. |
+| `LOOKUP_RATE_LIMIT_PER_HOUR` | `10` | no | Name lookups (`POST /lookup`) per client IP per hour. |
+| `LOOKUP_NET_RATE_LIMIT_PER_HOUR` | `30` | no | Name lookups per IPv4 /24 or IPv6 /48 per hour. |
+| `LOOKUP_GLOBAL_PER_HOUR` | `120` | no | Overpass requests per hour for visitor lookups, process-wide. Integer >= 0; `0` pauses the lookup (see Pausing the lookup). |
+| `LOOKUP_TIMEOUT_SECONDS` | `25` | no | Time budget of one lookup (Overpass and website scrapes together). |
+| `LOOKUP_LOCK_WAIT_SECONDS` | `2` | no | Longest a lookup waits behind an admin job's Overpass query before answering "try later". Must be less than `LOOKUP_TIMEOUT_SECONDS`. |
 | `DAILY_QUEUE_CAP` | `100` | no | New addresses accepted per UTC day. |
 | `DAILY_SEND_CAP` | `50` | no | Attempts that reached (or may have reached) SMTP DATA per day. |
 | `MAX_ATTEMPTS` | `5` | no | Attempts before `retry_exhausted`. |
@@ -114,11 +119,11 @@ already queued or contacted) or `ignored`. The admin can edit the address and la
 edit is final, so a scrape still running or a later search finding the same place never replaces
 it. Candidates with a foreign-looking or missing address are listed
 apart and need a single, explicit approval; "approve all safe" queues the whole safe list. Approving
-queues the address in the `recipient` table through the same dedupe as `/submit`, so an address
+queues the address in the `recipient` table through the same dedupe as a visitor's confirm, so an address
 that is already queued or contacted is never sent twice. The candidate status is informational; the
 `recipient` table decides what is sent. Sending still needs `SENDING_ENABLED=true`.
 
-**Daily cap and `ADMIN_QUEUE_RESERVE`.** Admin approvals and visitor submissions share
+**Daily cap and `ADMIN_QUEUE_RESERVE`.** Admin approvals and visitor confirms share
 `DAILY_QUEUE_CAP` per UTC day. With the default reserve of 0, a large bulk approve can use all of
 today's remaining slots, and visitors then see "daily limit reached" until the next UTC day. The
 admin pages show the approvals left today, and bulk approve states how many it will queue before
@@ -131,6 +136,40 @@ stored only for this review. There is no delete function; remove rows with `sqli
 **Upgrade.** The first start on a version 1 database migrates it to version 2 (new tables and
 columns) automatically; re-running is safe. Back up `/data` before the first start of a new
 version, as usual.
+
+## Name lookup
+
+The public form on `/` asks for a business name, city and country (CH or DE) and the mail
+language. `POST /lookup` searches Overpass by name inside the city, reads the website of places
+without an OSM e-mail tag, and shows up to 5 matches without their address. The visitor confirms
+one match (`POST /confirm`), which queues its address through the usual dedupe and daily cap. One
+search confirms at most one match. There is no feature flag: the lookup is always on, with or
+without OIDC, and **every deployment talks to Overpass and to restaurant websites as soon as a
+visitor searches**, including a local `./gradlew run` without OIDC. Set `LOOKUP_GLOBAL_PER_HOUR=0`
+for offline development.
+
+Found addresses are held only in memory for 15 minutes; they are lost at restart, and nothing is
+stored until the confirm. `SENDING_ENABLED` is independent: with sending off, confirmed lookups are
+queued and not sent, and the lookup keeps answering.
+
+**Limits.** Per client IP (`LOOKUP_RATE_LIMIT_PER_HOUR`), per IPv4 /24 or IPv6 /48
+(`LOOKUP_NET_RATE_LIMIT_PER_HOUR`) and a global Overpass budget (`LOOKUP_GLOBAL_PER_HOUR`). The
+budget is charged only for requests actually sent to Overpass, not for lookups refused by a rate
+limit or a busy lock. It is a fixed hourly window, so up to 2x the limit can pass across an hour
+boundary. A lookup waits at most `LOOKUP_LOCK_WAIT_SECONDS` behind an admin search (they share one
+Overpass connection) and otherwise answers 503 "try later". Rate limits need
+`TRUST_FORWARDED_HEADERS=true` behind a proxy (see Proxy).
+
+**Overpass fair use.** The public instance is a shared resource. One query at a time, a
+`User-Agent` naming the site, and the budget above keep the load small. For heavy use point
+`OVERPASS_URL` at another public Overpass endpoint over https.
+
+### Pausing the lookup
+
+Set `LOOKUP_GLOBAL_PER_HOUR=0` and restart. The form stays visible, every search answers "try
+later" (503, metric outcome `paused`), and nothing reaches Overpass or any restaurant site. The
+restart also drops pending lookups. Restore the value and restart to resume.
+`SENDING_ENABLED=false` stays the switch for mail.
 
 ## Read receipt
 
@@ -160,11 +199,13 @@ restart") at the next start and is not resumed; searching again picks up its uns
 ## Proxy and client IP
 
 - Run behind a TLS-terminating reverse proxy. Without it, leave `TRUST_FORWARDED_HEADERS=false`.
+- **Behind the reverse proxy `TRUST_FORWARDED_HEADERS` must be `true`.** Otherwise every visitor
+  shares the proxy's IP and the per-IP lookup and confirm limits become global ones.
 - With `TRUST_FORWARDED_HEADERS=true`, the proxy must **append** the real client IP to
   `X-Forwarded-For` (not pass the client's value through unchecked). The app takes the address
   `TRUSTED_PROXY_COUNT` entries from the right, so set the count to the number of proxies you run.
   A wrong setting lets clients spoof their IP and bypass the rate limit, or puts everyone behind one IP.
-- `POST /submit` rejects a cross-origin `Origin`/`Referer` (and `Origin: null`) with 403. Only the
+- `POST /lookup` and `POST /confirm` reject a cross-origin `Origin`/`Referer` (and `Origin: null`) with 403. Only the
   host is compared with `PUBLIC_BASE_URL` (scheme and port are ignored).
 - Restrict `/metrics-micrometer` at the proxy; it is not authenticated.
 
@@ -176,6 +217,11 @@ At `/metrics-micrometer` (Prometheus format):
 - `outreach_failed_total{kind}`: terminal failures by `failure_kind`.
 - `outreach_transport_unavailable_total`: connect/TLS/auth failures.
 - `outreach_worker_paused{reason="transport"|"breaker"}`: 1 while the worker is paused.
+- `lookup_total{outcome}`: name lookups by outcome (`found`, `not_found`, `unavailable`, `lock_busy`,
+  `global_limited`, `paused`, `queue_full`, `invalid`). Alert on the share of `unavailable` plus
+  `global_limited`. `lock_busy` means an admin search was running; it says nothing about Overpass health.
+- `lookup_confirm_total{outcome}`: confirms (`queued`, `already_contacted`, `queue_full`, `expired`).
+- `lookup_pending`: searches waiting for a confirm; bounded by `2 x LOOKUP_GLOBAL_PER_HOUR`.
 - The standard Ktor/JVM Micrometer metrics.
 
 ## Worker paused
@@ -245,7 +291,7 @@ and opt-out wording, is the operator's responsibility; this software does not de
 
 Before going live, replace the placeholders served at `/impressum` and `/privacy`
 (`plugins/Legal.kt`, marked `PLATZHALTER / PLACEHOLDER`) with the real Impressum and privacy
-policy, including that submitted addresses and an upload token are stored, and, depending on
+policy, including that confirmed addresses and an upload token are stored, that search terms go to Overpass and the business's website is read (found matches are kept in memory for at most 15 minutes), and, depending on
 configuration, the first-open time (`READ_RECEIPT_ENABLED`) and discovered candidate data (admin).
 
 ## Published image

@@ -1,11 +1,14 @@
 package com.vegangastro.plugins
 
+import com.vegangastro.discovery.OsmPlace
 import com.vegangastro.outreach.TerminalFailure
 import com.vegangastro.support.ALREADY_CONTACTED_TEXT
 import com.vegangastro.support.QUEUED_TEXT
 import com.vegangastro.support.TestModule
+import com.vegangastro.support.confirm
 import com.vegangastro.support.install
-import com.vegangastro.support.submit
+import com.vegangastro.support.lookup
+import com.vegangastro.support.lookupIdIn
 import io.ktor.client.statement.*
 import io.ktor.http.*
 import io.ktor.server.testing.*
@@ -16,17 +19,33 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
-/** AC 3, 6, 11 and X2. */
-class SubmitTest {
-  private val t = TestModule("RATE_LIMIT_PER_HOUR" to "100")
+/**
+ * The queueing result pages behind `POST /confirm` (plan AC 3, 6, 11): what a confirmed address looks
+ * like to the visitor and to the repository. Routes, spent ids and the byte-identical honeypot are in
+ * [LookupTest]; input validation of the search is in [LookupValidationTest].
+ */
+class ConfirmTest {
+  private val t = TestModule(
+    "RATE_LIMIT_PER_HOUR" to "100",
+    "LOOKUP_RATE_LIMIT_PER_HOUR" to "100",
+    "LOOKUP_NET_RATE_LIMIT_PER_HOUR" to "100",
+  )
 
   @AfterTest
   fun tearDown() = t.close()
 
+  /** One lookup that finds [address] on an OSM tag; returns the lookup id. */
+  private suspend fun ApplicationTestBuilder.found(address: String, language: String = "de"): String {
+    t.placeSource.places = listOf(OsmPlace("node/1", "Hiltl", null, address, place = "Zürich"))
+    val response = lookup(language = language)
+    assertEquals(HttpStatusCode.OK, response.status)
+    return assertNotNull(lookupIdIn(response.bodyAsText()))
+  }
+
   @Test
   fun queued() = testApplication {
     install(t)
-    val response = submit("info@restaurant.ch", "en")
+    val response = confirm(found("info@restaurant.ch", "en"))
     assertEquals(HttpStatusCode.OK, response.status)
     val body = response.bodyAsText()
     assertTrue(QUEUED_TEXT in body)
@@ -41,46 +60,35 @@ class SubmitTest {
   }
 
   @Test
-  fun honeypotGetsTheQueuedPageByteForByteAndNothingHappens() = testApplication {
-    install(t)
-    val real = submit("real@restaurant.ch", "de").bodyAsBytes()
-    for ((address, language) in listOf("bot@restaurant.ch" to "de", "not an address" to "xx", null to null)) {
-      val response = submit(address, language, website = "https://spam.example")
-      assertEquals(HttpStatusCode.OK, response.status)
-      assertContentEquals(real, response.bodyAsBytes())
-    }
-    assertEquals(1, t.rowCount())
-    assertTrue(t.mailer.attempts.isEmpty())
-  }
-
-  @Test
   fun honeypotIsCheckedBeforeOrigin() = testApplication {
     install(t)
-    val real = submit("real@restaurant.ch", "de").bodyAsBytes()
-    val response = submit("bot@restaurant.ch", website = "x", headers = mapOf("Origin" to "https://evil.ch"))
+    val real = confirm(found("real@restaurant.ch")).bodyAsBytes()
+    val id = found("bot@restaurant.ch")
+    val response = confirm(id, website = "x", headers = mapOf("Origin" to "https://evil.ch"))
     assertEquals(HttpStatusCode.OK, response.status)
     assertContentEquals(real, response.bodyAsBytes())
     assertEquals(1, t.rowCount())
+    assertEquals(HttpStatusCode.OK, confirm(id).status, "the honeypot did not spend the lookup")
+    assertEquals(2, t.rowCount())
   }
 
   @Test
-  fun duplicateVariants() = testApplication {
+  fun foundAddressesAreNormalisedAndDuplicateVariantsAreAlreadyContacted() = testApplication {
     install(t)
-    assertTrue(QUEUED_TEXT in submit("info@restaurant.ch").bodyAsText())
+    assertTrue(QUEUED_TEXT in confirm(found(" Info@Restaurant.CH ")).bodyAsText())
+    val id = assertNotNull(t.repo.findByAddress("info@restaurant.ch")).id
 
     suspend fun assertAlreadyContacted() {
-      for (variant in listOf(" Info@Restaurant.CH ", "INFO@RESTAURANT.CH", "info@restaurant.ch")) {
-        val response = submit(variant, "en")
+      for (variant in listOf("info@restaurant.ch", "INFO@RESTAURANT.CH", " Info@Restaurant.CH ")) {
+        val response = confirm(found(variant, "en"))
         assertEquals(HttpStatusCode.OK, response.status)
         val body = response.bodyAsText()
         assertTrue(ALREADY_CONTACTED_TEXT in body, variant)
-        assertTrue("This address has already been submitted." in body)
         assertTrue("estaurant" !in body, variant)
       }
       assertEquals(1, t.rowCount())
     }
 
-    val id = assertNotNull(t.repo.findByAddress("info@restaurant.ch")).id
     assertAlreadyContacted() // queued
     t.repo.claim(id)
     assertAlreadyContacted() // sending
@@ -88,9 +96,9 @@ class SubmitTest {
     assertAlreadyContacted() // sent
     assertEquals("de", assertNotNull(t.repo.findByAddress("info@restaurant.ch")).language)
 
-    assertTrue(QUEUED_TEXT in submit("failed@restaurant.ch").bodyAsText())
+    assertTrue(QUEUED_TEXT in confirm(found("failed@restaurant.ch")).bodyAsText())
     t.repo.markFailed(assertNotNull(t.repo.findByAddress("failed@restaurant.ch")).id, TerminalFailure.PostData)
-    assertTrue(ALREADY_CONTACTED_TEXT in submit(" Failed@Restaurant.ch").bodyAsText())
+    assertTrue(ALREADY_CONTACTED_TEXT in confirm(found(" Failed@Restaurant.ch")).bodyAsText())
     assertEquals(2, t.rowCount())
     assertTrue(t.mailer.attempts.isEmpty())
   }
@@ -107,12 +115,13 @@ class SubmitTest {
       // Origin decides when present, even if Referer would pass.
       mapOf("Origin" to "https://evil.ch", "Referer" to "https://vegan-gastro.test/"),
     )
-    for ((i, headers) in forbidden.withIndex()) {
-      val response = submit("blocked$i@restaurant.ch", headers = headers)
+    val id = found("blocked@restaurant.ch")
+    for (headers in forbidden) {
+      val response = confirm(id, headers = headers)
       assertEquals(HttpStatusCode.Forbidden, response.status, headers.toString())
       val body = response.bodyAsText()
       assertTrue("Forbidden" in body && "href=\"/impressum\"" in body)
-      assertTrue("blocked$i" !in body)
+      assertTrue("blocked" !in body)
     }
     assertEquals(0, t.rowCount())
 
@@ -123,7 +132,7 @@ class SubmitTest {
       mapOf("Referer" to "https://vegan-gastro.test/"),
     )
     for ((i, headers) in allowed.withIndex()) {
-      val response = submit("ok$i@restaurant.ch", headers = headers)
+      val response = confirm(found("ok$i@restaurant.ch"), headers = headers)
       assertEquals(HttpStatusCode.OK, response.status, headers.toString())
       assertTrue(QUEUED_TEXT in response.bodyAsText())
     }

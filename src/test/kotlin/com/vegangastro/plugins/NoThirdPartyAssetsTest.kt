@@ -4,8 +4,11 @@ import com.vegangastro.discovery.Country
 import com.vegangastro.discovery.OsmPlace
 import com.vegangastro.support.CookieJar
 import com.vegangastro.support.TestModule
+import com.vegangastro.support.confirm
 import com.vegangastro.support.getWith
 import com.vegangastro.support.install
+import com.vegangastro.support.lookup
+import com.vegangastro.support.lookupIdIn
 import io.ktor.client.statement.*
 import io.ktor.http.*
 import io.ktor.server.testing.*
@@ -13,13 +16,15 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
  * AC 9: no page loads anything from another origin: no script, no stylesheet link except the app's own
  * `/static/` stylesheets (`rel="stylesheet"`, relative `/static/` href), no CSS import or `url(`, no
  * absolute `src`. Absolute links are allowed only as plain navigation: the OSM copyright
- * page and outgoing candidate websites (marked `nofollow`, admin pages only).
+ * page, outgoing candidate websites (marked `nofollow`, admin pages only) and the restaurant websites on the
+ * lookup's not-found page (`rel="noopener noreferrer"`).
  */
 class NoThirdPartyAssetsTest {
   private val t = TestModule(
@@ -55,7 +60,8 @@ class NoThirdPartyAssetsTest {
         val (name, value) = attribute.destructured
         if (!isAbsolute(value)) continue
         val allowed = element == "a" && name == "href" &&
-          (value == "https://www.openstreetmap.org/copyright" || (admin && "rel=\"noopener noreferrer nofollow\"" in match.value))
+          (value == "https://www.openstreetmap.org/copyright" || (admin && "rel=\"noopener noreferrer nofollow\"" in match.value) ||
+            (!admin && "rel=\"noopener noreferrer\"" in match.value))
         assertTrue(allowed, "$path: ${match.value}")
       }
     }
@@ -70,6 +76,22 @@ class NoThirdPartyAssetsTest {
       assertEquals(HttpStatusCode.OK, response.status, path)
       assertSelfContained(path, response.bodyAsText(), admin = false)
     }
+
+    // The lookup and confirm pages, every outcome that renders a body.
+    t.placeSource.places = listOf(
+      OsmPlace("node/1", "Hiltl", null, "zq7tag@hiltl.ch", street = "Sihlstrasse 28", place = "Zürich"),
+      OsmPlace("node/2", "Linked Place", "https://restaurant.example/", null, place = "Zürich"),
+    )
+    val bodies = linkedMapOf<String, String>()
+    bodies["matches"] = lookup(name = "Hiltl").bodyAsText()
+    bodies["not-found-with-website"] = lookup(name = "Linked Place").bodyAsText()
+    bodies["not-found"] = lookup(name = "Nirgendwo").bodyAsText()
+    bodies["invalid"] = lookup(name = "").bodyAsText()
+    bodies["forbidden"] = lookup(headers = mapOf("Origin" to "https://evil.ch")).bodyAsText()
+    bodies["queued"] = confirm(assertNotNull(lookupIdIn(bodies.getValue("matches"))), "0").bodyAsText()
+    bodies["expired"] = confirm("nope").bodyAsText()
+    for ((name, body) in bodies) assertSelfContained("lookup page $name", body, admin = false)
+    assertTrue("href=\"https://restaurant.example/\"" in bodies.getValue("not-found-with-website"))
 
     val jar = CookieJar()
     client.getWith(jar, "/admin/login")

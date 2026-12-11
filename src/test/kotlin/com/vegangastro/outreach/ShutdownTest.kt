@@ -80,7 +80,7 @@ class ShutdownTest {
     testApplication {
       application {
         monitor.subscribe(ApplicationStopping) { stopping.countDown() } // runs before module's handler
-        module(testConfig(), mailer, Database.open(path), clock, startWorker = true)
+        module(testConfig(), mailer, Database.open(path), clock, startWorker = true, safeHttp = null)
       }
       startApplication()
       assertTrue(entered.await(10, TimeUnit.SECONDS))
@@ -101,7 +101,7 @@ class ShutdownTest {
       release.await()
     }
     testApplication {
-      application { module(testConfig("SHUTDOWN_WAIT_SECONDS" to "1"), mailer, Database.open(path), clock) }
+      application { module(testConfig("SHUTDOWN_WAIT_SECONDS" to "1"), mailer, Database.open(path), clock, safeHttp = null) }
       startApplication()
       assertTrue(entered.await(10, TimeUnit.SECONDS))
     }
@@ -112,7 +112,7 @@ class ShutdownTest {
 
     val nextMailer = FakeMailer()
     testApplication {
-      application { module(testConfig(), nextMailer, Database.open(path), clock, startWorker = false) }
+      application { module(testConfig(), nextMailer, Database.open(path), clock, startWorker = false, safeHttp = null) }
       startApplication()
     }
     assertEquals("failed" to "interrupted", statusOf("info@a.ch"))

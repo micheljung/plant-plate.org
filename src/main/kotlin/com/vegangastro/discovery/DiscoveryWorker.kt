@@ -86,7 +86,7 @@ class DiscoveryWorker(
     val toScrape = mutableListOf<Pair<Long, String>>()
     for (raw in places) {
       val place = sanitize(raw)
-      val address = osmAddress(raw.email)
+      val address = osmTagAddress(raw.email, config.extraJunkDomains)
       val website = place.website
       val settled = address != null || website == null
       val id = repo.insertCandidate(
@@ -114,12 +114,6 @@ class DiscoveryWorker(
     }
   }
 
-  /** The first valid address of an OSM e-mail tag (which may list several). */
-  private fun osmAddress(tag: String?): String? =
-    tag?.split(';', ',', ' ')?.firstNotNullOfOrNull {
-      (EmailAddress.normalize(it, config.extraJunkDomains) as? AddressCheck.Valid)?.address
-    }
-
   companion object {
     private val log = LoggerFactory.getLogger(DiscoveryWorker::class.java)
     private const val SCRAPE_PARALLELISM = 4
@@ -127,17 +121,24 @@ class DiscoveryWorker(
     private const val MAX_WEBSITE_LENGTH = 500
 
     /**
-     * OSM data is untrusted: the name is stored as plain text without control characters and cut to
-     * length; the website is kept only as an http(s) URL (a bare host gets `http://`).
+     * OSM data is untrusted: the name (and the street and city) is kept as plain text without control
+     * characters and cut to length; the website is kept only as an http(s) URL (a bare host gets `http://`).
      */
     internal fun sanitize(place: OsmPlace): OsmPlace {
-      val name = place.name?.filterNot { it.isISOControl() }?.trim()?.take(MAX_NAME_LENGTH)?.takeIf { it.isNotEmpty() }
+      fun text(s: String?) = s?.filterNot { it.isISOControl() }?.trim()?.take(MAX_NAME_LENGTH)?.takeIf { it.isNotEmpty() }
+      val name = text(place.name)
       val website = place.website?.trim()?.takeIf { it.length <= MAX_WEBSITE_LENGTH }
         ?.let { if ("://" in it) it else "http://$it" }
         ?.toHttpUrlOrNull()
         ?.toString()
         ?.takeIf { it.length <= MAX_WEBSITE_LENGTH }
-      return place.copy(name = name, website = website)
+      return place.copy(name = name, website = website, street = text(place.street), place = text(place.place))
     }
   }
 }
+
+/** The first valid address of an OSM e-mail tag (which may list several), normalised and junk-filtered. */
+internal fun osmTagAddress(tag: String?, extraJunkDomains: Set<String>): String? =
+  tag?.split(';', ',', ' ')?.firstNotNullOfOrNull {
+    (EmailAddress.normalize(it, extraJunkDomains) as? AddressCheck.Valid)?.address
+  }

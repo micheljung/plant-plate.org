@@ -1,12 +1,15 @@
 package com.vegangastro.plugins
 
+import com.vegangastro.discovery.OsmPlace
 import com.vegangastro.support.CookieJar
 import com.vegangastro.support.TestModule
 import com.vegangastro.support.csrfOf
 import com.vegangastro.support.getWith
 import com.vegangastro.support.install
 import com.vegangastro.support.postWith
-import com.vegangastro.support.submit
+import com.vegangastro.support.confirm
+import com.vegangastro.support.lookup
+import com.vegangastro.support.lookupIdIn
 import io.ktor.client.*
 import io.ktor.client.request.*
 import io.ktor.client.statement.*
@@ -16,6 +19,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -28,7 +32,17 @@ class UiLanguageTest {
   private val modules = mutableListOf<TestModule>()
 
   private fun module(vararg overrides: Pair<String, String>): TestModule =
-    TestModule("RATE_LIMIT_PER_HOUR" to "100", *overrides).also { modules += it }
+    TestModule(
+      "RATE_LIMIT_PER_HOUR" to "100",
+      "LOOKUP_RATE_LIMIT_PER_HOUR" to "100",
+      "LOOKUP_NET_RATE_LIMIT_PER_HOUR" to "100",
+      *overrides,
+    ).also { modules += it }
+
+  /** Makes the lookup find one place whose OSM tag address is [address]. */
+  private fun TestModule.finds(address: String) {
+    placeSource.places = listOf(OsmPlace("node/1", "Hiltl", null, address, street = "Sihlstrasse 28", place = "Zürich"))
+  }
 
   @AfterTest
   fun tearDown() = modules.forEach { it.close() }
@@ -114,18 +128,27 @@ class UiLanguageTest {
           Triple("header", "", mapOf(HttpHeaders.AcceptLanguage to "$lang-CH")),
         )) {
           suspend fun get(path: String) = client.get(path + query) { headers.forEach { (k, v) -> header(k, v) } }
-          suspend fun post(address: String, extra: Map<String, String> = emptyMap()) =
-            submit(address, headers = headers + extra, path = "/submit$query")
+          suspend fun search(extra: Map<String, String> = emptyMap(), name: String? = "Hiltl") =
+            lookup(name = name, headers = headers + extra, path = "/lookup$query")
+          suspend fun confirmIn(id: String?, extra: Map<String, String> = emptyMap()) =
+            confirm(id, headers = headers + extra, path = "/confirm$query")
           val id = "$how $lang"
           for (path in listOf("/", "/impressum", "/privacy")) assertOnly(lang, get(path), "$id $path")
-          val queued = post("$lang-$how@restaurant.ch")
+          t.finds("$lang-$how@restaurant.ch")
+          val matches = search()
+          assertOnly(lang, matches, "$id matches")
+          val lookupId = assertNotNull(lookupIdIn(matches.bodyAsText()))
+          val queued = confirmIn(lookupId)
           assertTrue(QUEUED_PAGES.getValue(lang) in queued.bodyAsText(), "$id queued")
           assertOnly(lang, queued, "$id queued")
-          assertOnly(lang, post("$lang-$how@restaurant.ch"), "$id already contacted")
-          assertOnly(lang, post("not-an-address").also { assertEquals(HttpStatusCode.BadRequest, it.status) }, "$id invalid")
-          val forbidden = post("x@restaurant.ch", mapOf(HttpHeaders.Origin to "https://evil.ch"))
+          assertOnly(lang, confirmIn(lookupId).also { assertEquals(HttpStatusCode.BadRequest, it.status) }, "$id expired")
+          val again = assertNotNull(lookupIdIn(search().bodyAsText()))
+          assertOnly(lang, confirmIn(again), "$id already contacted")
+          assertOnly(lang, search(name = null).also { assertEquals(HttpStatusCode.BadRequest, it.status) }, "$id invalid")
+          val forbidden = search(mapOf(HttpHeaders.Origin to "https://evil.ch"))
           assertEquals(HttpStatusCode.Forbidden, forbidden.status)
           assertOnly(lang, forbidden, "$id forbidden")
+          assertOnly(lang, confirmIn(again, mapOf(HttpHeaders.Origin to "https://evil.ch")), "$id confirm forbidden")
         }
       }
     }
@@ -136,26 +159,39 @@ class UiLanguageTest {
     val t = module("DAILY_QUEUE_CAP" to "1")
     testApplication {
       install(t)
-      submit("a@restaurant.ch")
+      t.finds("a@restaurant.ch")
+      val id = assertNotNull(lookupIdIn(lookup().bodyAsText()))
+      t.finds("b@restaurant.ch")
+      val others = listOf("de", "en").associateWith { assertNotNull(lookupIdIn(lookup().bodyAsText())) }
+      confirm(id)
       for (lang in listOf("de", "en")) {
-        val full = submit("b@restaurant.ch", path = "/submit?lang=$lang")
-        assertEquals(HttpStatusCode.ServiceUnavailable, full.status)
-        assertOnly(lang, full, "queue full $lang")
+        val atLookup = lookup(path = "/lookup?lang=$lang")
+        assertEquals(HttpStatusCode.ServiceUnavailable, atLookup.status)
+        assertOnly(lang, atLookup, "queue full at lookup $lang")
+      }
+      for (lang in listOf("de", "en")) {
+        val atConfirm = confirm(others.getValue(lang), path = "/confirm?lang=$lang")
+        assertEquals(HttpStatusCode.ServiceUnavailable, atConfirm.status)
+        assertOnly(lang, atConfirm, "queue full at confirm $lang")
       }
     }
   }
 
   @Test
   fun errorPagesFromStatusPagesFollowTheLanguage() {
-    val limited = module("RATE_LIMIT_PER_HOUR" to "1")
+    val limited = module("RATE_LIMIT_PER_HOUR" to "1", "LOOKUP_RATE_LIMIT_PER_HOUR" to "1")
     testApplication {
       install(limited)
-      submit("a@restaurant.ch", website = "bot")
-      val tooMany = submit("a@restaurant.ch", website = "bot", path = "/submit?lang=de")
+      confirm(null, website = "bot")
+      val tooMany = confirm(null, website = "bot", path = "/confirm?lang=de")
       assertEquals(HttpStatusCode.TooManyRequests, tooMany.status)
       assertOnly("de", tooMany, "429 de")
-      val tooManyEn = submit("a@restaurant.ch", website = "bot")
+      val tooManyEn = confirm(null, website = "bot")
       assertOnly("en", tooManyEn, "429 en")
+      lookup(website = "bot")
+      val lookupTooMany = lookup(website = "bot", path = "/lookup?lang=de")
+      assertEquals(HttpStatusCode.TooManyRequests, lookupTooMany.status)
+      assertOnly("de", lookupTooMany, "lookup 429 de")
     }
     val closed = module()
     testApplication {
@@ -181,8 +217,11 @@ class UiLanguageTest {
       assertEquals(mapOf("de" to "?lang=de", "en" to "?lang=en"), switchHrefs(privacy))
       assertEquals("de", activeLang(privacy))
       assertTrue(Regex("<a href=\"\\?lang=de\"[^>]*lang=\"de\"[^>]*>DE</a>").containsMatchIn(nav(privacy)))
-      // A POST result switches on the landing page (GET /submit does not exist).
-      val queued = submit("a@restaurant.ch", path = "/submit?lang=de").bodyAsText()
+      // A POST result switches on the landing page (GET /lookup and /confirm do not exist).
+      t.finds("a@restaurant.ch")
+      val matches = lookup(path = "/lookup?lang=de").bodyAsText()
+      assertEquals(mapOf("de" to "/?lang=de", "en" to "/?lang=en"), switchHrefs(matches))
+      val queued = confirm(assertNotNull(lookupIdIn(matches)), path = "/confirm?lang=de").bodyAsText()
       assertEquals(mapOf("de" to "/?lang=de", "en" to "/?lang=en"), switchHrefs(queued))
       for (path in switchHrefs(landing).values + switchHrefs(queued).values) {
         assertEquals(HttpStatusCode.OK, client.get(if (path.startsWith("?")) "/$path" else path).status, path)
@@ -196,21 +235,27 @@ class UiLanguageTest {
     testApplication {
       install(t)
       val explicit = client.get("/?lang=de").bodyAsText()
-      assertTrue("action=\"/submit?lang=de\"" in explicit)
+      assertTrue("action=\"/lookup?lang=de\"" in explicit)
       assertTrue("<a href=\"/?lang=de\" class=\"navbar-brand\"" in explicit)
       assertTrue("href=\"/impressum?lang=de\"" in explicit && "href=\"/privacy?lang=de\"" in explicit)
       assertTrue("<option value=\"de\" selected=\"selected\">Deutsch</option>" in explicit, "mail language preselected")
       assertTrue("Die E-Mail auf Englisch anzeigen" in explicit && "Eine Idee für Ihre Speisekarte" in text(explicit))
 
-      val result = submit("a@restaurant.ch", "en", path = "/submit?lang=de").bodyAsText()
+      t.finds("a@restaurant.ch")
+      val explicitMatches = lookup(language = "en", path = "/lookup?lang=de").bodyAsText()
+      assertTrue("action=\"/confirm?lang=de\"" in explicitMatches)
+      val result = confirm(assertNotNull(lookupIdIn(explicitMatches)), path = "/confirm?lang=de").bodyAsText()
       assertTrue("Die Anfrage ist vorgemerkt" in result && "href=\"/?lang=de\"" in result)
       assertEquals("en", t.repo.findByAddress("a@restaurant.ch")!!.language, "UI and mail language are independent")
 
       val header = client.get("/") { header(HttpHeaders.AcceptLanguage, "de") }.bodyAsText()
       assertTrue("<html lang=\"de\">" in header)
-      assertTrue("action=\"/submit\"" in header && "<a href=\"/\" class=\"navbar-brand\"" in header)
+      assertTrue("action=\"/lookup\"" in header && "<a href=\"/\" class=\"navbar-brand\"" in header)
       assertTrue("href=\"/impressum\"" in header && "href=\"/privacy\"" in header)
-      val headerResult = submit("b@restaurant.ch", headers = mapOf(HttpHeaders.AcceptLanguage to "de")).bodyAsText()
+      t.finds("b@restaurant.ch")
+      val headerMatches = lookup(headers = mapOf(HttpHeaders.AcceptLanguage to "de")).bodyAsText()
+      assertTrue("action=\"/confirm\"" in headerMatches)
+      val headerResult = confirm(assertNotNull(lookupIdIn(headerMatches)), headers = mapOf(HttpHeaders.AcceptLanguage to "de")).bodyAsText()
       assertTrue("Die Anfrage ist vorgemerkt" in headerResult && "<a href=\"/\" class=\"btn" in headerResult)
     }
   }

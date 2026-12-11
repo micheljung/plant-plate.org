@@ -10,17 +10,19 @@ import com.vegangastro.discovery.OsmPlace
 import com.vegangastro.discovery.ScrapeResult
 import com.vegangastro.mail.FailureKind
 import com.vegangastro.outreach.OutreachWorker
+import com.vegangastro.outreach.SubmitResult
 import com.vegangastro.outreach.template.Placeholder
 import com.vegangastro.outreach.template.TemplateRenderer
 import com.vegangastro.support.CookieJar
 import com.vegangastro.support.FakeOidcProvider
-import com.vegangastro.support.QUEUED_TEXT
+import com.vegangastro.support.confirm
 import com.vegangastro.support.TestModule
 import com.vegangastro.support.csrfOf
 import com.vegangastro.support.getWith
 import com.vegangastro.support.install
 import com.vegangastro.support.postWith
-import com.vegangastro.support.submit
+import com.vegangastro.support.lookup
+import com.vegangastro.support.lookupIdIn
 import io.ktor.client.request.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
@@ -29,6 +31,7 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.slf4j.LoggerFactory
 import java.io.IOException
+import kotlinx.coroutines.awaitCancellation
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -67,8 +70,7 @@ class PrivacyLogTest {
     // One distinct domain per row, so the policy streak spans enough domains to trip the breaker.
     val addresses = listOf("alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta").map { "info@$it-restaurant.ch" }
     for (a in addresses) {
-      val response = submit(a, headers = mapOf("X-Forwarded-For" to ip))
-      assertTrue(QUEUED_TEXT in response.bodyAsText())
+      assertEquals(SubmitResult.Queued, t.repo.submit(a, "de"))
     }
     val tokens = addresses.map { assertNotNull(t.repo.findByAddress(it)).upload_token }
     val pixelTokens = addresses.map { assertNotNull(assertNotNull(t.repo.findByAddress(it)).pixel_token) }
@@ -174,7 +176,6 @@ class PrivacyLogTest {
         install(m)
         val client = createClient { followRedirects = false }
         val jar = CookieJar()
-        val forwarded = mapOf("X-Forwarded-For" to ip)
         client.getWith(jar, "/admin/login")
         val begun = m.oidc.begun.last()
         client.getWith(jar, "/admin/callback?code=the-code&state=${begun.state}")
@@ -202,7 +203,7 @@ class PrivacyLogTest {
         for (row in approved) {
           assertEquals(HttpStatusCode.OK, client.get("/o/${row.pixel_token}.gif") { header("X-Forwarded-For", ip) }.status)
         }
-        assertEquals(HttpStatusCode.OK, submit("visitor@sonnenblume.ch", headers = forwarded).status)
+        assertEquals(SubmitResult.Queued, m.repo.submit("visitor@sonnenblume.ch", "de"))
 
         assertTrue(logs.list.any { "admin logged in" in it.formattedMessage }, "login logged")
         val secrets = buildList {
@@ -220,6 +221,67 @@ class PrivacyLogTest {
         assertNoneLogged(secrets)
       }
     }
+  }
+
+  /**
+   * The name lookup with fakes: a place with an OSM e-mail tag, one whose website yields
+   * `zq7kontakt@foo.ch` and one whose scrape fails. Lookup, confirm, a second confirm, a malformed
+   * confirm, a lookup timeout, a busy Overpass lock and a paused lookup: no address, local part, query,
+   * candidate name, website, host or lookup id appears in any log event or in `/metrics-micrometer`.
+   */
+  @Test
+  fun noLookupDataInAnyLogEventOrMetric() {
+    val roomy = arrayOf(
+      "RATE_LIMIT_PER_HOUR" to "100",
+      "LOOKUP_RATE_LIMIT_PER_HOUR" to "100",
+      "LOOKUP_NET_RATE_LIMIT_PER_HOUR" to "100",
+      "LOOKUP_TIMEOUT_SECONDS" to "2",
+      "LOOKUP_LOCK_WAIT_SECONDS" to "1",
+    )
+    val secrets = mutableListOf(
+      "zq7kontakt@foo.ch", "zq7kontakt", "zq7tag@hiltl-tag.ch", "zq7tag", "Hiltl", "Zürich",
+      "Hiltl Tag", "Hiltl Bar", "https://foo.ch", "foo.ch", "https://bar.ch", "bar.ch", "hiltl-tag.ch",
+    )
+    val metrics = StringBuilder()
+    TestModule(*roomy).use { m ->
+      m.placeSource.places = listOf(
+        OsmPlace("node/1", "Hiltl", "https://foo.ch", null, street = "Sihlstrasse 28", place = "Zürich"),
+        OsmPlace("node/2", "Hiltl Tag", null, "zq7tag@hiltl-tag.ch", place = "Zürich"),
+        OsmPlace("node/3", "Hiltl Bar", "https://bar.ch", null, place = "Zürich"),
+      )
+      m.scraper.behaviour = { url ->
+        if ("bar.ch" in url) throw IOException("scrape of $url failed")
+        m.scraper.results[url] ?: ScrapeResult(null, null)
+      }
+      m.scraper.results["https://foo.ch/"] = ScrapeResult("zq7kontakt@foo.ch", "de")
+      testApplication {
+        install(m)
+        val found = lookup()
+        assertEquals(HttpStatusCode.OK, found.status)
+        val id = assertNotNull(lookupIdIn(found.bodyAsText()))
+        secrets += id
+        assertEquals(HttpStatusCode.OK, confirm(id, "0").status)
+        assertEquals(HttpStatusCode.BadRequest, confirm(id, "0").status)
+        assertEquals(HttpStatusCode.BadRequest, confirm("malformed-id").status)
+        assertEquals(HttpStatusCode.BadRequest, confirm(id.take(5), "x").status)
+        m.placeSource.then { awaitCancellation() }
+        assertEquals(HttpStatusCode.ServiceUnavailable, lookup().status) // timeout
+        m.placeSource.lockHeld = true
+        assertEquals(HttpStatusCode.ServiceUnavailable, lookup().status) // lock busy
+        metrics.append(client.get("/metrics-micrometer").bodyAsText())
+      }
+    }
+    TestModule(*roomy, "LOOKUP_GLOBAL_PER_HOUR" to "0").use { m ->
+      testApplication {
+        install(m)
+        assertEquals(HttpStatusCode.ServiceUnavailable, lookup().status) // paused
+        metrics.append(client.get("/metrics-micrometer").bodyAsText())
+      }
+    }
+    assertTrue("lookup_total" in metrics, "outcome counters exist")
+    for (secret in secrets) assertTrue(secret !in metrics, "metrics leak a secret")
+    assertTrue(logs.list.any { "lookup unavailable" in it.formattedMessage }, "timeout logged")
+    assertNoneLogged(secrets)
   }
 
   private fun assertNoneLogged(secrets: List<String>) {

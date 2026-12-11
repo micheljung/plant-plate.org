@@ -14,10 +14,13 @@ import io.ktor.server.plugins.statuspages.*
 import kotlin.time.Duration.Companion.hours
 
 val SubmitRateLimit = RateLimitName("submit")
+val LookupRateLimit = RateLimitName("lookup")
+val LookupNetRateLimit = RateLimitName("lookup-net")
 
 /**
- * Per-client rate limit for `POST /submit` (routes opt in via `rateLimit(SubmitRateLimit)`).
- * The client's address lives only in the limiter's in-memory buckets: never in the DB, logs or
+ * Per-client rate limits: [SubmitRateLimit] for `POST /confirm`, and for `POST /lookup`
+ * [LookupRateLimit] per client ([clientKey]) outside [LookupNetRateLimit] per network ([networkKey]).
+ * The client's address lives only in the limiters' in-memory buckets: never in the DB, logs or
  * metrics. Forwarded headers are trusted only with `TRUST_FORWARDED_HEADERS=true`, and then only
  * the entry added by the outermost of `TRUSTED_PROXY_COUNT` proxies is used.
  */
@@ -29,6 +32,14 @@ fun Application.configureRateLimiting(config: AppConfig) {
     register(SubmitRateLimit) {
       rateLimiter(limit = config.rateLimitPerHour, refillPeriod = 1.hours)
       requestKey { call -> clientKey(call.request.origin.remoteAddress) }
+    }
+    register(LookupRateLimit) {
+      rateLimiter(limit = config.lookupRateLimitPerHour, refillPeriod = 1.hours)
+      requestKey { call -> clientKey(call.request.origin.remoteAddress) }
+    }
+    register(LookupNetRateLimit) {
+      rateLimiter(limit = config.lookupNetRateLimitPerHour, refillPeriod = 1.hours)
+      requestKey { call -> networkKey(call.request.origin.remoteAddress) }
     }
   }
   install(StatusPages) {
@@ -60,6 +71,20 @@ fun clientKey(raw: String): String {
   if (mapped) return (12 until 16).joinToString(".") { v6[it].toString() }
   val groups = (0 until 4).joinToString(":") { Integer.toHexString((v6[2 * it] shl 8) or v6[2 * it + 1]) }
   return "$groups::/64"
+}
+
+/**
+ * The network bucket for a remote address, parsed like [clientKey]: an IPv4 address (also
+ * IPv4-mapped IPv6) becomes its /24, IPv6 its /48. Anything else is returned unchanged.
+ */
+fun networkKey(raw: String): String {
+  val host = stripPort(raw.trim()) ?: return raw
+  parseIpv4(host)?.let { return "${it[0]}.${it[1]}.${it[2]}.0/24" }
+  val v6 = parseIpv6(host) ?: return raw
+  val mapped = (0 until 10).all { v6[it] == 0 } && v6[10] == 0xff && v6[11] == 0xff
+  if (mapped) return "${v6[12]}.${v6[13]}.${v6[14]}.0/24"
+  val groups = (0 until 3).joinToString(":") { Integer.toHexString((v6[2 * it] shl 8) or v6[2 * it + 1]) }
+  return "$groups::/48"
 }
 
 /** `[v6]` or `[v6]:port` -> `v6`; `a.b.c.d:port` -> `a.b.c.d`; null when brackets are malformed. */

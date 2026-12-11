@@ -56,6 +56,11 @@ class AppConfigTest {
     assertEquals(0, config.adminQueueReserve)
     assertEquals("https://overpass-api.de/api/interpreter", config.overpassUrl)
     assertEquals(300, config.discoveryMaxPlaces)
+    assertEquals(10, config.lookupRateLimitPerHour)
+    assertEquals(30, config.lookupNetRateLimitPerHour)
+    assertEquals(120, config.lookupGlobalPerHour)
+    assertEquals(Duration.ofSeconds(25), config.lookupTimeout)
+    assertEquals(Duration.ofSeconds(2), config.lookupLockWait)
   }
 
   private val oidcEnv = mapOf(
@@ -162,6 +167,61 @@ class AppConfigTest {
       )
     }
     assertEquals(listOf("DISCOVERY_MAX_PLACES must be an integer >= 1"), problemsOf(validEnv + ("DISCOVERY_MAX_PLACES" to "0")))
+  }
+
+  @Test
+  fun lookupLimitsAreReadAndValidated() {
+    val config = AppConfig.fromEnv(
+      validEnv + mapOf(
+        "LOOKUP_RATE_LIMIT_PER_HOUR" to "3",
+        "LOOKUP_NET_RATE_LIMIT_PER_HOUR" to "7",
+        "LOOKUP_GLOBAL_PER_HOUR" to "40",
+        "LOOKUP_TIMEOUT_SECONDS" to "12",
+        "LOOKUP_LOCK_WAIT_SECONDS" to "5",
+      ),
+    )
+    assertEquals(3, config.lookupRateLimitPerHour)
+    assertEquals(7, config.lookupNetRateLimitPerHour)
+    assertEquals(40, config.lookupGlobalPerHour)
+    assertEquals(Duration.ofSeconds(12), config.lookupTimeout)
+    assertEquals(Duration.ofSeconds(5), config.lookupLockWait)
+    for (name in listOf("LOOKUP_RATE_LIMIT_PER_HOUR", "LOOKUP_NET_RATE_LIMIT_PER_HOUR", "LOOKUP_TIMEOUT_SECONDS")) {
+      for (bad in listOf("0", "-1", "x")) {
+        assertEquals(listOf("$name must be an integer >= 1"), problemsOf(validEnv + (name to bad)), "$name=$bad")
+      }
+    }
+    for (bad in listOf("0", "-1", "x")) {
+      assertEquals(
+        listOf("LOOKUP_LOCK_WAIT_SECONDS must be an integer >= 1"),
+        problemsOf(validEnv + ("LOOKUP_LOCK_WAIT_SECONDS" to bad)),
+        bad,
+      )
+    }
+  }
+
+  @Test
+  fun aGlobalLookupBudgetOfZeroPausesAndANegativeOneIsRejected() {
+    assertEquals(0, AppConfig.fromEnv(validEnv + ("LOOKUP_GLOBAL_PER_HOUR" to "0")).lookupGlobalPerHour)
+    for (bad in listOf("-1", "x")) {
+      assertEquals(listOf("LOOKUP_GLOBAL_PER_HOUR must be an integer >= 0"), problemsOf(validEnv + ("LOOKUP_GLOBAL_PER_HOUR" to bad)), bad)
+    }
+  }
+
+  @Test
+  fun theLookupLockWaitMustBeBelowTheTimeout() {
+    for ((wait, timeout) in listOf("25" to "25", "30" to "25", "3" to "2")) {
+      assertEquals(
+        listOf("LOOKUP_LOCK_WAIT_SECONDS must be less than LOOKUP_TIMEOUT_SECONDS"),
+        problemsOf(validEnv + mapOf("LOOKUP_LOCK_WAIT_SECONDS" to wait, "LOOKUP_TIMEOUT_SECONDS" to timeout)),
+        "$wait/$timeout",
+      )
+    }
+    assertEquals(Duration.ofSeconds(1), AppConfig.fromEnv(validEnv + mapOf("LOOKUP_LOCK_WAIT_SECONDS" to "1", "LOOKUP_TIMEOUT_SECONDS" to "2")).lookupLockWait)
+  }
+
+  @Test
+  fun thereIsNoNameLookupFlag() {
+    assertTrue(AppConfig::class.java.declaredFields.none { it.name.contains("Enabled") && it.name.contains("ookup") })
   }
 
   @Test

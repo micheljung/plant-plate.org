@@ -1,13 +1,18 @@
 package com.vegangastro.plugins
 
+import com.vegangastro.discovery.DiscoveryException
+import com.vegangastro.discovery.OsmPlace
 import com.vegangastro.support.TestModule
 import com.vegangastro.support.install
-import com.vegangastro.support.submit
+import com.vegangastro.support.confirm
+import com.vegangastro.support.lookup
+import com.vegangastro.support.lookupIdIn
 import io.ktor.client.request.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
 import io.ktor.server.testing.*
 import kotlin.test.Test
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -21,7 +26,8 @@ class VisitorCookieTest {
   )
 
   private fun assertNoCookies(vararg env: Pair<String, String>) {
-    TestModule("RATE_LIMIT_PER_HOUR" to "100", "READ_RECEIPT_ENABLED" to "true", *env).use { t ->
+    TestModule("RATE_LIMIT_PER_HOUR" to "100", "LOOKUP_RATE_LIMIT_PER_HOUR" to "100", "LOOKUP_NET_RATE_LIMIT_PER_HOUR" to "100", "READ_RECEIPT_ENABLED" to "true", *env).use { t ->
+      t.placeSource.places = listOf(OsmPlace("node/1", "Hiltl", null, "zq7tag@hiltl.ch", place = "Zürich"))
       testApplication {
         install(t)
         val client = createClient { followRedirects = false }
@@ -32,13 +38,31 @@ class VisitorCookieTest {
         // Choosing a language, by query or header, sets no cookie either.
         for (path in listOf("/?lang=de", "/?lang=en", "/privacy?lang=de", "/impressum?lang=fr")) responses += client.get(path)
         responses += client.get("/") { header(HttpHeaders.AcceptLanguage, "de-CH, de;q=0.9") }
-        responses += submit("info@sternen.ch", headers = mapOf(HttpHeaders.AcceptLanguage to "de"))
-        responses += submit("info@roessli.ch")
-        responses += submit("info@roessli.ch")
-        responses += submit("not-an-address")
-        responses += submit("info@baeren.ch", website = "bot")
-        responses += submit("info@loewen.ch", headers = mapOf("Origin" to "https://evil.example"))
-        val pixel = t.repo.findByAddress("info@roessli.ch")!!.pixel_token!!
+        // Every lookup outcome.
+        responses += lookup(headers = mapOf(HttpHeaders.AcceptLanguage to "de"))
+        responses += lookup(name = "Nirgendwo")
+        responses += lookup(name = "")
+        responses += lookup(website = "bot")
+        responses += lookup(headers = mapOf("Origin" to "https://evil.example"))
+        t.placeSource.lockHeld = true
+        responses += lookup() // lock busy: 503
+        t.placeSource.lockHeld = false
+        t.placeSource.then { throw DiscoveryException("down") }
+        responses += lookup() // unavailable: 503
+        // Every confirm outcome.
+        val matches = lookup()
+        responses += matches
+        val id = assertNotNull(lookupIdIn(matches.bodyAsText()))
+        responses += confirm(id, "9") // out of range: expired, spends the id
+        responses += confirm(id) // spent
+        val again = assertNotNull(lookupIdIn(lookup().also { responses += it }.bodyAsText()))
+        responses += confirm(again, "0") // queued
+        val last = assertNotNull(lookupIdIn(lookup().also { responses += it }.bodyAsText()))
+        responses += confirm(last, "0") // already contacted
+        responses += confirm("nope")
+        responses += confirm("nope", website = "bot")
+        responses += confirm("nope", headers = mapOf("Origin" to "https://evil.example"))
+        val pixel = t.repo.findByAddress("zq7tag@hiltl.ch")!!.pixel_token!!
         responses += client.get("/o/$pixel.gif")
         responses += client.get("/o/${"0".repeat(32)}.gif")
         for (response in responses) {

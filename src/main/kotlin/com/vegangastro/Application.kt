@@ -10,8 +10,11 @@ import com.vegangastro.discovery.DisabledPlaceSource
 import com.vegangastro.discovery.DisabledScraper
 import com.vegangastro.discovery.DiscoveryRepository
 import com.vegangastro.discovery.DiscoveryWorker
+import com.vegangastro.discovery.GlobalBudget
 import com.vegangastro.discovery.HttpWebsiteScraper
+import com.vegangastro.discovery.NameLookup
 import com.vegangastro.discovery.OverpassPlaceSource
+import com.vegangastro.discovery.PendingLookups
 import com.vegangastro.discovery.PlaceSource
 import com.vegangastro.discovery.SafeHttp
 import com.vegangastro.discovery.Scraper
@@ -23,6 +26,7 @@ import com.vegangastro.outreach.RecipientRepository
 import com.vegangastro.plugins.configureAdminReview
 import com.vegangastro.plugins.configureHealth
 import com.vegangastro.plugins.configureLegal
+import com.vegangastro.plugins.configureLookup
 import com.vegangastro.plugins.configureMonitoring
 import com.vegangastro.plugins.configureRateLimiting
 import com.vegangastro.plugins.configureReadReceipt
@@ -32,6 +36,7 @@ import com.vegangastro.plugins.configureTips
 import io.ktor.server.application.*
 import io.ktor.server.engine.*
 import io.ktor.server.netty.*
+import io.micrometer.core.instrument.Gauge
 import io.micrometer.prometheusmetrics.PrometheusConfig
 import io.micrometer.prometheusmetrics.PrometheusMeterRegistry
 import kotlinx.coroutines.CoroutineScope
@@ -67,14 +72,23 @@ fun main() {
 fun defaultMailer(config: AppConfig): Mailer =
   if (config.sendingEnabled) JakartaMailer(config.smtp, config.senderName) else DisabledMailer
 
-/** The outbound HTTP client exists only with admin configured; without it nothing can reach the network. */
-fun defaultSafeHttp(config: AppConfig): SafeHttp? = config.admin?.let { SafeHttp(SafeHttp.userAgent(config.publicBaseUrl)) }
+/**
+ * The outbound HTTP client, built in every configuration: the public name lookup needs it. Tests pass
+ * `safeHttp = null` to `module()` so they never build one.
+ */
+fun defaultSafeHttp(config: AppConfig): SafeHttp = SafeHttp(SafeHttp.userAgent(config.publicBaseUrl))
 
+/** One instance serves both the admin worker and the name lookup, so they share its Overpass lock. */
 fun defaultPlaceSource(config: AppConfig, safeHttp: SafeHttp?): PlaceSource =
   safeHttp?.let { OverpassPlaceSource(it, config.overpassUrl) } ?: DisabledPlaceSource
 
+/** The admin discovery scraper (logs the host of a failed scrape); exists only with admin configured. */
 fun defaultScraper(config: AppConfig, safeHttp: SafeHttp?): Scraper =
-  safeHttp?.let { HttpWebsiteScraper(it, config.extraJunkDomains) } ?: DisabledScraper
+  safeHttp?.takeIf { config.admin != null }?.let { HttpWebsiteScraper(it, config.extraJunkDomains) } ?: DisabledScraper
+
+/** The visitor name lookup's scraper: never logs a host. */
+fun defaultLookupScraper(config: AppConfig, safeHttp: SafeHttp?): Scraper =
+  safeHttp?.let { HttpWebsiteScraper(it, config.extraJunkDomains, logHost = false) } ?: DisabledScraper
 
 /** The OIDC client exists only with admin configured; it contacts the issuer at the first login. */
 fun defaultOidcClient(config: AppConfig): OidcClient? = config.admin?.let { admin ->
@@ -91,6 +105,7 @@ fun Application.module(
   safeHttp: SafeHttp? = defaultSafeHttp(config),
   placeSource: PlaceSource = defaultPlaceSource(config, safeHttp),
   scraper: Scraper = defaultScraper(config, safeHttp),
+  lookupScraper: Scraper = defaultLookupScraper(config, safeHttp),
   oidcClient: OidcClient? = defaultOidcClient(config),
 ) {
   val registry = PrometheusMeterRegistry(PrometheusConfig.DEFAULT)
@@ -105,7 +120,12 @@ fun Application.module(
   if (interruptedJobs > 0) log.warn("marked {} interrupted search job(s) as failed", interruptedJobs)
   configureRateLimiting(config)
   configureRouting()
-  configureTemplating(config, repo)
+  configureTemplating(repo)
+  // The public name lookup, in every configuration; it shares placeSource (and its Overpass lock) with admin discovery.
+  val pendingLookups = PendingLookups(clock)
+  Gauge.builder("lookup.pending", pendingLookups) { it.size.toDouble() }.register(registry)
+  val nameLookup = NameLookup(placeSource, lookupScraper, config, GlobalBudget(config.lookupGlobalPerHour, clock))
+  configureLookup(config, repo, nameLookup, pendingLookups, clock, registry)
   configureHealth(repo)
   configureLegal(config.readReceiptEnabled, adminEnabled = config.admin != null)
   configureTips()
