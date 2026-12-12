@@ -123,7 +123,7 @@ class ConfirmTest {
       val response = confirm(id, headers = headers)
       assertEquals(HttpStatusCode.Forbidden, response.status, headers.toString())
       val body = response.bodyAsText()
-      assertTrue("Forbidden" in body && "href=\"/impressum\"" in body)
+      assertTrue("Not allowed" in body && "href=\"/impressum\"" in body)
       assertTrue("blocked" !in body)
     }
     assertEquals(0, t.rowCount())

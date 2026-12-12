@@ -142,5 +142,5 @@ fun lookupIdIn(body: String): String? =
   Regex("""<input[^>]*name="lookup"[^>]*value="([^"]*)"""").find(body)?.groupValues?.get(1)
 
 /** Result-page texts in the default UI language (English: the test client sends no `Accept-Language`). */
-const val QUEUED_TEXT = "The request is queued and will be sent once."
-const val ALREADY_CONTACTED_TEXT = "This address has already been submitted."
+const val QUEUED_TEXT = "Your request is queued. The e-mail will be sent exactly once."
+const val ALREADY_CONTACTED_TEXT = "A request to this address is already queued or sent."

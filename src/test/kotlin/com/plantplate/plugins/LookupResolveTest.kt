@@ -66,7 +66,7 @@ class LookupResolveTest {
     assertNull(response.headers[HttpHeaders.SetCookie])
     val body = response.bodyAsText()
     assertEquals(1, Regex("""action="/confirm"""").findAll(body).count(), body)
-    assertTrue("Is this the one?" in body, body)
+    assertTrue("Is this the right place?" in body, body)
     assertTrue("Hiltl" in body && "Sihlstrasse 28, Zürich" in body, body)
     for (secret in listOf("zq7tag", "@")) assertFalse(secret in body, secret)
     assertEquals(1, t.placeSource.findByIdCalls.get())
@@ -167,7 +167,7 @@ class LookupResolveTest {
         assertEquals(HttpStatusCode.ServiceUnavailable, response.status, label)
         assertEquals("no-store", response.headers[HttpHeaders.CacheControl])
         val body = response.bodyAsText()
-        assertTrue("We could not check this place just now. Please add the town and search again." in body, body)
+        assertTrue("We couldn't look up this place just now. Please enter the town and search again." in body, body)
         assertTrue("value=\"Hiltl\"" in inputTag(body, "name"), label)
         val city = inputTag(body, "city")
         assertTrue("required" in city && "value=" !in city, city)
@@ -225,7 +225,7 @@ class LookupResolveTest {
     install(module())
     val body = client.get("/").bodyAsText()
     assertFalse("data-vg-reveal" in body)
-    assertFalse("We could not check this place" in body)
+    assertFalse("We couldn't look up this place" in body)
     assertTrue(Regex("""<div[^>]*id="vg-place-fields"""").containsMatchIn(body))
   }
 

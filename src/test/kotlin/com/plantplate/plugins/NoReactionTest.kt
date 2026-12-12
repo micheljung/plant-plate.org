@@ -106,9 +106,9 @@ class NoReactionTest {
     t.clock.advance(Duration.ofDays(31))
     val en = client.get("/no-reaction").bodyAsText()
     assertTrue("<h1 class=\"h3 mb-3\">No reply received</h1>" in en, en)
-    assertTrue("Mailed at least 30 days ago." in en)
+    assertTrue("We wrote to these businesses at least 30 days ago and have not heard back yet." in en)
     val de = client.get("/no-reaction?lang=de").bodyAsText()
-    assertTrue("Keine Rückmeldung erhalten" in de && "Vor mindestens 30 Tagen angeschrieben." in de, de)
+    assertTrue("Keine Rückmeldung erhalten" in de && "Diese Betriebe haben wir vor mindestens 30 Tagen angeschrieben und bisher keine Antwort erhalten." in de, de)
     for (body in listOf(en, de)) {
       assertEquals(listOf("Silent Place"), names(body))
       for (secret in listOf("@", "zq8", row.upload_token, assertNotNull(row.pixel_token), "2026-", "2027-", "<time", "sent_at")) {

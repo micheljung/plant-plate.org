@@ -93,7 +93,7 @@ class PickFragmentTest {
   }
 
   private fun assertRetry(body: String) =
-    assertTrue(Regex("""<button type="button" class="btn btn-primary" data-vg-retry="">\s*Search again\s*</button>""").containsMatchIn(body), body)
+    assertTrue(Regex("""<button type="button" class="btn btn-primary" data-vg-retry="">\s*New search\s*</button>""").containsMatchIn(body), body)
 
   // --- POST /lookup ---
 
@@ -102,7 +102,7 @@ class PickFragmentTest {
     val t = module()
     install(t)
     val body = assertFragment(pick())
-    assertTrue("Is this the one?" in body, body)
+    assertTrue("Is this the right place?" in body, body)
     assertTrue("Hiltl" in body && "Sihlstrasse 28, Zürich" in body && "hiltl.ch" in body, body)
     assertEquals(1, Regex("""action="/confirm"""").findAll(body).count(), body)
     assertTrue(Regex("""<select[^>]*name="language"""").containsMatchIn(body), body)
@@ -111,8 +111,7 @@ class PickFragmentTest {
     assertNotNull(lookupIdIn(body))
     assertTrue(Regex("""<input[^>]*name="match"[^>]*value="0"""").containsMatchIn(body), body)
     assertTrue(Regex("""<input[^>]*name="website"""").containsMatchIn(body), "the honeypot")
-    assertTrue(Regex("""<button type="submit" class="btn btn-primary">\s*Submit\s*</button>""").containsMatchIn(body), body)
-    assertFalse("Confirm this one" in body)
+    assertTrue(Regex("""<button type="submit" class="btn btn-primary[^"]*">\s*Send request\s*</button>""").containsMatchIn(body), body)
     assertRetry(body)
   }
 
@@ -132,7 +131,7 @@ class PickFragmentTest {
     install(module())
     val response = pick(path = "/lookup?lang=de")
     val body = assertFragment(response)
-    assertTrue("Ist es dieses?" in body && "Absenden" in body && "Erneut suchen" in body, body)
+    assertTrue("Ist das der richtige Betrieb?" in body && "Anfrage senden" in body && "Neue Suche" in body, body)
     assertTrue("action=\"/confirm?lang=de\"" in body, body)
     assertTrue("<option value=\"de\" selected=\"selected\">" in body, body)
     // ?lang chosen: Accept-Language was not consulted.
@@ -160,7 +159,7 @@ class PickFragmentTest {
         install(t)
         arrange(t)
         val body = assertFragment(pick(), HttpStatusCode.ServiceUnavailable)
-        assertTrue("We could not check this place just now. Please add the town and search again." in body, label)
+        assertTrue("We couldn't look up this place just now. Please enter the town and search again." in body, label)
         assertRetry(body)
         assertFalse("name=\"city\"" in body, "not the landing form: $label")
         assertEquals(0, t.rowCount())
@@ -202,7 +201,7 @@ class PickFragmentTest {
     val t = module()
     install(t)
     val body = assertFragment(pick(headers = fragment + (HttpHeaders.Origin to "https://evil.example")), HttpStatusCode.Forbidden)
-    assertTrue("Forbidden" in body, body)
+    assertTrue("Not allowed" in body, body)
     assertEquals(0, t.placeSource.findByIdCalls.get())
   }
 
@@ -212,7 +211,7 @@ class PickFragmentTest {
     install(t)
     for (site in listOf("cross-site", "same-site", "none")) {
       val body = assertFragment(pick(headers = fragment + ("Sec-Fetch-Site" to site)), HttpStatusCode.Forbidden)
-      assertTrue("Forbidden" in body, site)
+      assertTrue("Not allowed" in body, site)
     }
     assertEquals(0, t.placeSource.findByIdCalls.get())
     assertEquals(HttpStatusCode.OK, pick(headers = fragment + ("Sec-Fetch-Site" to "same-origin")).status)
@@ -226,7 +225,7 @@ class PickFragmentTest {
     install(t)
     t.placeSource.places = listOf(OsmPlace("node/1", "Hiltl", null, "zq7tag@hiltl.ch", street = "Sihlstrasse 28", place = "Zürich"))
     val body = assertFragment(lookup(headers = fragment))
-    assertTrue("Which one is it?" in body && "Confirm this one" in body, body)
+    assertTrue("Which place do you mean?" in body && "Send request" in body, body)
     assertNotNull(lookupIdIn(body))
     assertRetry(body)
   }
@@ -239,7 +238,7 @@ class PickFragmentTest {
     assertEquals(listOf("no-store"), found.headers.getAll(HttpHeaders.CacheControl))
     assertTrue("Accept-Language" in vary(found) && "X-VG-Fragment" in vary(found), vary(found).toString())
     val body = assertFullPage(found)
-    assertTrue("Is this the one?" in body && "Confirm this one" in body && "data-vg-retry" !in body, body)
+    assertTrue("Is this the right place?" in body && "Send request" in body && "data-vg-retry" !in body, body)
     assertTrue(">Back<" in assertFullPage(pick(osm = "R999", headers = emptyMap())).replace(Regex("\\s+"), ""), "the Back link")
     t.placeSource.lockHeld = true
     val fallback = pick(headers = emptyMap())
@@ -252,7 +251,7 @@ class PickFragmentTest {
     install(module())
     val response = pick(headers = fragment + (HttpHeaders.AcceptLanguage to "de"))
     val body = assertFragment(response)
-    assertTrue("Ist es dieses?" in body, body)
+    assertTrue("Ist das der richtige Betrieb?" in body, body)
     assertTrue("Accept-Language" in vary(response) && "X-VG-Fragment" in vary(response), vary(response).toString())
   }
 
@@ -331,7 +330,7 @@ class PickFragmentTest {
     val id = pickedId()
     for (extra in listOf(HttpHeaders.Origin to "https://evil.example", "Sec-Fetch-Site" to "cross-site")) {
       val body = assertFragment(confirm(id, headers = fragment + extra), HttpStatusCode.Forbidden)
-      assertTrue("Forbidden" in body, extra.first)
+      assertTrue("Not allowed" in body, extra.first)
     }
     assertEquals(0, t.rowCount())
     assertTrue(QUEUED_TEXT in assertFragment(confirm(id, headers = fragment)))
@@ -435,7 +434,7 @@ class PickFragmentTest {
     val matches = lookup(name = "Hiltl", headers = emptyMap())
     assertEquals(HttpStatusCode.OK, matches.status)
     val page = assertFullPage(matches)
-    assertTrue("Which one is it?" in page, page)
+    assertTrue("Which place do you mean?" in page, page)
     assertOnlyEscaped(page, "matches page")
   }
 

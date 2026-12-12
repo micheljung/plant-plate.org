@@ -53,7 +53,7 @@ internal fun FlowContent.retryButton(ui: UiLang) {
   p {
     button(type = ButtonType.button, classes = "btn btn-primary") {
       attributes["data-vg-retry"] = ""
-      +ui.t(de = "Erneut suchen", en = "Search again")
+      +ui.t(de = "Neue Suche", en = "New search")
     }
   }
 }

@@ -193,7 +193,7 @@ class LookupTest {
     assertTrue("contact form" in body)
     for (n in 1..3) assertTrue("<a href=\"https://site$n.ch/\" rel=\"noopener noreferrer\">site$n.ch</a>" in body, body)
     assertFalse("site4.ch" in body)
-    assertFalse("did not answer in time" in body)
+    assertFalse("did not respond in time" in body)
     assertNull(lookupIdIn(body))
     assertTrue("lookup_pending 0.0" in metrics())
     assertTrue("lookup_total{outcome=\"not_found\"}" in metrics())
@@ -208,7 +208,7 @@ class LookupTest {
     t.scraper.behaviour = { awaitCancellation() }
     val body = lookup().bodyAsText()
     assertTrue("Nothing found" in body)
-    assertTrue("did not answer in time" in body)
+    assertTrue("did not respond in time" in body)
     assertTrue("href=\"https://foo.ch/\"" in body)
     assertFalse("zq7tag" in body)
   }
@@ -327,9 +327,9 @@ class LookupTest {
     install(t)
     val body = lookup(path = "/lookup?lang=de").bodyAsText()
     assertTrue("action=\"/confirm?lang=de\"" in body, body)
-    assertTrue("Welches ist es?" in body)
+    assertTrue("Welchen Betrieb meinen Sie?" in body)
     val response = confirm(assertNotNull(lookupIdIn(body)), path = "/confirm?lang=de")
-    assertTrue("Die Anfrage ist vorgemerkt" in response.bodyAsText())
+    assertTrue("Ihre Anfrage ist vorgemerkt" in response.bodyAsText())
     assertTrue("action=\"/lookup?lang=de\"" in client.get("/?lang=de").bodyAsText())
   }
 
