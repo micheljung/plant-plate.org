@@ -27,7 +27,10 @@ class MailLanguageTest {
   fun chWithoutHtmlLangIsNull() = assertNull(MailLanguage.recommend(Country.CH, place(postcode = "8001"), null))
 
   @Test
-  fun chWithFrenchHtmlLangIsEnglish() = assertEquals("en", MailLanguage.recommend(Country.CH, place(postcode = "1201"), "fr"))
+  fun chWithFrenchHtmlLangIsNoSignal() = assertNull(MailLanguage.recommend(Country.CH, place(postcode = "1201"), "fr"))
+
+  @Test
+  fun chWithEnglishHtmlLangIsEnglish() = assertEquals("en", MailLanguage.recommend(Country.CH, place(), "en-US"))
 
   @Test
   fun chWithGermanHtmlLangIsGerman() = assertEquals("de", MailLanguage.recommend(Country.CH, place(), "de-ch"))

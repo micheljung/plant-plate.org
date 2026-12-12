@@ -23,7 +23,7 @@ be >= 1 (except `LOOKUP_GLOBAL_PER_HOUR` and `SUGGEST_GLOBAL_PER_HOUR`, which ma
 | `SMTP_PASSWORD` | unset | no | SMTP password (masked in logs). |
 | `SMTP_FROM` | empty | if sending | Envelope and header sender. Bounces go here and are never processed. |
 | `SMTP_SECURITY` | `starttls` | no | `starttls`, `ssl` or `none`. `none` is accepted only for a localhost `SMTP_HOST`. |
-| `RATE_LIMIT_PER_HOUR` | `5` | no | Confirms (`POST /confirm`) per client IP per hour. |
+| `RATE_LIMIT_PER_HOUR` | `5` | no | Confirms (`POST /confirm`) per client IP per hour; picks queued at once on `POST /lookup` (known mail language, positive same-origin evidence) spend a separate budget of the same size. |
 | `LOOKUP_RATE_LIMIT_PER_HOUR` | `10` | no | Name lookups (`POST /lookup`) per client IP per hour. |
 | `LOOKUP_NET_RATE_LIMIT_PER_HOUR` | `30` | no | Name lookups per IPv4 /24 or IPv6 /48 per hour. |
 | `LOOKUP_GLOBAL_PER_HOUR` | `120` | no | Overpass requests per hour for visitor lookups, process-wide. Integer >= 0; `0` pauses the lookup (see Pausing the lookup). |
@@ -201,7 +201,7 @@ version, as usual.
 ## Name lookup
 
 The public form on `/` asks for a business name, city and country (CH or DE); the mail
-language is chosen on the pick result or per matches card. `POST /lookup` searches Overpass by name inside the city, reads the website of places
+language is asked only when neither OSM nor the website reveals one: a picked suggestion with a known language is queued at once (the pick is the confirmation), otherwise the visitor only chooses the language; a matches card carries the language hidden or as a select. `POST /lookup` searches Overpass by name inside the city, reads the website of places
 without a usable OSM e-mail tag, and shows up to 5 matches without their address. An address
 (OSM tag or scraped) counts only on the place's own website domain; an OSM e-mail tag on a foreign
 domain is ignored and the website is read instead. A tag on a place without a website cannot be

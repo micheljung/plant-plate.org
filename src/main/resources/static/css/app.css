@@ -271,39 +271,65 @@ body > footer a:hover {
   color: rgba(255, 255, 255, 0.82) !important;
 }
 
-.vg-counter {
-  text-align: left;
-  display: inline-flex;
+/* The landing stats: three tiles in the hero, the value large, the label below. The list tiles
+   link to their lists and lift slightly on hover. */
+.vg-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+  max-width: 44rem;
+  margin: 2rem auto 0;
+}
+
+.vg-stat {
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 0.6rem;
-  padding: 0.3rem 1rem 0.3rem 0.3rem;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.12);
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  gap: 0.35rem;
+  padding: 1.1rem 0.75rem 1rem;
+  border-radius: var(--bs-border-radius-lg);
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.18);
   color: #fff;
-  font-weight: 600;
-}
-
-.vg-counter .badge {
-  padding: 0.4rem 0.75rem;
-  border-radius: 999px;
-  font-size: 1rem;
-  background: var(--vg-lime) !important;
-  color: var(--vg-green-deep) !important;
-}
-
-/* The catalogue and no-reaction counts link to their lists. */
-.vg-counter a {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.6rem;
-  color: inherit;
   text-decoration: none;
 }
 
-.vg-counter a:hover,
-.vg-counter a:focus-visible {
-  text-decoration: underline;
+.vg-stat-value {
+  font-size: clamp(2.25rem, 1.6rem + 2.4vw, 3.25rem);
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  color: var(--vg-lime);
+}
+
+.vg-stat-label {
+  font-size: 0.92rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: rgba(255, 255, 255, 0.88);
+  text-wrap: balance;
+  hyphens: auto;
+  overflow-wrap: break-word;
+}
+
+.vg-stat-link {
+  transition: background-color 0.15s ease, transform 0.15s ease;
+}
+
+.vg-stat-link .vg-stat-label::after {
+  content: " \2192" / "";
+}
+
+.vg-stat-link:hover,
+.vg-stat-link:focus-visible {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.18);
+  transform: translateY(-2px);
+}
+
+.vg-stat-link:focus-visible {
+  outline: 3px solid var(--vg-lime);
+  outline-offset: 2px;
 }
 
 /* The public lists (/catalogue, /no-reaction): white rows like the other cards, and the empty state. */
@@ -603,11 +629,14 @@ details > summary {
     scroll-behavior: auto;
   }
 
-  .btn-primary {
+  .btn-primary,
+  .vg-stat-link {
     transition: none;
   }
 
-  .btn-primary:hover {
+  .btn-primary:hover,
+  .vg-stat-link:hover,
+  .vg-stat-link:focus-visible {
     transform: none;
   }
 }
@@ -626,8 +655,17 @@ details > summary {
     font-size: 1.05rem;
   }
 
-  .vg-counter {
-    font-size: 0.9rem;
+  .vg-stats {
+    gap: 0.5rem;
+    margin-top: 1.5rem;
+  }
+
+  .vg-stat {
+    padding: 0.85rem 0.4rem 0.75rem;
+  }
+
+  .vg-stat-label {
+    font-size: 0.78rem;
   }
 
   .vg-form {

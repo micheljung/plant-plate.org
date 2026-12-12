@@ -126,34 +126,17 @@ internal fun HTML.landingPage(
         en = "Type a restaurant's name and pick it. We'll look up its contact address and send a single, friendly request.",
       )
     }
-    div(classes = "d-flex flex-wrap justify-content-center gap-2") {
-      span(classes = "vg-counter") {
-        span(classes = "badge text-bg-success") { id = "sent-count"; +counts.sent.toString() }
-        +" "
-        +plural(counts.sent, ui.t(de = "Restaurant angeschrieben", en = "restaurant contacted"), ui.t(de = "Restaurants angeschrieben", en = "restaurants contacted"))
-      }
-      span(classes = "vg-counter") {
-        a(href = ui.href("/catalogue")) {
-          span(classes = "badge text-bg-success") { id = "catalogue-count"; +counts.catalogue.toString() }
-          +" "
-          +plural(
-            counts.catalogue,
-            ui.t(de = "Betrieb im veganen Verzeichnis", en = "business in the vegan directory"),
-            ui.t(de = "Betriebe im veganen Verzeichnis", en = "businesses in the vegan directory"),
-          )
-        }
-      }
-      span(classes = "vg-counter") {
-        a(href = ui.href("/no-reaction")) {
-          span(classes = "badge text-bg-success") { id = "no-reaction-count"; +counts.noReaction.toString() }
-          +" "
-          +plural(
-            counts.noReaction,
-            ui.t(de = "Betrieb ohne Rückmeldung", en = "business without a reply"),
-            ui.t(de = "Betriebe ohne Rückmeldung", en = "businesses without a reply"),
-          )
-        }
-      }
+    // Three stat tiles: the value large, the label below; the list counts link to their lists.
+    div(classes = "vg-stats") {
+      stat(ui, "sent-count", counts.sent, href = null,
+        one = ui.t(de = "Restaurant angeschrieben", en = "restaurant contacted"),
+        many = ui.t(de = "Restaurants angeschrieben", en = "restaurants contacted"))
+      stat(ui, "catalogue-count", counts.catalogue, href = "/catalogue",
+        one = ui.t(de = "Betrieb im veganen Verzeichnis", en = "business in the vegan directory"),
+        many = ui.t(de = "Betriebe im veganen Verzeichnis", en = "businesses in the vegan directory"))
+      stat(ui, "no-reaction-count", counts.noReaction, href = "/no-reaction",
+        one = ui.t(de = "Betrieb ohne Rückmeldung", en = "business without a reply"),
+        many = ui.t(de = "Betriebe ohne Rückmeldung", en = "businesses without a reply"))
     }
   }
   form(action = ui.href("/lookup"), method = FormMethod.post, encType = FormEncType.applicationXWwwFormUrlEncoded, classes = "vg-form vg-narrow card card-body p-4 mb-5") {
@@ -242,9 +225,9 @@ internal fun HTML.landingPage(
   ol(classes = "vg-steps mb-5") {
     role = "list"
     for (step in listOf(
-      ui.t(de = "Namen des Restaurants eingeben und den passenden Treffer wählen", en = "Enter the restaurant's name and pick the right match"),
-      ui.t(de = "Sprache der E-Mail prüfen und die Anfrage senden", en = "Check the language of the e-mail and send the request"),
-      ui.t(de = "Wir schicken dem Restaurant einmalig die E-Mail unten", en = "We send the restaurant the e-mail below, just once"),
+      ui.t(de = "Namen des Restaurants eingeben und den Betrieb auswählen", en = "Type the restaurant's name and pick it"),
+      ui.t(de = "Wir suchen die Kontaktadresse heraus, ohne sie anzuzeigen", en = "We look up its contact address without showing it"),
+      ui.t(de = "Das Restaurant erhält die E-Mail unten, ein einziges Mal", en = "The restaurant gets the e-mail below, just once"),
     )) {
       li { +step }
     }
@@ -301,8 +284,14 @@ internal fun fallbackNotice(ui: UiLang) = ui.t(
   en = "We couldn't look up this place just now. Please enter the town and search again.",
 )
 
-/** [one] for a count of 1, else [many] (German and English agree on this rule). */
-private fun plural(count: Long, one: String, many: String) = if (count == 1L) one else many
+/** One stat tile: [count] (element id [id]) and its label, [one] for 1 else [many]; a link to [href] if given. */
+private fun FlowContent.stat(ui: UiLang, id: String, count: Long, href: String?, one: String, many: String) {
+  val body: FlowContent.() -> Unit = {
+    span(classes = "vg-stat-value") { this.id = id; +count.toString() }
+    span(classes = "vg-stat-label") { +(if (count == 1L) one else many) }
+  }
+  if (href != null) a(href = ui.href(href), classes = "vg-stat vg-stat-link") { body() } else div(classes = "vg-stat") { body() }
+}
 
 internal fun queuedView(ui: UiLang) = StatusView(
   Status.Ok,
