@@ -29,7 +29,7 @@ pages are placeholders. Operations: `docs/RUNBOOK.md` (pre-deploy requirements f
 
 Stack: Ktor 3.5.x, Kotlin 2.4.x, Gradle 9.5.x (wrapper), SQLDelight + SQLite, Angus Mail (SMTP),
 OkHttp (discovery HTTP), Nimbus oauth2-oidc-sdk (admin login), micrometer + Prometheus, logback.
-Requires JDK 21 (set via `kotlin { jvmToolchain(21) }` in `build.gradle.kts`).
+Requires JDK 25 (set via `kotlin { jvmToolchain(25) }` in `build.gradle.kts`).
 
 ## Commands
 
