@@ -1,0 +1,134 @@
+package com.plantplate.plugins
+
+import com.plantplate.outreach.Business
+import com.plantplate.outreach.SubmitResult
+import com.plantplate.outreach.TerminalFailure
+import com.plantplate.support.TestModule
+import com.plantplate.support.install
+import io.ktor.client.request.*
+import io.ktor.client.statement.*
+import io.ktor.http.*
+import io.ktor.server.testing.*
+import java.time.Duration
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+/** AC7, AC8, AC9, AC12 (public side): `GET /no-reaction`. */
+class NoReactionTest {
+  private val t = TestModule()
+
+  @AfterTest
+  fun tearDown() = t.close()
+
+  private fun names(body: String): List<String> =
+    Regex("<div class=\"fw-semibold\">([^<]*)</div>").findAll(body).map { it.groupValues[1] }.toList()
+
+  private fun landingCount(body: String, id: String): Long =
+    assertNotNull(Regex("id=\"$id\">(\\d+)<").find(body), id).groupValues[1].toLong()
+
+  private suspend fun ApplicationTestBuilder.listed(): List<String> {
+    val response = client.get("/no-reaction")
+    assertEquals(HttpStatusCode.OK, response.status)
+    return names(response.bodyAsText())
+  }
+
+  /** A sent business with a submission, left pending or decided as [decision]. */
+  private suspend fun submitted(address: String, name: String, decision: String?) {
+    val row = t.sentBusiness(address, name)
+    assertTrue(t.submissions.submit(row.upload_token, null, null))
+    val id = t.submissions.listPending(100).single { it.name == name }.id
+    when (decision) {
+      "approved" -> assertTrue(t.submissions.approve(id))
+      "rejected" -> assertTrue(t.submissions.reject(id))
+    }
+  }
+
+  /** A named row that failed with [kind] after the claim. */
+  private suspend fun failed(address: String, name: String, kind: TerminalFailure) {
+    assertEquals(SubmitResult.Queued, t.repo.submit(address, "de", business = Business("node/7", name, "Bern", null)))
+    val row = assertNotNull(t.repo.findByAddress(address))
+    t.repo.claim(row.id)
+    t.repo.markFailed(row.id, kind)
+  }
+
+  @Test
+  fun appearsExactlyThirtyDaysAfterSending() = testApplication {
+    install(t)
+    t.sentBusiness("zq8@silent.ch", "Silent Place")
+    assertEquals(emptyList(), listed())
+    t.clock.advance(Duration.ofDays(29))
+    assertEquals(emptyList(), listed(), "+29d")
+    t.clock.advance(Duration.ofDays(1).minusMillis(1))
+    assertEquals(emptyList(), listed(), "+30d-1ms")
+    assertEquals(0, landingCount(client.get("/").bodyAsText(), "no-reaction-count"))
+    t.clock.advance(Duration.ofMillis(1))
+    assertEquals(listOf("Silent Place"), listed(), "+30d")
+    assertEquals(1, landingCount(client.get("/").bodyAsText(), "no-reaction-count"))
+  }
+
+  @Test
+  fun anySubmissionDelistingFailureOrMissingNameKeepsABusinessOff() = testApplication {
+    install(t)
+    t.sentBusiness("zq8a@silent.ch", "Silent Place")
+    submitted("zq8b@pending.ch", "Pending Place", null)
+    submitted("zq8c@approved.ch", "Approved Place", "approved")
+    submitted("zq8d@rejected.ch", "Rejected Place", "rejected")
+    val delisted = t.sentBusiness("zq8e@delisted.ch", "Delisted Place")
+    assertTrue(t.repo.delist(delisted.id))
+    t.sentBusiness("zq8f@legacy.ch", name = null)
+    failed("zq8g@postdata.ch", "Post Data Place", TerminalFailure.PostData)
+    failed("zq8h@exhausted.ch", "Exhausted Place", TerminalFailure.RetryExhausted)
+    // Interrupted: a row left `sending` becomes failed/interrupted.
+    assertEquals(SubmitResult.Queued, t.repo.submit("zq8i@interrupted.ch", "de", business = Business("node/8", "Interrupted Place", null, null)))
+    t.repo.claim(assertNotNull(t.repo.findByAddress("zq8i@interrupted.ch")).id)
+    assertEquals(1, t.repo.failInterrupted())
+    // Queued but never sent.
+    assertEquals(SubmitResult.Queued, t.repo.submit("zq8j@queued.ch", "de", business = Business("node/9", "Queued Place", null, null)))
+
+    t.clock.advance(Duration.ofDays(60))
+    assertEquals(listOf("Silent Place"), listed())
+    val catalogue = names(client.get("/catalogue").bodyAsText())
+    assertEquals(listOf("Approved Place"), catalogue, "a rejected one is in neither list")
+    val landing = client.get("/").bodyAsText()
+    assertEquals(1, landingCount(landing, "no-reaction-count"))
+    assertEquals(1, landingCount(landing, "catalogue-count"))
+    assertEquals(6, landingCount(landing, "sent-count"), "delisted and nameless rows still count as sent")
+  }
+
+  @Test
+  fun neutralWordingNoDatesNoAddresses() = testApplication {
+    install(t)
+    val row = t.sentBusiness("zq8@silent.ch", "Silent Place")
+    t.clock.advance(Duration.ofDays(31))
+    val en = client.get("/no-reaction").bodyAsText()
+    assertTrue("<h1 class=\"h3 mb-3\">No reply received</h1>" in en, en)
+    assertTrue("Mailed at least 30 days ago." in en)
+    val de = client.get("/no-reaction?lang=de").bodyAsText()
+    assertTrue("Keine Rückmeldung erhalten" in de && "Vor mindestens 30 Tagen angeschrieben." in de, de)
+    for (body in listOf(en, de)) {
+      assertEquals(listOf("Silent Place"), names(body))
+      for (secret in listOf("@", "zq8", row.upload_token, assertNotNull(row.pixel_token), "2026-", "2027-", "<time", "sent_at")) {
+        assertFalse(secret in body, secret)
+      }
+      assertTrue("rel=\"nofollow noopener noreferrer\">example.org</a>" in body)
+    }
+    assertTrue("href=\"/impressum\"" in en.substringAfter("id=\"removal\"").substringBefore("</p>"))
+    assertTrue("href=\"/impressum?lang=de\"" in de.substringAfter("id=\"removal\"").substringBefore("</p>"))
+  }
+
+  @Test
+  fun pagesHoldFiftyRowsOrderedByName() = testApplication {
+    install(t)
+    for (i in 51 downTo 1) t.sentBusiness("zq8-$i@b$i.ch", "Place %02d".format(i))
+    t.clock.advance(Duration.ofDays(30))
+    val first = client.get("/no-reaction").bodyAsText()
+    assertEquals((1..50).map { "Place %02d".format(it) }, names(first))
+    assertTrue("href=\"/no-reaction?page=1\"" in first)
+    assertEquals(listOf("Place 51"), names(client.get("/no-reaction?page=1").bodyAsText()))
+    assertEquals(51, landingCount(client.get("/").bodyAsText(), "no-reaction-count"))
+  }
+}

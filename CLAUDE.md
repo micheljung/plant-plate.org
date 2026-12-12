@@ -18,8 +18,14 @@ or when they fail, the name + city + country form works as before. Settings: `SU
 With Pocket ID OIDC configured, an admin area (`/admin`) discovers restaurants through OSM/Overpass
 and an admin reviews the candidates before they are queued. DE/EN tips pages live at `/tips/{de,en}`;
 an opt-in first-open pixel exists (`READ_RECEIPT_ENABLED`, off by default).
-Not built yet: the upload endpoint behind `{{Upload-URL}}`, the public directory, bounce
-processing. Impressum/privacy pages are placeholders. Operations: `docs/RUNBOOK.md`.
+A visitor confirm also stores the business (OSM ref, name, city, website). The mail's `{{Upload-URL}}`
+(`PUBLIC_BASE_URL/upload/<token>`, `Upload.kt`) lets that business confirm vegan options with an optional
+menu link or note; an admin approves or rejects it. Two public lists are always on (`Listings.kt`):
+`/catalogue` (approved; the public directory, `{{Verzeichnis-URL}}` = `PUBLIC_BASE_URL/catalogue`) and
+`/no-reaction` (mailed at least 30 days ago, no submission); `/` shows the sent, catalogue and
+no-reaction counts, and an admin can delist a business (`/admin/listings`). Admin-queued and legacy
+rows have no business data and are never listed. Not built yet: bounce processing. Impressum/privacy
+pages are placeholders. Operations: `docs/RUNBOOK.md` (pre-deploy requirements for the lists).
 
 Stack: Ktor 3.5.x, Kotlin 2.4.x, Gradle 9.5.x (wrapper), SQLDelight + SQLite, Angus Mail (SMTP),
 OkHttp (discovery HTTP), Nimbus oauth2-oidc-sdk (admin login), micrometer + Prometheus, logback.
@@ -55,11 +61,15 @@ reads `AppConfig.fromEnv()` (exits 1 listing all problems), starts embedded Nett
 (cancels the outreach worker and discovery job and waits up to `SHUTDOWN_WAIT_SECONDS` for both, then closes the DB).
 
 - `config/AppConfig.kt` — all environment variables and defaults (table in `docs/RUNBOOK.md`)
-- `db/Database.kt` + `src/main/sqldelight/.../Recipient.sq` — SQLite via SQLDelight. Every
+- `db/Database.kt` + `src/main/sqldelight/.../Recipient.sq` and `Submission.sq` — SQLite via SQLDelight
+  (schema v3: business columns and `delisted_at` appended to `recipient` by ordered ALTERs, plus the
+  `submission` table; `ensureSchema` upgrades v1/v2 files). Every
   operation is a single statement; the app uses no transactions (dedupe and daily queue cap are
   one `INSERT ... SELECT ... ON CONFLICT DO NOTHING`)
-- `outreach/` — `EmailAddress` (normalisation and junk filter), `RecipientRepository`,
-  `OutreachWorker` (retry, daily send cap, transport pause, breaker), `template/`
+- `outreach/` — `EmailAddress` (normalisation and junk filter), `RecipientRepository` (also `Business`,
+  landing counts, the public list queries, `listable(q)` with the recipient domain only, `delist`),
+  `SubmissionRepository` (`findUploadable`, single-statement `submit`, `listPending`, `approve`/`reject`
+  from `pending` only), `OutreachWorker` (retry, daily send cap, transport pause, breaker), `template/`
 - `mail/` — `Mailer` (`JakartaMailer`, `DisabledMailer`), `SmtpFailureClassifier`
 - `discovery/` — `PlaceSource` (`OverpassPlaceSource`), `Scraper` (`WebsiteScraper`), `SafeHttp` +
   `AddressPolicy` (SSRF guard: public addresses only, ports 80/443), `DiscoveryWorker` (one search
@@ -67,7 +77,9 @@ reads `AppConfig.fromEnv()` (exits 1 listing all problems), starts embedded Nett
   The public name lookup: `NameLookup` (Overpass name search, then an own-domain OSM tag or scraped address,
   up to 5 matches), `PendingLookups` (volatile 15 min map of found addresses, one confirm per lookup),
   `GlobalBudget` (hourly Overpass budget, charged only inside the Overpass lock via the `charge`
-  callback of `PlaceSource.findByName`/`findById`; 0 pauses), `NameFold` (accent and `ß` folding).
+  callback of `PlaceSource.findByName`/`findById`; 0 pauses), `NameFold` (accent and `ß` folding),
+  `StorableUrl` (rule W: `storableUrl(raw)` keeps a trimmed http(s) URL of at most 500 chars, else null;
+  used for stored websites and menu URLs and again before linking them).
   Suggestions: `SuggestionSource` (`PhotonSuggestionSource` on `SafeHttp.photonClient` with its own
   dispatcher, `DisabledSuggestionSource`), `Suggestion` and `OsmRef` (`N|W|R` + id, strict parse,
   `toString()` prints only the type); `NameLookup.resolve(ref)` resolves one picked object via
@@ -87,8 +99,8 @@ reads `AppConfig.fromEnv()` (exits 1 listing all problems), starts embedded Nett
   Bootstrap nav with the `plant-plate.org` brand link and the DE | EN switcher, `main.container` and
   the footer; admin pages pass `navEnd = { adminNav(session, ui) }`), `Routing.kt` (static assets at `/static`), `Templating.kt`
   (kotlinx.html DSL pages: `GET /` landing page with the lookup form and the result pages; no longer holds the shell), `Lookup.kt` (`POST /lookup`, with an `osm` field the resolve of a pick, whose failures re-render the landing form with 503; `POST /confirm`; `POST /submit` no longer exists), `Suggest.kt` (`POST /suggest`: JSON suggestions, `Cache-Control: no-store`, every refusal except 429 (400, 403, 503) answers `{"fallback":true}`; 429 is the shared HTML page), `Health.kt` (`/health`), `Legal.kt` (`/impressum`,
-  `/privacy` placeholders), `Admin.kt` (`/admin` search form, job and candidate review, approve into the queue; with `READ_RECEIPT_ENABLED` the dashboard shows the opened-mail count, an aggregate only), `Tips.kt` (`/tips/en` article, `/tips/de` placeholder, the default
-  `{{Website-URL}}` target; fixed language, the switcher links to the other tips page), `ReadReceipt.kt` (`/o/<token>.gif` pixel), `RateLimiting.kt` (per-IP confirm limit, per-IP and per-network lookup and suggest limits, forwarded headers, error
+  `/privacy` placeholders), `Admin.kt` (`/admin` search form, job and candidate review, approve into the queue; with `READ_RECEIPT_ENABLED` the dashboard shows the opened-mail count, an aggregate only; the pending-submissions card with CSRF approve/reject (409 when not pending); `/admin/listings` with a `?q=` name filter (max 100 chars), name, city, status and recipient domain, and a CSRF delist form per row), `Tips.kt` (`/tips/en` article, `/tips/de` placeholder, the default
+  `{{Website-URL}}` target; fixed language, the switcher links to the other tips page), `ReadReceipt.kt` (`/o/<token>.gif` pixel), `Upload.kt` (`GET`/`POST /upload/{token}`: form only for a named, possibly delivered, unused token, else one neutral page; `no-store`, `Referrer-Policy: same-origin`), `Listings.kt` (`/catalogue` and `/no-reaction`, always on, 50 rows per `?page=n`, name, city and website host only, a removal line to `/impressum`), `RateLimiting.kt` (per-IP confirm and upload limits, per-IP and per-network lookup and suggest limits, forwarded headers, error
   pages), `Monitoring.kt` (Micrometer + Prometheus at `/metrics-micrometer`)
 - `src/main/resources/static/` — `css/bootstrap.min.css` (vendored, byte-identical, SHA-384 pinned in
   `StaticAssetsTest`, exempt from `.editorconfig`), `css/app.css` (green theme set through Bootstrap variables, landing, status, prose and suggestion-list styles)
@@ -123,13 +135,20 @@ appends it; with only `Accept-Language` links stay clean. The mail-language `<se
 The admin OIDC callback does not carry `?lang` (the header decides after login).
 
 Privacy rule: stored data is the address, language, status, attempts and timestamps, `pixel_token`
-and `opened_at` (only with `READ_RECEIPT_ENABLED`), and discovered candidates (OSM id, name,
-website, found address, language, looks-safe flag, status) kept only for admin approval. Lookups store nothing before the confirm; the 503 page after a failed resolve echoes the validated
+and `opened_at` (only with `READ_RECEIPT_ENABLED`), the business of a visitor confirm (OSM ref, name,
+city (OSM `addr:city`, else the visitor's typed city), website by rule W; admin-queued rows store none)
+and `delisted_at`, submissions (menu URL, note, status, created and decided times; nothing about the
+submitter), and discovered candidates (OSM id, name,
+website, found address, language, looks-safe flag, status) kept only for admin approval. Both public
+lists (`/catalogue`, `/no-reaction`) are always shown and carry only name, city, website (and the
+approved menu URL in the catalogue); never an address, token, pixel data or date (`/privacy` says so). Lookups store nothing before the confirm; the 503 page after a failed resolve echoes the validated
 (`RestaurantName`-normalised) name back into the name input's `value` attribute, neither logged nor
 stored; suggestions store nothing (`/privacy` discloses Photon when `suggestionsEnabled`). Never
 logged or put in metrics: client IPs, full addresses, upload tokens, pixel tokens, OIDC codes, state, nonces,
-verifiers, ID tokens, lookup ids, the lookup's name and city terms, typed suggestion fragments, suggestion rows and OSM refs, found candidate data, bare hosts of lookup scrapes, admin subjects, session or CSRF values and candidate names, addresses and URLs
-(`PrivacyLogTest` enforces it); worker logs carry only row id, recipient domain and failure
+verifiers, ID tokens, lookup ids, the lookup's name and city terms, typed suggestion fragments, suggestion rows and OSM refs, found candidate data, bare hosts of lookup scrapes, admin subjects, session or CSRF values and candidate names, addresses and URLs, business names,
+cities, websites and OSM refs of confirmed businesses, menu URLs and notes, and the admin Listings
+`?q=` value (`PrivacyLogTest` enforces it). Of URLs only full ones (website, menu URL, Upload-URL)
+are never logged; the recipient domain stays loggable (worker logs) and is shown on `/admin/listings`; worker logs carry only row id, recipient domain and failure
 kind, admin login logs only a fixed reason. Visitors never get a cookie (`VisitorCookieTest`); the
 only cookies are the admin login and session cookies, `Path=/admin`. The read receipt (`/o/<pixel_token>.gif`, `ReadReceipt.kt`) is off by default:
 only with `READ_RECEIPT_ENABLED=true` does the mail's HTML part carry the pixel and its first load

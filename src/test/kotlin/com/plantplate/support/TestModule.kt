@@ -5,8 +5,12 @@ import com.plantplate.db.Database
 import com.plantplate.discovery.DiscoveryRepository
 import com.plantplate.discovery.DiscoveryWorker
 import com.plantplate.module
+import com.plantplate.db.Recipient
+import com.plantplate.outreach.Business
 import com.plantplate.outreach.OutreachWorker
 import com.plantplate.outreach.RecipientRepository
+import com.plantplate.outreach.SubmissionRepository
+import com.plantplate.outreach.SubmitResult
 import io.ktor.client.request.forms.*
 import io.ktor.client.request.*
 import io.ktor.client.statement.*
@@ -30,6 +34,7 @@ class TestModule(vararg overrides: Pair<String, String>) : AutoCloseable {
   val mailer = FakeMailer()
   val db: Database = Database.open(path)
   val repo = RecipientRepository(db, clock, config.dailyQueueCap)
+  val submissions = SubmissionRepository(db, clock)
   val placeSource = FakePlaceSource()
   val scraper = FakeScraper()
   val suggestions = FakeSuggestionSource()
@@ -45,6 +50,18 @@ class TestModule(vararg overrides: Pair<String, String>) : AutoCloseable {
 
   /** Total number of recipient rows. */
   suspend fun rowCount(): Long = repo.countCreatedSince(0)
+
+  /**
+   * Queues [address] with a business (null [name]: a nameless row, like legacy and admin-queued ones)
+   * and marks it sent at the current [clock] time; returns the row.
+   */
+  suspend fun sentBusiness(address: String, name: String?, city: String? = "Zürich", website: String? = "https://example.org/"): Recipient {
+    val business = name?.let { Business("node/${address.hashCode()}", it, city, website) }
+    check(repo.submit(address, "de", business = business) == SubmitResult.Queued)
+    val row = checkNotNull(repo.findByAddress(address))
+    check(repo.claim(row.id) && repo.markSent(row.id))
+    return checkNotNull(repo.findByAddress(address))
+  }
 
   override fun close() {
     db.close()

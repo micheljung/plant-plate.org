@@ -328,7 +328,7 @@ class RecipientRepositoryTest {
     assertEquals("queued", row.status)
     assertEquals("en", row.language)
     assertEquals(SubmitResult.AlreadyContacted, reopened.submit("info@restaurant.ch", "de"))
-    assertEquals(2L, userVersion())
+    assertEquals(3L, userVersion())
   }
 
   @Test
@@ -341,8 +341,10 @@ class RecipientRepositoryTest {
       "recipient_created_at",
       "recipient_updated_at",
       "recipient_pixel_token",
+      "recipient_status_sent_at",
       "search_job_status",
       "candidate_job",
+      "submission_status",
     )
     assertEquals(expected, indexNames())
 
@@ -357,7 +359,7 @@ class RecipientRepositoryTest {
 
     val reopened = repo(openDb())
     assertEquals(expected, indexNames())
-    assertEquals(2L, userVersion())
+    assertEquals(3L, userVersion())
     assertNotNull(reopened.findByAddress("info@restaurant.ch"))
   }
 
@@ -374,6 +376,146 @@ class RecipientRepositoryTest {
     assertFailsWith<DatabaseClosedException> { repo.claim(1) }
     assertFailsWith<DatabaseClosedException> { repo.failInterrupted() }
     assertFalse(repo.isHealthy())
+  }
+
+  /** Queues [address] as a visitor confirm of business [name] and marks it sent now. */
+  private suspend fun RecipientRepository.sent(address: String, name: String?, city: String? = "Zürich"): Long {
+    val business = name?.let { Business("node/${address.length}", it, city, "https://$it.ch/".lowercase().replace(" ", "")) }
+    assertEquals(SubmitResult.Queued, submit(address, "de", business = business))
+    val id = idOf(address)
+    assertTrue(claim(id))
+    assertTrue(markSent(id))
+    return id
+  }
+
+  private suspend fun RecipientRepository.tokenOf(address: String): String = assertNotNull(findByAddress(address)).upload_token
+
+  @Test
+  fun submitWithoutBusinessLeavesTheBusinessColumnsNull() = runBlocking<Unit> {
+    val repo = repo()
+    repo.submit("admin@restaurant.ch", "de")
+    val row = assertNotNull(repo.findByAddress("admin@restaurant.ch"))
+    assertEquals(listOf(null, null, null, null, null), listOf(row.osm_ref, row.business_name, row.business_city, row.business_website, row.delisted_at))
+  }
+
+  @Test
+  fun landingCountsAndListsFollowTheListingRules() = runBlocking<Unit> {
+    val db = openDb()
+    val repo = repo(db)
+    val submissions = SubmissionRepository(db, clock)
+    repo.sent("silent@a.ch", "Silent")
+    repo.sent("listed@b.ch", "Listed")
+    repo.sent("nameless@c.ch", null)
+    repo.sent("delisted@d.ch", "Delisted")
+    repo.sent("rejected@e.ch", "Rejected")
+    repo.sent("pending@f.ch", "Pending")
+    repo.submit("failed@g.ch", "de", business = Business("node/7", "Failed", null, null))
+    repo.claim(repo.idOf("failed@g.ch"))
+    repo.markFailed(repo.idOf("failed@g.ch"), TerminalFailure.PostData)
+    repo.submit("queued@h.ch", "de", business = Business("node/8", "Queued", null, null))
+    for (address in listOf("listed@b.ch", "rejected@e.ch", "pending@f.ch", "delisted@d.ch")) {
+      assertTrue(submissions.submit(repo.tokenOf(address), "https://menu.ch/", null), address)
+    }
+    val pending = submissions.listPending(50).associateBy { it.name }
+    assertTrue(submissions.approve(assertNotNull(pending["Listed"]).id))
+    assertTrue(submissions.approve(assertNotNull(pending["Delisted"]).id))
+    assertTrue(submissions.reject(assertNotNull(pending["Rejected"]).id))
+    assertTrue(repo.delist(repo.idOf("delisted@d.ch")))
+    // A delisted non-responder, so delisting is checked on both lists.
+    repo.sent("silentdelisted@i.ch", "Silent Delisted")
+    assertTrue(repo.delist(repo.idOf("silentdelisted@i.ch")))
+
+    assertEquals(LandingCounts(sent = 7, catalogue = 1, noReaction = 0), repo.landingCounts())
+    assertEquals(listOf(Listing("Listed", "Zürich", "https://listed.ch/", "https://menu.ch/")), repo.catalogue(0))
+    assertEquals(1L, repo.countCatalogue())
+    assertEquals(emptyList(), repo.noReaction(0))
+
+    clock.advance(Duration.ofDays(30))
+    assertEquals(LandingCounts(sent = 7, catalogue = 1, noReaction = 1), repo.landingCounts())
+    assertEquals(listOf(Listing("Silent", "Zürich", "https://silent.ch/")), repo.noReaction(0))
+    assertEquals(1L, repo.countNoReaction())
+  }
+
+  @Test
+  fun noReactionCutoffIsThirtyDaysAfterSending() = runBlocking<Unit> {
+    val repo = repo()
+    repo.sent("silent@a.ch", "Silent")
+    clock.advance(Duration.ofDays(29))
+    assertEquals(0L, repo.landingCounts().noReaction)
+    clock.advance(Duration.ofDays(1).minusMillis(1))
+    assertEquals(0L, repo.landingCounts().noReaction)
+    assertEquals(emptyList(), repo.noReaction(0))
+    clock.advance(Duration.ofMillis(1))
+    assertEquals(1L, repo.landingCounts().noReaction)
+    assertEquals(1, repo.noReaction(0).size)
+  }
+
+  @Test
+  fun listsAreOrderedByNameThenIdAndPagedByFifty() = runBlocking<Unit> {
+    val repo = repo()
+    repo.sent("z@a.ch", "Zeta")
+    repo.sent("b2@a.ch", "Beta")
+    repo.sent("b1@a.ch", "Beta", city = "Bern")
+    (1..48).forEach { repo.sent("m$it@a.ch", "Mid ${it.toString().padStart(2, '0')}") }
+    clock.advance(Duration.ofDays(30))
+    val first = repo.noReaction(0)
+    assertEquals(RecipientRepository.PAGE_SIZE, first.size)
+    // Same name: the earlier id first ("b2" was queued before "b1").
+    assertEquals(listOf("Zürich", "Bern"), first.take(2).map { it.city })
+    assertEquals(listOf("Zeta"), repo.noReaction(1).map { it.name })
+    assertEquals(51L, repo.countNoReaction())
+  }
+
+  @Test
+  fun listableFiltersByEscapedNameAndShowsOnlyTheDomain() = runBlocking<Unit> {
+    val repo = repo()
+    repo.sent("info@hiltl.ch", "Hiltl")
+    repo.sent("info@percent.ch", "100% Vegan")
+    repo.sent("info@under.ch", "A_b")
+    repo.sent("info@backslash.ch", "Back\\slash")
+    repo.sent("info@nameless.ch", null)
+    repo.sent("info@gone.ch", "Hiltl Gone")
+    repo.delist(repo.idOf("info@gone.ch"))
+    repo.submit("queued@tibits.ch", "de", business = Business("node/1", "Tibits", null, null))
+
+    val all = repo.listable(null)
+    assertEquals(listOf("100% Vegan", "A_b", "Back\\slash", "Hiltl", "Tibits"), all.map { it.name })
+    assertEquals(listOf("percent.ch", "under.ch", "backslash.ch", "hiltl.ch", "tibits.ch"), all.map { it.domain })
+    assertEquals(listOf("sent", "sent", "sent", "sent", "queued"), all.map { it.status })
+    assertEquals(all, repo.listable("  "))
+    assertEquals(listOf("Hiltl"), repo.listable("hIL").map { it.name })
+    assertEquals(listOf("100% Vegan"), repo.listable("%").map { it.name })
+    assertEquals(listOf("A_b"), repo.listable("_").map { it.name })
+    assertEquals(listOf("Back\\slash"), repo.listable("\\").map { it.name })
+    assertEquals(emptyList(), repo.listable("x"))
+    all.forEach { assertFalse("@" in it.toString(), it.toString()) }
+  }
+
+  @Test
+  fun delistOnceAndLeaveUpdatedAtAlone() = runBlocking<Unit> {
+    val repo = repo()
+    val id = repo.sent("info@hiltl.ch", "Hiltl")
+    val before = assertNotNull(repo.findByAddress("info@hiltl.ch"))
+    val sendCap = repo.countSendCapSince(clock.millis())
+    clock.advance(Duration.ofHours(1))
+    assertTrue(repo.delist(id))
+    assertFalse(repo.delist(id))
+    assertFalse(repo.delist(9999))
+    val after = assertNotNull(repo.findByAddress("info@hiltl.ch"))
+    assertEquals(clock.millis(), after.delisted_at)
+    assertEquals(before.updated_at, after.updated_at)
+    assertEquals(sendCap, repo.countSendCapSince(before.updated_at))
+    assertEquals(1L, repo.landingCounts().sent)
+  }
+
+  @Test
+  fun businessToStringsHoldNoField() {
+    val texts = listOf(
+      Business("node/1", "Zq8Name", "Zq8stadt", "https://zq8.ch/").toString(),
+      Listing("Zq8Name", "Zq8stadt", "https://zq8.ch/", "https://zq8.ch/menu").toString(),
+      Listable(1, "Zq8Name", "Zq8stadt", "sent", "zq8.ch").toString(),
+    )
+    for (text in texts) for (field in listOf("node/1", "Zq8", "zq8")) assertFalse(field in text, text)
   }
 
   private fun indexNames(): Set<String> = jdbc().use { c ->

@@ -9,6 +9,7 @@ import com.plantplate.support.confirm
 import com.plantplate.support.lookup
 import com.plantplate.support.lookupIdIn
 import io.ktor.client.request.*
+import io.ktor.client.request.forms.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
 import io.ktor.server.testing.*
@@ -41,7 +42,7 @@ class SecurityHeadersTest {
   @Test
   fun publicPagesCarryTheHeadersAndStillWork() = testApplication {
     install(t)
-    for (path in listOf("/", "/tips/de", "/privacy", "/impressum")) {
+    for (path in listOf("/", "/tips/de", "/privacy", "/impressum", "/catalogue", "/no-reaction", "/catalogue?page=1&lang=de")) {
       val response = client.get(path)
       assertEquals(HttpStatusCode.OK, response.status, path)
       assertPublicHeaders(response)
@@ -56,6 +57,33 @@ class SecurityHeadersTest {
     assertPublicHeaders(confirmed)
     assertPublicHeaders(lookup(name = null))
     assertPublicHeaders(confirm("nope"))
+  }
+
+  @Test
+  fun uploadPagesCarryThePublicHeadersPlusNoStoreAndSameOriginReferrer() = testApplication {
+    install(t)
+    t.placeSource.places = listOf(OsmPlace("node/1", "Hiltl", null, "info@restaurant.ch", place = "Zürich"))
+    confirm(assertNotNull(lookupIdIn(lookup(language = "de").bodyAsText())))
+    val row = assertNotNull(t.repo.findByAddress("info@restaurant.ch"))
+    t.repo.claim(row.id)
+    t.repo.markSent(row.id)
+    suspend fun post(vararg headers: Pair<String, String>) = client.submitForm(
+      "/upload/${row.upload_token}",
+      parameters { append("vegan_confirmed", "yes") },
+    ) { headers.forEach { (name, value) -> header(name, value) } }
+    val responses = listOf(
+      client.get("/upload/${row.upload_token}") to HttpStatusCode.OK,
+      client.get("/upload/bogus") to HttpStatusCode.OK,
+      post("Origin" to "null") to HttpStatusCode.Forbidden,
+      post() to HttpStatusCode.OK,
+    )
+    for ((response, status) in responses) {
+      assertEquals(status, response.status)
+      assertPublicHeaders(response)
+      // same-origin, not no-referrer: with no-referrer browsers post `Origin: null`, which is refused.
+      assertEquals(listOf("same-origin"), response.headers.getAll("Referrer-Policy"))
+      assertEquals(listOf("no-store"), response.headers.getAll(HttpHeaders.CacheControl))
+    }
   }
 
   @Test

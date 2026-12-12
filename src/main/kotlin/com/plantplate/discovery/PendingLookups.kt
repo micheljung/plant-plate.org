@@ -7,9 +7,18 @@ import java.time.Instant
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 
-/** The addresses one lookup found, in match order; [toString] holds no address. */
-class PendingLookup(val language: String, val addresses: List<String>, val expiresAt: Instant) {
-  override fun toString(): String = "PendingLookup(language=$language, matches=${addresses.size})"
+/**
+ * One found match waiting for a confirm: the address and the business it belongs to ([osmId] like
+ * `node/1`, [city] possibly null, [website] already reduced by rule W, [storableUrl]). [toString]
+ * holds no field, so an entry can never reach a log.
+ */
+class PendingMatch(val address: String, val osmId: String, val name: String, val city: String?, val website: String?) {
+  override fun toString(): String = "PendingMatch"
+}
+
+/** The matches one lookup found, in match order; [toString] holds no address or business field. */
+class PendingLookup(val language: String, val matches: List<PendingMatch>, val expiresAt: Instant) {
+  override fun toString(): String = "PendingLookup(language=$language, matches=${matches.size})"
 }
 
 /**
@@ -17,7 +26,7 @@ class PendingLookup(val language: String, val addresses: List<String>, val expir
  * with matches, kept for [ttl], spent by the first [take]. Nothing is persisted; a restart drops
  * every entry. No capacity check: each [put] follows a charged Overpass request, so live entries are
  * bounded by the global budget (at most `2 x LOOKUP_GLOBAL_PER_HOUR` within one TTL). Expired
- * entries are swept on every [put]. [toString] holds neither ids nor addresses.
+ * entries are swept on every [put]. [toString] holds neither ids nor addresses nor business fields.
  */
 class PendingLookups(
   private val clock: Clock,
@@ -28,11 +37,11 @@ class PendingLookups(
 
   val size: Int get() = entries.size
 
-  /** Stores the lookup's [addresses] and returns its new id. */
-  fun put(language: String, addresses: List<String>): String {
+  /** Stores the lookup's [matches] and returns its new id. */
+  fun put(language: String, matches: List<PendingMatch>): String {
     val now = clock.instant()
     entries.values.removeIf { !now.isBefore(it.expiresAt) }
-    val entry = PendingLookup(language, addresses.toList(), now.plus(ttl))
+    val entry = PendingLookup(language, matches.toList(), now.plus(ttl))
     while (true) {
       val id = newId()
       if (entries.putIfAbsent(id, entry) == null) return id

@@ -3,6 +3,7 @@ package com.plantplate.plugins
 import com.plantplate.i18n.Lang
 import com.plantplate.i18n.UiLang
 import com.plantplate.i18n.uiLang
+import com.plantplate.outreach.LandingCounts
 import com.plantplate.outreach.RecipientRepository
 import com.plantplate.outreach.template.EnglishTemplate
 import com.plantplate.outreach.template.GermanTemplate
@@ -17,8 +18,8 @@ fun Application.configureTemplating(repo: RecipientRepository, suggestionsEnable
   routing {
     get("/") {
       val ui = call.uiLang()
-      val sent = repo.countSent()
-      call.respondHtml { landingPage(ui, sent, suggestionsEnabled = suggestionsEnabled) }
+      val counts = repo.landingCounts()
+      call.respondHtml { landingPage(ui, counts, suggestionsEnabled = suggestionsEnabled) }
     }
   }
 }
@@ -91,9 +92,10 @@ internal data class LandingFallback(val name: String?)
  * explicitly, so the result pages stay in that language); the mail-language select starts at the UI
  * language, and the mail preview shows the UI language's template; the other one is folded into a
  * `<details>` block. With [fallback] the name is pre-filled, a notice asks for the town, and the
- * city/country wrapper (`#vg-place-fields`) carries `data-vg-reveal` so it stays shown.
+ * city/country wrapper (`#vg-place-fields`) carries `data-vg-reveal` so it stays shown. The hero shows
+ * the three [counts]; the catalogue and no-reaction counts link to their lists.
  */
-internal fun HTML.landingPage(ui: UiLang, sent: Long, fallback: LandingFallback? = null, suggestionsEnabled: Boolean) = page("plant-plate.org", ui) {
+internal fun HTML.landingPage(ui: UiLang, counts: LandingCounts, fallback: LandingFallback? = null, suggestionsEnabled: Boolean) = page("plant-plate.org", ui) {
   section(classes = "vg-hero vg-narrow") {
     h1 { +ui.t(de = "Bitten wir alle Restaurants, vegane Menüs anzubieten", en = "Let's ask all restaurants to offer vegan menus") }
     p(classes = "lead text-body-secondary mt-3") {
@@ -102,11 +104,25 @@ internal fun HTML.landingPage(ui: UiLang, sent: Long, fallback: LandingFallback?
         en = "Type the restaurant's name and pick it. We'll find its contact address and send it one friendly, one-time request.",
       )
     }
-    p(classes = "mb-0") {
+    div(classes = "d-flex flex-wrap justify-content-center gap-2") {
       span(classes = "vg-counter") {
-        span(classes = "badge text-bg-success") { id = "sent-count"; +sent.toString() }
+        span(classes = "badge text-bg-success") { id = "sent-count"; +counts.sent.toString() }
         +" "
         +ui.t(de = "Restaurants wurden bereits angeschrieben", en = "restaurants have been contacted")
+      }
+      span(classes = "vg-counter") {
+        a(href = ui.href("/catalogue")) {
+          span(classes = "badge text-bg-success") { id = "catalogue-count"; +counts.catalogue.toString() }
+          +" "
+          +ui.t(de = "Betriebe mit veganem Angebot im Verzeichnis", en = "businesses with vegan options in the directory")
+        }
+      }
+      span(classes = "vg-counter") {
+        a(href = ui.href("/no-reaction")) {
+          span(classes = "badge text-bg-success") { id = "no-reaction-count"; +counts.noReaction.toString() }
+          +" "
+          +ui.t(de = "Betriebe ohne Rückmeldung", en = "businesses with no reply received")
+        }
       }
     }
   }

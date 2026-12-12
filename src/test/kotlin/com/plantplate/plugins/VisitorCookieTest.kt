@@ -12,6 +12,7 @@ import com.plantplate.support.lookup
 import com.plantplate.support.lookupIdIn
 import com.plantplate.support.suggest
 import io.ktor.client.request.*
+import io.ktor.client.request.forms.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
 import io.ktor.server.testing.*
@@ -81,11 +82,49 @@ class VisitorCookieTest {
         val pixel = t.repo.findByAddress("zq7tag@hiltl.ch")!!.pixel_token!!
         responses += client.get("/o/$pixel.gif")
         responses += client.get("/o/${"0".repeat(32)}.gif")
+        // Every upload outcome: form, neutral, invalid, forbidden, honeypot, submitted, resubmit.
+        val upload = t.repo.findByAddress("zq7tag@hiltl.ch")!!
+        t.repo.claim(upload.id)
+        t.repo.markSent(upload.id)
+        val token = upload.upload_token
+        responses += client.get("/upload/$token")
+        responses += client.get("/upload/${"A".repeat(22)}")
+        responses += client.get("/upload/bogus")
+        responses += uploadPost(token, confirmed = false)
+        responses += uploadPost(token, headers = mapOf("Origin" to "null"))
+        responses += uploadPost(token, website = "bot")
+        responses += uploadPost(token)
+        responses += uploadPost(token)
+        responses += uploadPost("bogus")
+        // The public lists, empty and with rows.
+        responses += client.get("/catalogue")
+        responses += client.get("/no-reaction?page=2")
+        assertTrue(t.submissions.approve(t.submissions.listPending(1).single().id))
+        t.sentBusiness("owner@silent.ch", "Silent")
+        t.clock.advance(java.time.Duration.ofDays(30))
+        responses += client.get("/catalogue")
+        responses += client.get("/no-reaction")
+        responses += client.get("/catalogue?lang=de&page=abc")
         for (response in responses) {
           assertNull(response.headers[HttpHeaders.SetCookie], "${response.request.method.value} ${response.request.url.encodedPath}")
         }
       }
     }
+  }
+
+  private suspend fun ApplicationTestBuilder.uploadPost(
+    token: String,
+    confirmed: Boolean = true,
+    website: String? = null,
+    headers: Map<String, String> = emptyMap(),
+  ): HttpResponse = client.submitForm(
+    url = "/upload/$token",
+    formParameters = parameters {
+      if (confirmed) append("vegan_confirmed", "yes")
+      website?.let { append("website", it) }
+    },
+  ) {
+    headers.forEach { (name, value) -> header(name, value) }
   }
 
   @Test

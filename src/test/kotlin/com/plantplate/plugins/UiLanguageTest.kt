@@ -133,7 +133,7 @@ class UiLanguageTest {
           suspend fun confirmIn(id: String?, extra: Map<String, String> = emptyMap()) =
             confirm(id, headers = headers + extra, path = "/confirm$query")
           val id = "$how $lang"
-          for (path in listOf("/", "/impressum", "/privacy")) assertOnly(lang, get(path), "$id $path")
+          for (path in listOf("/", "/impressum", "/privacy", "/catalogue", "/no-reaction")) assertOnly(lang, get(path), "$id $path")
           t.finds("$lang-$how@restaurant.ch")
           val matches = search()
           assertOnly(lang, matches, "$id matches")
@@ -284,6 +284,8 @@ class UiLanguageTest {
 
       val de = client.getDe("/admin")
       assertOnly("de", de, "admin de (header)")
+      assertOnly("en", client.getWith(jar, "/admin/listings"), "listings en")
+      assertOnly("de", client.getDe("/admin/listings"), "listings de")
       val deBody = de.bodyAsText()
       assertTrue("Neue Suche" in deBody && "Abmelden" in deBody && "Angemeldet als" in deBody)
       assertTrue("action=\"/admin/jobs\"" in deBody && "action=\"/admin/logout\"" in deBody, "a header choice leaves actions clean")

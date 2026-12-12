@@ -1,5 +1,6 @@
 package com.plantplate.db
 
+import com.plantplate.outreach.Business
 import com.plantplate.outreach.RecipientRepository
 import com.plantplate.outreach.SubmitResult
 import com.plantplate.support.MutableClock
@@ -15,7 +16,11 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** Schema v1 -> v2: the recipient table gains pixel_token and opened_at; discovery tables are added. */
+/**
+ * Schema v1/v2 -> v3: the recipient table gains pixel_token and opened_at (v2), then osm_ref,
+ * business_name, business_city, business_website and delisted_at (v3), always in CREATE order; the
+ * discovery tables (v2) and the submission table (v3) are added.
+ */
 class MigrationTest {
   private val dir = Files.createTempDirectory("plant-plate-migration").toFile()
   private val path = dir.resolve("test.db").path
@@ -44,6 +49,39 @@ class MigrationTest {
   private fun createV1File() {
     createV1Table()
     exec(*V1_INDEXES.toTypedArray(), "PRAGMA user_version = 1")
+  }
+
+  /** A v2 file: the v1 rows with v2 columns, pixel tokens, v2 indexes and user_version 2. */
+  private fun createV2File() {
+    createV1File()
+    exec(
+      "ALTER TABLE recipient ADD COLUMN pixel_token TEXT",
+      "ALTER TABLE recipient ADD COLUMN opened_at INTEGER",
+      "UPDATE recipient SET pixel_token = lower(hex(randomblob(16)))",
+      "UPDATE recipient SET opened_at = 3500 WHERE address = 'b@restaurant.ch'",
+      "CREATE UNIQUE INDEX IF NOT EXISTS recipient_pixel_token ON recipient(pixel_token)",
+      "PRAGMA user_version = 2",
+    )
+  }
+
+  /** The recipient column names, in order, of a file created fresh by the current code. */
+  private fun freshColumns(): List<String> {
+    val freshPath = dir.resolve("fresh.db").path
+    Database.open(freshPath).close()
+    return DriverManager.getConnection("jdbc:sqlite:$freshPath").use { c ->
+      c.createStatement().use { s ->
+        s.executeQuery("PRAGMA table_info(recipient)").use { rs -> buildList { while (rs.next()) add(rs.getString("name")) } }
+      }
+    }
+  }
+
+  /** The v3 columns of every row, by address. */
+  private fun v3Values(): Map<String, List<Any?>> = jdbc().use { c ->
+    c.createStatement().use { s ->
+      s.executeQuery("SELECT address, ${V3_COLUMNS.joinToString()} FROM recipient").use { rs ->
+        buildMap { while (rs.next()) put(rs.getString("address"), V3_COLUMNS.map { rs.getObject(it) }) }
+      }
+    }
   }
 
   /** Every v1 column of every row, by address. */
@@ -82,13 +120,16 @@ class MigrationTest {
 
   private fun openAndClose() = Database.open(path).close()
 
-  private fun assertV2(rowsBefore: Map<String, List<Any?>>) {
-    assertEquals(2L, userVersion())
-    assertEquals(V2_INDEXES, indexNames())
-    assertEquals(listOf("pixel_token", "opened_at"), columnNames("recipient").takeLast(2))
+  private fun assertV3(rowsBefore: Map<String, List<Any?>>) {
+    assertEquals(3L, userVersion())
+    assertEquals(V3_INDEXES, indexNames())
+    assertEquals(freshColumns(), columnNames("recipient"), "column order equals a fresh file's")
+    assertEquals(listOf("pixel_token", "opened_at") + V3_COLUMNS, columnNames("recipient").takeLast(7))
     assertTrue(columnNames("search_job").isNotEmpty())
     assertTrue(columnNames("candidate").isNotEmpty())
+    assertTrue(columnNames("submission").isNotEmpty())
     assertEquals(rowsBefore, v1Rows())
+    v3Values().values.forEach { values -> assertTrue(values.all { it == null }, values.toString()) }
     val tokens = pixelTokens()
     tokens.values.forEach { assertTrue(Regex("^[0-9a-f]{32}$").matches(assertNotNull(it)), it) }
     assertEquals(tokens.size, tokens.values.toSet().size)
@@ -101,7 +142,23 @@ class MigrationTest {
     assertEquals(3, before.size)
 
     openAndClose()
-    assertV2(before)
+    assertV3(before)
+  }
+
+  @Test
+  fun v2FileIsMigratedWithoutChangingRows() {
+    createV2File()
+    val before = v1Rows()
+    val tokens = pixelTokens()
+
+    openAndClose()
+    assertV3(before)
+    assertEquals(tokens, pixelTokens(), "v2 pixel tokens are kept")
+    jdbc().use { c ->
+      c.createStatement().use { s ->
+        s.executeQuery("SELECT opened_at FROM recipient WHERE address = 'b@restaurant.ch'").use { rs -> assertEquals(3500L, rs.getLong(1)) }
+      }
+    }
   }
 
   @Test
@@ -110,10 +167,12 @@ class MigrationTest {
     val before = v1Rows()
     openAndClose()
     val tokens = pixelTokens()
+    val columns = columnNames("recipient")
 
     openAndClose()
-    assertV2(before)
+    assertV3(before)
     assertEquals(tokens, pixelTokens())
+    assertEquals(columns, columnNames("recipient"))
   }
 
   @Test
@@ -124,7 +183,20 @@ class MigrationTest {
     exec("ALTER TABLE recipient ADD COLUMN pixel_token TEXT")
 
     openAndClose()
-    assertV2(before)
+    assertV3(before)
+  }
+
+  @Test
+  fun partialV3MigrationIsCompletedOnTheNextOpen() {
+    createV2File()
+    val before = v1Rows()
+    val tokens = pixelTokens()
+    // Crash after the second v3 ALTER: two of the five v3 columns, user_version still 2.
+    exec("ALTER TABLE recipient ADD COLUMN osm_ref TEXT", "ALTER TABLE recipient ADD COLUMN business_name TEXT")
+
+    openAndClose()
+    assertV3(before)
+    assertEquals(tokens, pixelTokens())
   }
 
   @Test
@@ -135,7 +207,7 @@ class MigrationTest {
     assertEquals(0L, userVersion())
 
     openAndClose()
-    assertV2(before)
+    assertV3(before)
   }
 
   @Test
@@ -149,7 +221,9 @@ class MigrationTest {
       assertTrue(repo.markOpened(assertNotNull(sent.pixel_token)))
       assertEquals(clock.millis(), assertNotNull(repo.findByAddress("b@restaurant.ch")).opened_at)
       assertEquals(SubmitResult.AlreadyContacted, repo.submit("a@restaurant.ch", "de"))
-      assertEquals(SubmitResult.Queued, repo.submit("d@restaurant.ch", "de"))
+      assertEquals(SubmitResult.Queued, repo.submit("d@restaurant.ch", "de", business = Business("node/1", "Hiltl", "Zürich", null)))
+      val queued = assertNotNull(repo.findByAddress("d@restaurant.ch"))
+      assertEquals(listOf("node/1", "Hiltl", "Zürich", null, null), listOf(queued.osm_ref, queued.business_name, queued.business_city, queued.business_website, queued.delisted_at))
     } finally {
       db.close()
     }
@@ -182,13 +256,17 @@ class MigrationTest {
       "attempts", "next_attempt_at", "created_at", "updated_at", "sent_at",
     )
 
-    val V2_INDEXES = setOf(
+    val V3_COLUMNS = listOf("osm_ref", "business_name", "business_city", "business_website", "delisted_at")
+
+    val V3_INDEXES = setOf(
       "recipient_status_next_attempt",
       "recipient_created_at",
       "recipient_updated_at",
       "recipient_pixel_token",
+      "recipient_status_sent_at",
       "search_job_status",
       "candidate_job",
+      "submission_status",
     )
   }
 }

@@ -18,11 +18,13 @@ val LookupRateLimit = RateLimitName("lookup")
 val LookupNetRateLimit = RateLimitName("lookup-net")
 val SuggestRateLimit = RateLimitName("suggest")
 val SuggestNetRateLimit = RateLimitName("suggest-net")
+val UploadRateLimit = RateLimitName("upload")
 
 /**
  * Per-client rate limits: [SubmitRateLimit] for `POST /confirm`, and for `POST /lookup`
  * [LookupRateLimit] per client ([clientKey]) outside [LookupNetRateLimit] per network ([networkKey]);
- * `POST /suggest` likewise with [SuggestRateLimit] outside [SuggestNetRateLimit].
+ * `POST /suggest` likewise with [SuggestRateLimit] outside [SuggestNetRateLimit]; [UploadRateLimit] for
+ * `POST /upload/{token}`, per client with the confirm limit's number.
  * The client's address lives only in the limiters' in-memory buckets: never in the DB, logs or
  * metrics. Forwarded headers are trusted only with `TRUST_FORWARDED_HEADERS=true`, and then only
  * the entry added by the outermost of `TRUSTED_PROXY_COUNT` proxies is used.
@@ -51,6 +53,10 @@ fun Application.configureRateLimiting(config: AppConfig) {
     register(SuggestNetRateLimit) {
       rateLimiter(limit = config.suggestNetRateLimitPerHour, refillPeriod = 1.hours)
       requestKey { call -> networkKey(call.request.origin.remoteAddress) }
+    }
+    register(UploadRateLimit) {
+      rateLimiter(limit = config.rateLimitPerHour, refillPeriod = 1.hours)
+      requestKey { call -> clientKey(call.request.origin.remoteAddress) }
     }
   }
   install(StatusPages) {

@@ -75,8 +75,8 @@ val EnglishTemplate = OutreachTemplate(
       Text(" their plant-based dishes – as a guide for guests who are specifically looking for them: "),
       Link("{{Verzeichnis-URL}}", "{{Verzeichnis-URL}}"),
       Text(
-        ". If you would like to be listed there, simply upload a photo of your labelled menu " +
-          "as proof – via your personal link, which is valid only for your restaurant:",
+        ". If you would like to be listed there, simply confirm it via your personal link, which " +
+          "is valid only for your restaurant – ideally with a link to your labelled menu or a short note:",
       ),
     ),
     Paragraph(Link("{{Upload-URL}}", "→ {{Upload-URL}}", bold = true)),

@@ -8,6 +8,7 @@ import kotlinx.coroutines.withContext
 import java.security.SecureRandom
 import java.sql.SQLException
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -16,6 +17,27 @@ import java.util.HexFormat
 import kotlin.random.Random
 
 enum class SubmitResult { Queued, AlreadyContacted, QueueCapReached }
+
+/**
+ * The business a visitor confirmed, stored with its recipient row: OSM ref (`node/1`), name, city and
+ * website (already reduced by rule W). [toString] holds no field, so it can never reach a log.
+ */
+class Business(val osmRef: String, val name: String, val city: String?, val website: String?) {
+  override fun toString(): String = "Business"
+}
+
+/** The three landing-page counts; [catalogue] and [noReaction] equal the row totals of their lists. */
+data class LandingCounts(val sent: Long, val catalogue: Long, val noReaction: Long)
+
+/** One row of a public list: business fields only ([menuUrl] in the catalogue only). [toString] holds no field. */
+data class Listing(val name: String, val city: String?, val website: String?, val menuUrl: String? = null) {
+  override fun toString(): String = "Listing"
+}
+
+/** One row of the admin Listings section; [domain] is the recipient domain, never the full address. [toString] holds no field. */
+data class Listable(val id: Long, val name: String, val city: String?, val status: String, val domain: String) {
+  override fun toString(): String = "Listable(id=$id)"
+}
 
 /** Terminal failure kinds set by the worker; `interrupted` is only set by [RecipientRepository.failInterrupted]. */
 enum class TerminalFailure(val dbValue: String) {
@@ -31,7 +53,7 @@ class DatabaseBusyException(cause: Throwable) : RuntimeException("database is bu
 /**
  * Every method is a single autocommit statement (no transactions, no in-process lock):
  * correctness rests on the unique address, the single-statement queue cap and conditional updates.
- * No method takes submitter data.
+ * No method takes submitter data; business data comes only from a visitor confirm ([submit]).
  */
 class RecipientRepository(
   private val db: Database,
@@ -43,8 +65,11 @@ class RecipientRepository(
   /** Test seam: called with the failed try number (1-based) before each BUSY retry. */
   internal var onBusyRetry: (Int) -> Unit = {}
 
-  /** [cap] bounds the rows created today; callers other than visitors pass a lower one. */
-  suspend fun submit(address: String, language: String, cap: Int = dailyQueueCap): SubmitResult = io {
+  /**
+   * [cap] bounds the rows created today; callers other than visitors pass a lower one. [business] is
+   * stored by the same insert; an existing row keeps its own (first confirm wins).
+   */
+  suspend fun submit(address: String, language: String, cap: Int = dailyQueueCap, business: Business? = null): SubmitResult = io {
     val now = clock.millis()
     val inserted = queries.insertIfAllowed(
       address = address,
@@ -52,6 +77,10 @@ class RecipientRepository(
       token = newUploadToken(),
       pixelToken = newPixelToken(),
       now = now,
+      osmRef = business?.osmRef,
+      businessName = business?.name,
+      businessCity = business?.city,
+      businessWebsite = business?.website,
       dayStart = utcDayStart(now),
       queueCap = cap.toLong(),
     ).value
@@ -116,6 +145,40 @@ class RecipientRepository(
     return io { queries.markOpened(now = clock.millis(), token = token).value == 1L }
   }
 
+  /** Sent, catalogue and non-responder counts in one statement. */
+  suspend fun landingCounts(): LandingCounts = io {
+    queries.landingCounts(noReactionCutoff()).executeAsOne().let { LandingCounts(it.sent, it.catalogue, it.noReaction) }
+  }
+
+  /** Page [page] (0-based, [PAGE_SIZE] rows) of the public catalogue, by name. */
+  suspend fun catalogue(page: Int): List<Listing> = io {
+    queries.listCatalogue(PAGE_SIZE.toLong(), page.toLong() * PAGE_SIZE).executeAsList()
+      .map { Listing(it.business_name, it.business_city, it.business_website, it.menu_url) }
+  }
+
+  suspend fun countCatalogue(): Long = io { queries.countCatalogue().executeAsOne() }
+
+  /** Page [page] (0-based, [PAGE_SIZE] rows) of businesses mailed at least [NO_REACTION_DAYS] ago without any submission. */
+  suspend fun noReaction(page: Int): List<Listing> = io {
+    queries.listNoReaction(noReactionCutoff(), PAGE_SIZE.toLong(), page.toLong() * PAGE_SIZE).executeAsList()
+      .map { Listing(it.business_name, it.business_city, it.business_website) }
+  }
+
+  suspend fun countNoReaction(): Long = io { queries.countNoReaction(noReactionCutoff()).executeAsOne() }
+
+  /**
+   * Named, not delisted rows for the admin Listings section, at most [PAGE_SIZE]; [q] filters by a
+   * name substring (ASCII case-insensitive), blank means no filter. The address leaves as its domain only.
+   */
+  suspend fun listable(q: String?): List<Listable> = io {
+    val pattern = q?.takeIf { it.isNotBlank() }?.replace("\\", "\\\\")?.replace("%", "\\%")?.replace("_", "\\_")
+    queries.listListable(pattern, PAGE_SIZE.toLong()).executeAsList()
+      .map { Listable(it.id, it.business_name, it.business_city, it.status, it.address.substringAfterLast('@')) }
+  }
+
+  /** Removes a business from both public lists; false if unknown or already delisted. */
+  suspend fun delist(id: Long): Boolean = io { queries.delist(now = clock.millis(), id = id).value == 1L }
+
   /** Startup: every `sending` row becomes `failed/interrupted` and is never resent. */
   suspend fun failInterrupted(): Long = io { queries.failInterrupted(now = clock.millis()).value }
 
@@ -131,6 +194,8 @@ class RecipientRepository(
 
   private suspend fun <T> io(block: () -> T): T = db.io(onBusyRetry, block)
 
+  private fun noReactionCutoff(): Long = clock.millis() - Duration.ofDays(NO_REACTION_DAYS).toMillis()
+
   private fun newUploadToken(): String {
     val bytes = ByteArray(16).also(random::nextBytes)
     return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
@@ -141,6 +206,8 @@ class RecipientRepository(
 
   companion object {
     private val random = SecureRandom()
+    const val PAGE_SIZE = 50
+    const val NO_REACTION_DAYS = 30L
 
     fun utcDayStart(epochMillis: Long): Long =
       LocalDate.ofInstant(Instant.ofEpochMilli(epochMillis), ZoneOffset.UTC)

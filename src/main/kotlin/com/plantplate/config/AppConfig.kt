@@ -66,8 +66,6 @@ data class AppConfig(
   val shutdownWait: Duration,
   /** `WEBSITE_URL`; null means each mail links the tips page in its own language. */
   val websiteUrl: String?,
-  val directoryUrl: String,
-  val uploadBaseUrl: String,
   val senderName: String,
   val initiativeName: String,
   val extraJunkDomains: Set<String>,
@@ -263,8 +261,6 @@ data class AppConfig(
         workerPoll = seconds("WORKER_POLL_SECONDS", 15),
         shutdownWait = seconds("SHUTDOWN_WAIT_SECONDS", 40),
         websiteUrl = optionalUrl("WEBSITE_URL"),
-        directoryUrl = url("DIRECTORY_URL"),
-        uploadBaseUrl = url("UPLOAD_BASE_URL"),
         senderName = required("SENDER_NAME"),
         initiativeName = required("INITIATIVE_NAME"),
         extraJunkDomains = value("EXTRA_JUNK_DOMAINS")

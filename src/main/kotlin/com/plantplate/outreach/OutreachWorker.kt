@@ -138,8 +138,9 @@ class OutreachWorker(
     val template = if (row.language == "en") EnglishTemplate else GermanTemplate
     val values = mapOf(
       Placeholder.WEBSITE_URL to (config.websiteUrl ?: "${config.publicBaseUrl}/tips/${template.language}"),
-      Placeholder.DIRECTORY_URL to config.directoryUrl,
-      Placeholder.UPLOAD_URL to "${config.uploadBaseUrl}/${row.upload_token}",
+      // Both derived: the catalogue is the directory, and the upload page lives on this server.
+      Placeholder.DIRECTORY_URL to "${config.publicBaseUrl}/catalogue",
+      Placeholder.UPLOAD_URL to "${config.publicBaseUrl}/upload/${row.upload_token}",
       Placeholder.SENDER_NAME to config.senderName,
       Placeholder.INITIATIVE_NAME to config.initiativeName,
     )
