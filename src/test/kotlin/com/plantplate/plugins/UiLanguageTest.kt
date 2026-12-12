@@ -183,7 +183,7 @@ class UiLanguageTest {
     testApplication {
       install(limited)
       confirm(null, website = "bot")
-      val tooMany = confirm(null, website = "bot", path = "/confirm?lang=de")
+      val tooMany = confirm(null, website = "bot", path = "/confirm?lang=de", language = "en")
       assertEquals(HttpStatusCode.TooManyRequests, tooMany.status)
       assertOnly("de", tooMany, "429 de")
       val tooManyEn = confirm(null, website = "bot")
@@ -221,7 +221,7 @@ class UiLanguageTest {
       t.finds("a@restaurant.ch")
       val matches = lookup(path = "/lookup?lang=de").bodyAsText()
       assertEquals(mapOf("de" to "/?lang=de", "en" to "/?lang=en"), switchHrefs(matches))
-      val queued = confirm(assertNotNull(lookupIdIn(matches)), path = "/confirm?lang=de").bodyAsText()
+      val queued = confirm(assertNotNull(lookupIdIn(matches)), path = "/confirm?lang=de", language = "en").bodyAsText()
       assertEquals(mapOf("de" to "/?lang=de", "en" to "/?lang=en"), switchHrefs(queued))
       for (path in switchHrefs(landing).values + switchHrefs(queued).values) {
         assertEquals(HttpStatusCode.OK, client.get(if (path.startsWith("?")) "/$path" else path).status, path)
@@ -238,13 +238,13 @@ class UiLanguageTest {
       assertTrue("action=\"/lookup?lang=de\"" in explicit)
       assertTrue("<a href=\"/?lang=de\" class=\"navbar-brand\"" in explicit)
       assertTrue("href=\"/impressum?lang=de\"" in explicit && "href=\"/privacy?lang=de\"" in explicit)
-      assertTrue("<option value=\"de\" selected=\"selected\">Deutsch</option>" in explicit, "mail language preselected")
       assertTrue("Die E-Mail auf Englisch anzeigen" in explicit && "Eine Idee für Ihre Speisekarte" in text(explicit))
 
       t.finds("a@restaurant.ch")
-      val explicitMatches = lookup(language = "en", path = "/lookup?lang=de").bodyAsText()
+      val explicitMatches = lookup(path = "/lookup?lang=de").bodyAsText()
       assertTrue("action=\"/confirm?lang=de\"" in explicitMatches)
-      val result = confirm(assertNotNull(lookupIdIn(explicitMatches)), path = "/confirm?lang=de").bodyAsText()
+      assertTrue("<option value=\"de\" selected=\"selected\">Deutsch</option>" in explicitMatches, "mail language preselected")
+      val result = confirm(assertNotNull(lookupIdIn(explicitMatches)), path = "/confirm?lang=de", language = "en").bodyAsText()
       assertTrue("Die Anfrage ist vorgemerkt" in result && "href=\"/?lang=de\"" in result)
       assertEquals("en", t.repo.findByAddress("a@restaurant.ch")!!.language, "UI and mail language are independent")
 

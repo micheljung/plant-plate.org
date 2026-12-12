@@ -13,13 +13,14 @@ import io.ktor.server.html.*
 import io.ktor.server.routing.*
 import kotlinx.html.*
 import java.net.URI
+import java.time.Duration
 
-fun Application.configureTemplating(repo: RecipientRepository, suggestionsEnabled: Boolean) {
+fun Application.configureTemplating(repo: RecipientRepository, suggestionsEnabled: Boolean, lookupTimeout: Duration) {
   routing {
     get("/") {
       val ui = call.uiLang()
       val counts = repo.landingCounts()
-      call.respondHtml { landingPage(ui, counts, suggestionsEnabled = suggestionsEnabled) }
+      call.respondHtml { landingPage(ui, counts, suggestionsEnabled = suggestionsEnabled, lookupTimeout = lookupTimeout) }
     }
   }
 }
@@ -44,6 +45,15 @@ internal enum class Status(val css: String) {
   Error("vg-status-error"),
 }
 
+/** One outcome of a flow: shown as a full page ([statusPage]) or, in the pick flow, as a fragment ([statusBody]). */
+internal class StatusView(
+  val status: Status,
+  val title: String,
+  val message: String,
+  val heading: String = title,
+  val extra: FlowContent.() -> Unit = {},
+)
+
 /**
  * A result page: a centred card with a status icon (drawn in CSS), the heading, the message,
  * optional [extra] content and a way back.
@@ -55,16 +65,20 @@ internal fun HTML.statusPage(
   message: String,
   heading: String = title,
   extra: FlowContent.() -> Unit = {},
-) =
-  page(title, ui) {
-    section(classes = "vg-status ${status.css}") {
-      div(classes = "vg-status-icon") { attributes["aria-hidden"] = "true" }
-      h1(classes = "h3") { +heading }
-      p(classes = "text-body-secondary mb-4") { +message }
-      extra()
-      backLink(ui)
-    }
+) = statusPage(ui, StatusView(status, title, message, heading, extra))
+
+internal fun HTML.statusPage(ui: UiLang, view: StatusView) = page(view.title, ui) { statusBody(ui, view) }
+
+/** The result card itself; [back] adds the Back link (full page), else the retry button (fragment). */
+internal fun FlowContent.statusBody(ui: UiLang, view: StatusView, back: Boolean = true) {
+  section(classes = "vg-status ${view.status.css}") {
+    div(classes = "vg-status-icon") { attributes["aria-hidden"] = "true" }
+    h1(classes = "h3") { +view.heading }
+    p(classes = "text-body-secondary mb-4") { +view.message }
+    view.extra(this)
+    if (back) backLink(ui) else retryButton(ui)
   }
+}
 
 /** Invisible to people, filled in by naive bots; the only inline style of the site. */
 internal fun FlowContent.honeypot(ui: UiLang) {
@@ -89,13 +103,21 @@ internal data class LandingFallback(val name: String?)
 
 /**
  * The form posts a restaurant's name, city and country to `/lookup` (with `?lang=` when chosen
- * explicitly, so the result pages stay in that language); the mail-language select starts at the UI
- * language, and the mail preview shows the UI language's template; the other one is folded into a
+ * explicitly, so the result pages stay in that language; the mail language is chosen per match on the
+ * matches page, and on the pick result, not here), and the mail preview shows the UI language's template; the other one is folded into a
  * `<details>` block. With [fallback] the name is pre-filled, a notice asks for the town, and the
  * city/country wrapper (`#vg-place-fields`) carries `data-vg-reveal` so it stays shown. The hero shows
- * the three [counts]; the catalogue and no-reaction counts link to their lists.
+ * the three [counts]; the catalogue and no-reaction counts link to their lists. With [suggestionsEnabled]
+ * the pick stage (`#vg-pick-stage`, hidden) follows the form: `suggest.js` posts a pick there and shows
+ * the progress, then the server's fragment, in place; it aborts after [lookupTimeout] plus 5 s.
  */
-internal fun HTML.landingPage(ui: UiLang, counts: LandingCounts, fallback: LandingFallback? = null, suggestionsEnabled: Boolean) = page("plant-plate.org", ui) {
+internal fun HTML.landingPage(
+  ui: UiLang,
+  counts: LandingCounts,
+  fallback: LandingFallback? = null,
+  suggestionsEnabled: Boolean,
+  lookupTimeout: Duration,
+) = page("plant-plate.org", ui) {
   section(classes = "vg-hero vg-narrow") {
     h1 { +ui.t(de = "Bitten wir alle Restaurants, vegane Menüs anzubieten", en = "Let's ask all restaurants to offer vegan menus") }
     p(classes = "lead text-body-secondary mt-3") {
@@ -133,15 +155,13 @@ internal fun HTML.landingPage(ui: UiLang, counts: LandingCounts, fallback: Landi
     attributes["data-vg-msg-none"] = ui.t(de = "Keine Vorschläge. Sie können trotzdem suchen.", en = "No suggestions. You can still search.")
     attributes["data-vg-msg-fallback"] = ui.t(de = "Bitte auch den Ort angeben.", en = "Please also enter the town.")
     attributes["data-vg-msg-picked"] = ui.t(de = "Ausgewählt", en = "Selected")
+    attributes["data-vg-msg-error"] = ui.t(de = "Die Suche hat nicht geklappt. Bitte erneut suchen.", en = "The search did not work. Please search again.")
     attributes["data-vg-country-ch"] = ui.t(de = "Schweiz", en = "Switzerland")
     attributes["data-vg-country-de"] = ui.t(de = "Deutschland", en = "Germany")
     if (fallback != null) {
       div(classes = "alert alert-warning") {
         role = "status"
-        +ui.t(
-          de = "Diesen Ort konnten wir gerade nicht prüfen. Bitte Ort ergänzen und erneut suchen.",
-          en = "We could not check this place just now. Please add the town and search again.",
-        )
+        +fallbackNotice(ui)
       }
     }
     div(classes = "mb-3") {
@@ -203,25 +223,13 @@ internal fun HTML.landingPage(ui: UiLang, counts: LandingCounts, fallback: Landi
         }
       }
     }
-    div(classes = "mb-4") {
-      label(classes = "form-label") {
-        htmlFor = "language"
-        +ui.t(de = "Sprache der E-Mail", en = "Language of the e-mail")
-      }
-      select(classes = "form-select form-select-lg") {
-        id = "language"
-        name = "language"
-        // Each language under its own name (endonym), whatever the UI language.
-        option { value = "de"; selected = ui.lang.code == "de"; +"Deutsch" }
-        option { value = "en"; selected = ui.lang.code == "en"; +"English" }
-      }
-    }
     honeypot(ui)
     button(type = ButtonType.submit, classes = "btn btn-primary btn-lg w-100") { +ui.t(de = "Suchen", en = "Search") }
     p(classes = "vg-note text-center mt-3 mb-0") {
       +ui.t(de = "Jedes Restaurant wird nur ein einziges Mal angeschrieben", en = "Each restaurant will only be contacted once")
     }
   }
+  if (suggestionsEnabled) pickStage(ui, lookupTimeout)
   h2(classes = "h4 text-center mb-3") { +ui.t(de = "So funktioniert es", en = "How it works") }
   ol(classes = "vg-steps mb-5") {
     role = "list"
@@ -247,15 +255,53 @@ internal fun HTML.landingPage(ui: UiLang, counts: LandingCounts, fallback: Landi
   if (suggestionsEnabled) script(src = "/static/js/suggest.js") { defer = true }
 }
 
-internal fun HTML.queuedPage(ui: UiLang) = statusPage(
-  ui, Status.Ok,
+/** Where `suggest.js` shows a pick in place: the progress while it is looked up, then the server's fragment. */
+private fun FlowContent.pickStage(ui: UiLang, lookupTimeout: Duration) {
+  div(classes = "vg-pick-stage vg-narrow mb-5") {
+    id = "vg-pick-stage"
+    hidden = true
+    attributes["tabindex"] = "-1"
+    // The client gives up a little after the server's own lookup budget.
+    attributes["data-vg-pick-timeout-ms"] = lookupTimeout.plusSeconds(5).toMillis().toString()
+    div(classes = "vg-form card card-body p-4") {
+      id = "vg-pick-progress"
+      label(classes = "form-label") {
+        htmlFor = "vg-pick-bar"
+        +ui.t(de = "Wir suchen die Kontaktadresse …", en = "Looking up the contact address …")
+      }
+      progress(classes = "vg-progress") {
+        id = "vg-pick-bar"
+        max = "100"
+        value = "0"
+      }
+    }
+    div(classes = "visually-hidden") {
+      id = "vg-pick-status"
+      role = "status"
+      attributes["aria-live"] = "polite"
+    }
+    div(classes = "vg-form card card-body p-4") {
+      id = "vg-pick-result"
+      hidden = true
+    }
+  }
+}
+
+/** Why a picked place could not be resolved: on the landing fallback and on the pick flow's 503 fragment. */
+internal fun fallbackNotice(ui: UiLang) = ui.t(
+  de = "Diesen Ort konnten wir gerade nicht prüfen. Bitte Ort ergänzen und erneut suchen.",
+  en = "We could not check this place just now. Please add the town and search again.",
+)
+
+internal fun queuedView(ui: UiLang) = StatusView(
+  Status.Ok,
   title = ui.t(de = "Danke", en = "Thank you"),
   heading = ui.t(de = "Danke!", en = "Thank you!"),
   message = ui.t(de = "Die Anfrage ist vorgemerkt und wird einmalig versendet.", en = "The request is queued and will be sent once."),
 )
 
-internal fun HTML.alreadyContactedPage(ui: UiLang) = statusPage(
-  ui, Status.Warn,
+internal fun alreadyContactedView(ui: UiLang) = StatusView(
+  Status.Warn,
   title = ui.t(de = "Bereits eingereicht", en = "Already submitted"),
   message = ui.t(
     de = "Diese Adresse wurde bereits eingereicht. Wir schreiben jeder Adresse höchstens einmal, " +
@@ -265,8 +311,8 @@ internal fun HTML.alreadyContactedPage(ui: UiLang) = statusPage(
   ),
 )
 
-internal fun HTML.queueFullPage(ui: UiLang) = statusPage(
-  ui, Status.Warn,
+internal fun queueFullView(ui: UiLang) = StatusView(
+  Status.Warn,
   title = ui.t(de = "Tageslimit erreicht", en = "Daily limit reached"),
   message = ui.t(
     de = "Für heute sind keine weiteren Anfragen möglich. Bitte morgen erneut versuchen.",
@@ -274,20 +320,22 @@ internal fun HTML.queueFullPage(ui: UiLang) = statusPage(
   ),
 )
 
-internal fun HTML.forbiddenPage(ui: UiLang) = statusPage(
-  ui, Status.Error,
+internal fun forbiddenView(ui: UiLang) = StatusView(
+  Status.Error,
   title = ui.t(de = "Nicht erlaubt", en = "Forbidden"),
   message = ui.t(de = "Bitte das Formular auf dieser Website verwenden.", en = "Please use the form on this website."),
 )
 
-internal fun HTML.tooManyRequestsPage(ui: UiLang) = statusPage(
-  ui, Status.Warn,
+internal fun HTML.forbiddenPage(ui: UiLang) = statusPage(ui, forbiddenView(ui))
+
+internal fun tooManyRequestsView(ui: UiLang) = StatusView(
+  Status.Warn,
   title = ui.t(de = "Zu viele Anfragen", en = "Too many requests"),
   message = ui.t(de = "Bitte später erneut versuchen.", en = "Please try again later."),
 )
 
-internal fun HTML.unavailablePage(ui: UiLang) = statusPage(
-  ui, Status.Warn,
+internal fun unavailableView(ui: UiLang) = StatusView(
+  Status.Warn,
   title = ui.t(de = "Vorübergehend nicht verfügbar", en = "Temporarily unavailable"),
   message = ui.t(de = "Bitte in einigen Minuten erneut versuchen.", en = "Please try again in a few minutes."),
 )

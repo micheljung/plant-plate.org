@@ -17,8 +17,8 @@ class PendingMatch(val address: String, val osmId: String, val name: String, val
 }
 
 /** The matches one lookup found, in match order; [toString] holds no address or business field. */
-class PendingLookup(val language: String, val matches: List<PendingMatch>, val expiresAt: Instant) {
-  override fun toString(): String = "PendingLookup(language=$language, matches=${matches.size})"
+class PendingLookup(val matches: List<PendingMatch>, val expiresAt: Instant) {
+  override fun toString(): String = "PendingLookup(matches=${matches.size})"
 }
 
 /**
@@ -38,10 +38,10 @@ class PendingLookups(
   val size: Int get() = entries.size
 
   /** Stores the lookup's [matches] and returns its new id. */
-  fun put(language: String, matches: List<PendingMatch>): String {
+  fun put(matches: List<PendingMatch>): String {
     val now = clock.instant()
     entries.values.removeIf { !now.isBefore(it.expiresAt) }
-    val entry = PendingLookup(language, matches.toList(), now.plus(ttl))
+    val entry = PendingLookup(matches.toList(), now.plus(ttl))
     while (true) {
       val id = newId()
       if (entries.putIfAbsent(id, entry) == null) return id

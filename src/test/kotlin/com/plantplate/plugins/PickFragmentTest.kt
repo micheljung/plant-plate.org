@@ -1,0 +1,449 @@
+package com.plantplate.plugins
+
+import app.cash.sqldelight.db.QueryResult
+import app.cash.sqldelight.db.SqlCursor
+import app.cash.sqldelight.db.SqlDriver
+import app.cash.sqldelight.db.SqlPreparedStatement
+import com.plantplate.db.Database
+import com.plantplate.discovery.DiscoveryException
+import com.plantplate.discovery.OsmPlace
+import com.plantplate.discovery.OsmRef
+import com.plantplate.module
+import com.plantplate.outreach.SubmitResult
+import com.plantplate.support.ALREADY_CONTACTED_TEXT
+import com.plantplate.support.QUEUED_TEXT
+import com.plantplate.support.TestModule
+import com.plantplate.support.confirm
+import com.plantplate.support.install
+import com.plantplate.support.lookup
+import com.plantplate.support.lookupIdIn
+import io.ktor.client.statement.*
+import io.ktor.http.*
+import io.ktor.server.testing.*
+import java.io.File
+import java.sql.SQLException
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * Step 3 of the pick-to-submit flow: `POST /lookup` and `POST /confirm` (and the 429 / DB `StatusPages`
+ * handlers) answer an HTML fragment for `X-VG-Fragment: 1`, the full page otherwise.
+ */
+class PickFragmentTest {
+  private val modules = mutableListOf<TestModule>()
+
+  private val roomy = arrayOf(
+    "RATE_LIMIT_PER_HOUR" to "100",
+    "LOOKUP_RATE_LIMIT_PER_HOUR" to "100",
+    "LOOKUP_NET_RATE_LIMIT_PER_HOUR" to "100",
+  )
+
+  private val n1 = OsmRef.parse("N1")!!
+  private val fragment = mapOf("X-VG-Fragment" to "1")
+  private val hostile = "<img src=x onerror=alert(1)>\"'"
+
+  private fun module(vararg overrides: Pair<String, String>, limits: Array<Pair<String, String>> = roomy): TestModule =
+    TestModule(*limits, *overrides).also { t ->
+      modules += t
+      t.placeSource.byId[n1] = OsmPlace(
+        "node/1", "Hiltl", "https://hiltl.ch/", "zq7tag@hiltl.ch", street = "Sihlstrasse 28", place = "Zürich", postcode = "8001",
+      )
+    }
+
+  @AfterTest
+  fun tearDown() = modules.forEach { it.close() }
+
+  /** A pick as the script posts it: `osm`, the picked name, the fragment header. */
+  private suspend fun ApplicationTestBuilder.pick(
+    osm: String = "N1",
+    headers: Map<String, String> = fragment,
+    path: String = "/lookup",
+    website: String? = null,
+  ) = lookup(name = "Hiltl", city = null, country = null, osm = osm, headers = headers, path = path, website = website)
+
+  private fun vary(response: HttpResponse): List<String> =
+    response.headers.getAll(HttpHeaders.Vary).orEmpty().flatMap { it.split(',') }.map { it.trim() }
+
+  /** A fragment: no shell, no script, no address; the fragment response headers. */
+  private suspend fun assertFragment(response: HttpResponse, status: HttpStatusCode = HttpStatusCode.OK): String {
+    assertEquals(status, response.status)
+    assertEquals(ContentType.Text.Html, response.contentType()?.withoutParameters())
+    assertEquals("1", response.headers["X-VG-Fragment"])
+    assertEquals(listOf("no-store"), response.headers.getAll(HttpHeaders.CacheControl))
+    assertTrue("X-VG-Fragment" in vary(response), vary(response).toString())
+    assertNull(response.headers[HttpHeaders.SetCookie])
+    val body = response.bodyAsText()
+    assertTrue(body.trimStart().startsWith("<div class=\"vg-pick-step\">"), body)
+    for (forbidden in listOf("<html", "<nav", "<script", "@", "zq7tag", "<footer", ">Back<")) assertFalse(forbidden in body, "$forbidden in $body")
+    return body
+  }
+
+  /** A full page: the shell, `Vary: X-VG-Fragment`, no fragment response header. */
+  private suspend fun assertFullPage(response: HttpResponse): String {
+    assertNull(response.headers["X-VG-Fragment"])
+    assertTrue("X-VG-Fragment" in vary(response), vary(response).toString())
+    val body = response.bodyAsText()
+    assertTrue("<html" in body && "<nav" in body, body)
+    return body
+  }
+
+  private fun assertRetry(body: String) =
+    assertTrue(Regex("""<button type="button" class="btn btn-primary" data-vg-retry="">\s*Search again\s*</button>""").containsMatchIn(body), body)
+
+  // --- POST /lookup ---
+
+  @Test
+  fun aFoundPickIsTheResultFragmentWithLanguageSelectAndSubmit() = testApplication {
+    val t = module()
+    install(t)
+    val body = assertFragment(pick())
+    assertTrue("Is this the one?" in body, body)
+    assertTrue("Hiltl" in body && "Sihlstrasse 28, Zürich" in body && "hiltl.ch" in body, body)
+    assertEquals(1, Regex("""action="/confirm"""").findAll(body).count(), body)
+    assertTrue(Regex("""<select[^>]*name="language"""").containsMatchIn(body), body)
+    // No DE signal and no html lang: the UI language (default en).
+    assertTrue("<option value=\"en\" selected=\"selected\">" in body, body)
+    assertNotNull(lookupIdIn(body))
+    assertTrue(Regex("""<input[^>]*name="match"[^>]*value="0"""").containsMatchIn(body), body)
+    assertTrue(Regex("""<input[^>]*name="website"""").containsMatchIn(body), "the honeypot")
+    assertTrue(Regex("""<button type="submit" class="btn btn-primary">\s*Submit\s*</button>""").containsMatchIn(body), body)
+    assertFalse("Confirm this one" in body)
+    assertRetry(body)
+  }
+
+  @Test
+  fun aGermanPostcodePresetsGermanWhileTheUiLanguageIsEnglish() = testApplication {
+    val t = module()
+    val n2 = OsmRef.parse("N2")!!
+    t.placeSource.byId[n2] = OsmPlace("node/2", "Cafe Berlin", null, "zq7tag@cafe-berlin.de", place = "Berlin", postcode = "10115")
+    install(t)
+    val body = assertFragment(pick(osm = "N2"))
+    assertTrue("<option value=\"de\" selected=\"selected\">" in body, body)
+    assertFalse("<option value=\"en\" selected" in body, body)
+  }
+
+  @Test
+  fun theFoundFragmentKeepsAnExplicitLanguageInItsFormAndPresetsIt() = testApplication {
+    install(module())
+    val response = pick(path = "/lookup?lang=de")
+    val body = assertFragment(response)
+    assertTrue("Ist es dieses?" in body && "Absenden" in body && "Erneut suchen" in body, body)
+    assertTrue("action=\"/confirm?lang=de\"" in body, body)
+    assertTrue("<option value=\"de\" selected=\"selected\">" in body, body)
+    // ?lang chosen: Accept-Language was not consulted.
+    assertEquals(listOf("X-VG-Fragment"), vary(response))
+  }
+
+  @Test
+  fun notFoundIsAFragmentWithRetry() = testApplication {
+    install(module())
+    val body = assertFragment(pick(osm = "R999"))
+    assertTrue("Nothing found" in body, body)
+    assertRetry(body)
+  }
+
+  @Test
+  fun everyResolveFailureIsA503FragmentWithTheFallbackNotice() {
+    val cases = listOf(
+      Triple("lock_busy", emptyArray<Pair<String, String>>()) { t: TestModule -> t.placeSource.lockHeld = true },
+      Triple("unavailable", emptyArray()) { t: TestModule -> t.placeSource.byIdBehaviour = { throw DiscoveryException("Overpass returned HTTP 500") } },
+      Triple("paused", arrayOf("LOOKUP_GLOBAL_PER_HOUR" to "0")) { _: TestModule -> },
+    )
+    for ((label, env, arrange) in cases) {
+      val t = module(*env)
+      testApplication {
+        install(t)
+        arrange(t)
+        val body = assertFragment(pick(), HttpStatusCode.ServiceUnavailable)
+        assertTrue("We could not check this place just now. Please add the town and search again." in body, label)
+        assertRetry(body)
+        assertFalse("name=\"city\"" in body, "not the landing form: $label")
+        assertEquals(0, t.rowCount())
+      }
+    }
+  }
+
+  @Test
+  fun anInvalidRefIsA400Fragment() = testApplication {
+    val t = module()
+    install(t)
+    val body = assertFragment(pick(osm = "N1<b>"), HttpStatusCode.BadRequest)
+    assertTrue("Invalid input" in body, body)
+    assertRetry(body)
+    assertEquals(0, t.placeSource.findByIdCalls.get())
+  }
+
+  @Test
+  fun aFullQueueIsA503Fragment() = testApplication {
+    val t = module("DAILY_QUEUE_CAP" to "1")
+    install(t)
+    assertEquals(SubmitResult.Queued, t.repo.submit("other@elsewhere.ch", "de"))
+    val body = assertFragment(pick(), HttpStatusCode.ServiceUnavailable)
+    assertTrue("Daily limit reached" in body, body)
+    assertEquals(0, t.placeSource.findByIdCalls.get())
+  }
+
+  @Test
+  fun theHoneypotIsTheNotFoundFragment() = testApplication {
+    val t = module()
+    install(t)
+    val body = assertFragment(pick(website = "bot"))
+    assertTrue("Nothing found" in body, body)
+    assertEquals(0, t.placeSource.findByIdCalls.get())
+  }
+
+  @Test
+  fun aForeignOriginIsA403Fragment() = testApplication {
+    val t = module()
+    install(t)
+    val body = assertFragment(pick(headers = fragment + (HttpHeaders.Origin to "https://evil.example")), HttpStatusCode.Forbidden)
+    assertTrue("Forbidden" in body, body)
+    assertEquals(0, t.placeSource.findByIdCalls.get())
+  }
+
+  @Test
+  fun aCrossSiteFetchGetsNoFragmentButA403() = testApplication {
+    val t = module()
+    install(t)
+    for (site in listOf("cross-site", "same-site", "none")) {
+      val body = assertFragment(pick(headers = fragment + ("Sec-Fetch-Site" to site)), HttpStatusCode.Forbidden)
+      assertTrue("Forbidden" in body, site)
+    }
+    assertEquals(0, t.placeSource.findByIdCalls.get())
+    assertEquals(HttpStatusCode.OK, pick(headers = fragment + ("Sec-Fetch-Site" to "same-origin")).status)
+    // The check is for fragment mode only: a classic form post is judged by Origin/Referer as before.
+    assertEquals(HttpStatusCode.OK, pick(headers = mapOf("Sec-Fetch-Site" to "cross-site")).status)
+  }
+
+  @Test
+  fun aTypedLookupWithTheHeaderIsAFragmentToo() = testApplication {
+    val t = module()
+    install(t)
+    t.placeSource.places = listOf(OsmPlace("node/1", "Hiltl", null, "zq7tag@hiltl.ch", street = "Sihlstrasse 28", place = "Zürich"))
+    val body = assertFragment(lookup(headers = fragment))
+    assertTrue("Which one is it?" in body && "Confirm this one" in body, body)
+    assertNotNull(lookupIdIn(body))
+    assertRetry(body)
+  }
+
+  @Test
+  fun withoutTheHeaderTheResponsesAreFullPagesThatVaryOnIt() = testApplication {
+    val t = module()
+    install(t)
+    val found = pick(headers = emptyMap())
+    assertEquals(listOf("no-store"), found.headers.getAll(HttpHeaders.CacheControl))
+    assertTrue("Accept-Language" in vary(found) && "X-VG-Fragment" in vary(found), vary(found).toString())
+    val body = assertFullPage(found)
+    assertTrue("Is this the one?" in body && "Confirm this one" in body && "data-vg-retry" !in body, body)
+    assertTrue(">Back<" in assertFullPage(pick(osm = "R999", headers = emptyMap())).replace(Regex("\\s+"), ""), "the Back link")
+    t.placeSource.lockHeld = true
+    val fallback = pick(headers = emptyMap())
+    assertEquals(HttpStatusCode.ServiceUnavailable, fallback.status)
+    assertTrue("name=\"city\"" in assertFullPage(fallback), "the landing fallback")
+  }
+
+  @Test
+  fun aFragmentVariesOnAcceptLanguageWhenItWasConsulted() = testApplication {
+    install(module())
+    val response = pick(headers = fragment + (HttpHeaders.AcceptLanguage to "de"))
+    val body = assertFragment(response)
+    assertTrue("Ist es dieses?" in body, body)
+    assertTrue("Accept-Language" in vary(response) && "X-VG-Fragment" in vary(response), vary(response).toString())
+  }
+
+  // --- POST /confirm ---
+
+  private suspend fun ApplicationTestBuilder.pickedId(): String = assertNotNull(lookupIdIn(assertFragment(pick())))
+
+  @Test
+  fun confirmQueuedIsAFragmentAndStoresThePostedLanguage() = testApplication {
+    val t = module()
+    install(t)
+    val body = assertFragment(confirm(pickedId(), language = "de", headers = fragment))
+    assertTrue(QUEUED_TEXT in body, body)
+    assertRetry(body)
+    val row = assertNotNull(t.repo.findByAddress("zq7tag@hiltl.ch"))
+    assertEquals("queued" to "de", row.status to row.language)
+  }
+
+  @Test
+  fun confirmAlreadyContactedIsAFragment() = testApplication {
+    val t = module()
+    install(t)
+    assertEquals(SubmitResult.Queued, t.repo.submit("zq7tag@hiltl.ch", "de"))
+    val body = assertFragment(confirm(pickedId(), headers = fragment))
+    assertTrue(ALREADY_CONTACTED_TEXT in body, body)
+    assertEquals(1, t.rowCount())
+  }
+
+  @Test
+  fun confirmQueueFullIsA503Fragment() = testApplication {
+    val t = module("DAILY_QUEUE_CAP" to "1")
+    install(t)
+    val id = pickedId()
+    assertEquals(SubmitResult.Queued, t.repo.submit("other@elsewhere.ch", "de"))
+    val body = assertFragment(confirm(id, headers = fragment), HttpStatusCode.ServiceUnavailable)
+    assertTrue("Daily limit reached" in body, body)
+  }
+
+  @Test
+  fun confirmExpiredIsA400Fragment() = testApplication {
+    val t = module()
+    install(t)
+    val body = assertFragment(confirm("nope", headers = fragment), HttpStatusCode.BadRequest)
+    assertTrue("Search expired" in body, body)
+    assertRetry(body)
+    assertEquals(0, t.rowCount())
+  }
+
+  @Test
+  fun confirmWithAnInvalidLanguageIsA400FragmentAndDoesNotSpendTheLookup() = testApplication {
+    val t = module()
+    install(t)
+    val id = pickedId()
+    for (language in listOf("fr", null)) {
+      val body = assertFragment(confirm(id, language = language, headers = fragment), HttpStatusCode.BadRequest)
+      assertTrue("Language missing" in body, body)
+    }
+    assertEquals(0, t.rowCount())
+    assertTrue(QUEUED_TEXT in assertFragment(confirm(id, language = "en", headers = fragment)))
+    assertEquals(1, t.placeSource.findByIdCalls.get())
+  }
+
+  @Test
+  fun confirmHoneypotIsTheQueuedFragmentAndQueuesNothing() = testApplication {
+    val t = module()
+    install(t)
+    val body = assertFragment(confirm(pickedId(), website = "bot", headers = fragment))
+    assertTrue(QUEUED_TEXT in body, body)
+    assertEquals(0, t.rowCount())
+  }
+
+  @Test
+  fun confirmFromAForeignOriginOrCrossSiteIsA403FragmentAndDoesNotSpendTheLookup() = testApplication {
+    val t = module()
+    install(t)
+    val id = pickedId()
+    for (extra in listOf(HttpHeaders.Origin to "https://evil.example", "Sec-Fetch-Site" to "cross-site")) {
+      val body = assertFragment(confirm(id, headers = fragment + extra), HttpStatusCode.Forbidden)
+      assertTrue("Forbidden" in body, extra.first)
+    }
+    assertEquals(0, t.rowCount())
+    assertTrue(QUEUED_TEXT in assertFragment(confirm(id, headers = fragment)))
+  }
+
+  @Test
+  fun confirmWithoutTheHeaderIsTheFullPageVaryingOnIt() = testApplication {
+    val t = module()
+    install(t)
+    val response = confirm(assertNotNull(lookupIdIn(pick(headers = emptyMap()).bodyAsText())))
+    assertTrue(QUEUED_TEXT in assertFullPage(response))
+    assertTrue("Accept-Language" in vary(response), vary(response).toString())
+  }
+
+  // --- StatusPages: 429, DB closed, DB busy ---
+
+  @Test
+  fun tooManyRequestsIsANoStoreFragmentWithTheHeaderAndTheFullPageWithout() = testApplication {
+    install(module(limits = arrayOf("RATE_LIMIT_PER_HOUR" to "1", "LOOKUP_RATE_LIMIT_PER_HOUR" to "1", "LOOKUP_NET_RATE_LIMIT_PER_HOUR" to "100")))
+    assertEquals(HttpStatusCode.OK, pick(website = "bot").status)
+    assertEquals(HttpStatusCode.OK, confirm("x", website = "bot").status)
+    for (response in listOf(pick(), confirm("x", website = "bot", headers = fragment))) {
+      val body = assertFragment(response, HttpStatusCode.TooManyRequests)
+      assertTrue("Too many requests" in body, body)
+      assertRetry(body)
+    }
+    val full = pick(headers = emptyMap())
+    assertEquals(HttpStatusCode.TooManyRequests, full.status)
+    assertTrue("Too many requests" in assertFullPage(full))
+  }
+
+  @Test
+  fun aClosedDatabaseIsA503Fragment() = testApplication {
+    val t = module()
+    install(t)
+    startApplication()
+    t.db.close()
+    val body = assertFragment(pick(), HttpStatusCode.ServiceUnavailable)
+    assertTrue("Temporarily unavailable" in body, body)
+    val full = pick(headers = emptyMap())
+    assertEquals(HttpStatusCode.ServiceUnavailable, full.status)
+    assertTrue("Temporarily unavailable" in assertFullPage(full))
+  }
+
+  /** Delegates to [delegate]; while [busy], every query fails with SQLITE_BUSY. */
+  private class BusyDriver(private val delegate: SqlDriver) : SqlDriver by delegate {
+    @Volatile var busy = false
+
+    override fun <R> executeQuery(
+      identifier: Int?,
+      sql: String,
+      mapper: (SqlCursor) -> QueryResult<R>,
+      parameters: Int,
+      binders: (SqlPreparedStatement.() -> Unit)?,
+    ): QueryResult<R> =
+      if (busy) throw SQLException("database is locked", null, 5) else delegate.executeQuery(identifier, sql, mapper, parameters, binders)
+  }
+
+  @Test
+  fun aBusyDatabaseIsA503Fragment() = testApplication {
+    val t = module()
+    val driver = BusyDriver(t.db.driver)
+    application {
+      module(
+        t.config, t.mailer, Database(driver), t.clock, startWorker = false, safeHttp = null, placeSource = t.placeSource,
+        scraper = t.scraper, lookupScraper = t.lookupScraper, oidcClient = t.oidc, suggestionSource = t.suggestions,
+      )
+    }
+    startApplication()
+    driver.busy = true
+    val body = assertFragment(pick(), HttpStatusCode.ServiceUnavailable)
+    assertTrue("Temporarily unavailable" in body, body)
+    val full = pick(headers = emptyMap())
+    assertEquals(HttpStatusCode.ServiceUnavailable, full.status)
+    assertTrue("Temporarily unavailable" in assertFullPage(full))
+    driver.busy = false
+  }
+
+  // --- Hostile data (AC 12) ---
+
+  private fun assertOnlyEscaped(body: String, what: String) {
+    assertTrue("&lt;img" in body, "$what: escaped name")
+    assertFalse("<img" in body, "$what: raw tag")
+    assertFalse("<script" in body, "$what: script")
+    assertFalse(Regex("""<[^>]*\son[a-z]+\s*=""", RegexOption.IGNORE_CASE).containsMatchIn(body), "$what: an on*= attribute")
+    assertFalse(hostile in body, "$what: unescaped")
+  }
+
+  @Test
+  fun hostilePlaceDataAppearsOnlyEscapedInTheFragmentAndTheMatchesPage() = testApplication {
+    val t = module()
+    install(t)
+    val place = OsmPlace(
+      "node/1", "Hiltl $hostile", "https://hiltl.ch/$hostile", "zq7tag@hiltl.ch", street = "Strasse $hostile", place = "Zürich $hostile",
+    )
+    t.placeSource.byId[n1] = place
+    t.placeSource.places = listOf(place)
+    val fragmentBody = assertFragment(pick())
+    assertTrue("Hiltl" in fragmentBody, fragmentBody)
+    assertOnlyEscaped(fragmentBody, "fragment")
+    val matches = lookup(name = "Hiltl", headers = emptyMap())
+    assertEquals(HttpStatusCode.OK, matches.status)
+    val page = assertFullPage(matches)
+    assertTrue("Which one is it?" in page, page)
+    assertOnlyEscaped(page, "matches page")
+  }
+
+  @Test
+  fun theFragmentBuildersUseNoUnsafeBlock() {
+    for (path in listOf("Fragment.kt", "Lookup.kt", "Templating.kt")) {
+      val source = File("src/main/kotlin/com/plantplate/plugins/$path").readText()
+      assertFalse(Regex("""\bunsafe\s*\{""").containsMatchIn(source), path)
+    }
+  }
+}

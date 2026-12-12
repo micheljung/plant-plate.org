@@ -67,6 +67,16 @@ class StaticAssetsTest {
     }
   }
 
+  /** The pick flow adopts server fragments through `DOMParser` only; no HTML string ever reaches the DOM otherwise. */
+  @Test
+  fun suggestScriptNeverWritesHtmlStrings() {
+    val js = String(resource("static/js/suggest.js"), Charsets.UTF_8)
+    for (forbidden in listOf("innerHTML", "insertAdjacentHTML", "eval(", "://")) {
+      assertFalse(forbidden in js, forbidden)
+    }
+    assertTrue("DOMParser" in js && "replaceChildren" in js, "fragments are adopted through DOMParser")
+  }
+
   @Test
   fun bootstrapIsTheUnmodifiedUpstreamFile() {
     val bytes = resource("static/css/bootstrap.min.css")
@@ -89,7 +99,7 @@ class StaticAssetsTest {
   @Test
   fun appClassNamesAreNotBootstrapSelectors() {
     val bootstrap = String(resource("static/css/bootstrap.min.css"), Charsets.UTF_8)
-    for (name in listOf("vg-placeholder", "vg-actions", "vg-progress", "vg-nav", "vg-hero", "vg-form", "vg-steps", "vg-status", "vg-prose", "vg-narrow", "vg-skip", "vg-counter", "vg-listing", "vg-note", "vg-status-icon", "vg-status-ok", "vg-status-warn", "vg-status-error", "vg-suggest", "vg-suggest-list", "vg-suggest-item", "vg-suggest-active", "vg-suggest-name", "vg-suggest-meta", "hp", "token", "mail-preview")) {
+    for (name in listOf("vg-placeholder", "vg-actions", "vg-progress", "vg-nav", "vg-hero", "vg-form", "vg-steps", "vg-status", "vg-prose", "vg-narrow", "vg-skip", "vg-counter", "vg-listing", "vg-note", "vg-status-icon", "vg-status-ok", "vg-status-warn", "vg-status-error", "vg-suggest", "vg-suggest-list", "vg-suggest-item", "vg-suggest-active", "vg-suggest-name", "vg-suggest-meta", "vg-pick-stage", "vg-pick-step", "hp", "token", "mail-preview")) {
       assertFalse(Regex("""\.${Regex.escape(name)}(?![\w-])""").containsMatchIn(bootstrap), name)
     }
   }
@@ -97,7 +107,7 @@ class StaticAssetsTest {
   private companion object {
 
     /** Bootstrap 5.3.9 `dist/css/bootstrap.min.css`, the SRI hash published on getbootstrap.com. */
-    const val SUGGEST_JS_SHA384 = "sha384-2Q0DRVjkATj1EH5gE36aObI+eS9EvsYEOVQ/MsIoPs/TtMhZawdG6tG5CTM3/RuI"
+    const val SUGGEST_JS_SHA384 = "sha384-IZm1mYFUUSgbijrJd1602IJONgRSeXf7t+cR6LiCoWG9EtckL0mH/cTbCLKywCfs"
 
     const val SUGGEST_JS_CONTENT_TYPE = "text/javascript; charset=UTF-8"
 

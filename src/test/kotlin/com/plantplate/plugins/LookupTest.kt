@@ -64,8 +64,8 @@ class LookupTest {
 
   private suspend fun ApplicationTestBuilder.metrics(): String = client.get("/metrics-micrometer").bodyAsText()
 
-  private suspend fun ApplicationTestBuilder.foundId(language: String = "de"): String {
-    val response = lookup(language = language)
+  private suspend fun ApplicationTestBuilder.foundId(): String {
+    val response = lookup()
     assertEquals(HttpStatusCode.OK, response.status)
     return assertNotNull(lookupIdIn(response.bodyAsText()))
   }
@@ -97,7 +97,7 @@ class LookupTest {
   fun aLookupShowsTheMatchesWithoutAnyAddress() = testApplication {
     val t = module()
     install(t)
-    val response = lookup(language = "en")
+    val response = lookup()
     assertEquals(HttpStatusCode.OK, response.status)
     assertEquals("no-store", response.headers[HttpHeaders.CacheControl])
     assertNull(response.headers[HttpHeaders.SetCookie])
@@ -108,6 +108,11 @@ class LookupTest {
     assertFalse("href=\"https://foo.ch" in body, "no link to the site")
     for (secret in listOf("zq7kontakt", "zq7tag", "@")) assertFalse(secret in body, secret)
     assertEquals(2, Regex("""action="/confirm"""").findAll(body).count())
+    // Each card has its own select, preset to its own match's recommendation (scraped html lang de; else the UI language en).
+    val card0 = body.substringAfter("""id="language-0"""").substringBefore("""id="language-1"""")
+    val card1 = body.substringAfter("""id="language-1"""")
+    assertTrue("<option value=\"de\" selected" in card0 && "<option value=\"en\" selected" !in card0, card0)
+    assertTrue("<option value=\"en\" selected" in card1 && "<option value=\"de\" selected" !in card1, card1)
     assertEquals(listOf(FakePlaceSource.Search(Country.CH, "Zürich", null, "Hiltl")), t.placeSource.searches)
     assertTrue("lookup_total{outcome=\"found\"}" in metrics())
     assertTrue("lookup_pending 1.0" in metrics())
@@ -117,8 +122,8 @@ class LookupTest {
   fun confirmingQueuesTheChosenAddressWithTheLookupsLanguageOnce() = testApplication {
     val t = module()
     install(t)
-    val id = foundId(language = "en")
-    val response = confirm(id, match = "0")
+    val id = foundId()
+    val response = confirm(id, match = "0", language = "en")
     assertEquals(HttpStatusCode.OK, response.status)
     assertEquals("no-store", response.headers[HttpHeaders.CacheControl])
     val body = response.bodyAsText()

@@ -2,6 +2,7 @@ package com.plantplate.plugins
 
 import com.plantplate.discovery.Country
 import com.plantplate.discovery.OsmPlace
+import com.plantplate.discovery.OsmRef
 import com.plantplate.support.CookieJar
 import com.plantplate.support.SUGGEST_SCRIPT_TAG
 import com.plantplate.support.TestModule
@@ -135,6 +136,21 @@ class NoThirdPartyAssetsTest {
     bodies["no-reaction"] = client.get("/no-reaction").bodyAsText()
     assertTrue("href=\"https://listed.example/menu\"" in bodies.getValue("catalogue"))
     assertTrue("href=\"https://silent.example/\"" in bodies.getValue("no-reaction"))
+    // The pick flow's HTML fragments (`X-VG-Fragment: 1`): resolve found and not found, 503, confirm outcomes.
+    val fragment = mapOf("X-VG-Fragment" to "1")
+    t.placeSource.byId[OsmRef.parse("N1")!!] =
+      OsmPlace("node/1", "Hiltl", "https://hiltl.ch/", "zq7tag@hiltl.ch", street = "Sihlstrasse 28", place = "Zürich")
+    val pickFound = lookup(name = "Hiltl", city = null, country = null, osm = "N1", headers = fragment).bodyAsText()
+    bodies["fragment-found"] = pickFound
+    bodies["fragment-not-found"] = lookup(name = "Hiltl", city = null, country = null, osm = "N2", headers = fragment).bodyAsText()
+    t.placeSource.lockHeld = true
+    bodies["fragment-503"] = lookup(name = "Hiltl", city = null, country = null, osm = "N1", headers = fragment).bodyAsText()
+    t.placeSource.lockHeld = false
+    val pickId = assertNotNull(lookupIdIn(pickFound))
+    bodies["fragment-confirm-invalid-language"] = confirm(pickId, language = "fr", headers = fragment).bodyAsText()
+    bodies["fragment-confirm-queued"] = confirm(pickId, language = "de", headers = fragment).bodyAsText()
+    bodies["fragment-confirm-expired"] = confirm("nope", headers = fragment).bodyAsText()
+    for (name in bodies.keys.filter { it.startsWith("fragment-") }) assertTrue("vg-pick-step" in bodies.getValue(name), name)
     for ((name, body) in bodies) assertSelfContained("lookup page $name", body, admin = false)
     assertSelfContained("lookup page resolve-fallback", fallback.bodyAsText(), admin = false, allowSuggestScript = true)
     assertTrue("href=\"https://restaurant.example/\"" in bodies.getValue("not-found-with-website"))

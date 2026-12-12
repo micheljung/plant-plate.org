@@ -51,6 +51,22 @@ class NameLookupTest {
   }
 
   @Test
+  fun languageHintComesFromTheTagsOfATagOnlyPlace() {
+    places.places = listOf(
+      OsmPlace("node/1", "Hiltl", null, "info@hiltl.ch", postcode = "10115"),
+      OsmPlace("node/2", "Hiltl Zwei", null, "info@hiltl2.ch", postcode = "8001"),
+    )
+    assertEquals(listOf("de", null), found(lookup().run("Hiltl")).map { it.languageHint })
+  }
+
+  @Test
+  fun languageHintComesFromTheScrapedHtmlLang() {
+    places.places = listOf(place(1, "Hiltl", website = "https://hiltl.ch"))
+    scraper.results["https://hiltl.ch/"] = ScrapeResult("info@hiltl.ch", "fr-CH")
+    assertEquals(listOf("en"), found(lookup().run("Hiltl")).map { it.languageHint })
+  }
+
+  @Test
   fun accentsAndSharpSAreFoldedInTheSecondFilter() {
     places.places = listOf(place(1, "Café Zähringer", email = "a@zaehringer.ch"), place(2, "Gasthaus Straße", email = "b@strasse.ch"))
     assertEquals(listOf("Café Zähringer"), found(lookup().run("Cafe Zahringer")).map { it.name })
@@ -206,7 +222,7 @@ class NameLookupTest {
 
   @Test
   fun aMatchsToStringOmitsTheAddress() {
-    val match = Match("Hiltl", "Sihlstrasse 28", "Zürich", "hiltl.ch", "zq7kontakt@hiltl.ch", "node/7", "https://hiltl.ch/zq7site")
+    val match = Match("Hiltl", "Sihlstrasse 28", "Zürich", "hiltl.ch", "zq7kontakt@hiltl.ch", "node/7", "https://hiltl.ch/zq7site", null)
     for (field in listOf("zq7kontakt", "node/7", "zq7site")) assertFalse(field in match.toString(), match.toString())
   }
 }

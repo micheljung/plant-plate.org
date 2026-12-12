@@ -200,8 +200,8 @@ version, as usual.
 
 ## Name lookup
 
-The public form on `/` asks for a business name, city and country (CH or DE) and the mail
-language. `POST /lookup` searches Overpass by name inside the city, reads the website of places
+The public form on `/` asks for a business name, city and country (CH or DE); the mail
+language is chosen on the pick result or per matches card. `POST /lookup` searches Overpass by name inside the city, reads the website of places
 without a usable OSM e-mail tag, and shows up to 5 matches without their address. An address
 (OSM tag or scraped) counts only on the place's own website domain; an OSM e-mail tag on a foreign
 domain is ignored and the website is read instead. A tag on a place without a website cannot be
@@ -245,7 +245,9 @@ typed text but not the visitor's IP. Nothing is stored or logged. A picked row p
 (charged to `LOOKUP_GLOBAL_PER_HOUR` and the per-IP lookup limit like a name lookup, also when it
 ends not-found) and then reads its e-mail tag or scrapes its website as usual. If that fails (busy
 lock, budget, Overpass down, paused) the landing form comes back (503) with the name filled in and
-the city field shown, so the old name + city search is one submit away.
+the city field shown, so the old name + city search is one submit away. With JavaScript a failed pick
+shows a 503 fragment in place with a "Search again" button that restores the form; the full-page
+landing fallback remains for visitors without JavaScript or when the script fails.
 
 Suggestions are on only while both `SUGGEST_GLOBAL_PER_HOUR` and `LOOKUP_GLOBAL_PER_HOUR` are above 0.
 
@@ -314,7 +316,7 @@ At `/metrics-micrometer` (Prometheus format):
 - `lookup_total{outcome}`: name lookups by outcome (`found`, `not_found`, `unavailable`, `lock_busy`,
   `global_limited`, `paused`, `queue_full`, `invalid`). Alert on the share of `unavailable` plus
   `global_limited`. `lock_busy` means an admin search was running; it says nothing about Overpass health.
-- `lookup_confirm_total{outcome}`: confirms (`queued`, `already_contacted`, `queue_full`, `expired`).
+- `lookup_confirm_total{outcome}`: confirms (`queued`, `already_contacted`, `queue_full`, `expired`, `invalid` for a missing or invalid language).
 - `suggest_total{outcome}`: suggestion requests (`ok`, `empty`, `invalid`, `forbidden`, `disabled`,
   `global_limited`, `timeout`, `error`). Alert on the share of `timeout` plus `error` (Photon health).
 - `lookup_resolve_total{outcome}`: picked suggestions resolved through `POST /lookup` (`found`,

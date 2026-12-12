@@ -341,6 +341,46 @@ class PrivacyLogTest {
   }
 
   /**
+   * The same flows in fragment mode (`X-VG-Fragment: 1`): a pick that is found, one not found and one
+   * with a busy lock, a confirm that queues and one with an invalid language. No name, ref, street,
+   * city, address, host or lookup id appears in any log event or in `/metrics-micrometer`.
+   */
+  @Test
+  fun noFragmentDataInAnyLogEventOrMetric() {
+    val refs = listOf("N7741", "W7742")
+    val secrets = (listOf("Zq7FragName", "Zq7fragstrasse 9", "Zq7fragstadt", "zq7frag@fragpick.ch", "zq7frag", "fragpick.ch") + refs).toMutableList()
+    val fragment = mapOf("X-VG-Fragment" to "1")
+    val metrics = StringBuilder()
+    TestModule(
+      "RATE_LIMIT_PER_HOUR" to "100",
+      "LOOKUP_RATE_LIMIT_PER_HOUR" to "100",
+      "LOOKUP_NET_RATE_LIMIT_PER_HOUR" to "100",
+      "LOOKUP_LOCK_WAIT_SECONDS" to "1",
+    ).use { m ->
+      m.placeSource.byId[OsmRef.parse(refs[0])!!] =
+        OsmPlace("node/7741", "Zq7FragName", null, "zq7frag@fragpick.ch", street = "Zq7fragstrasse 9", place = "Zq7fragstadt")
+      testApplication {
+        install(m)
+        val found = lookup(name = "Zq7FragName", city = null, country = null, osm = refs[0], headers = fragment)
+        assertEquals(HttpStatusCode.OK, found.status)
+        val id = assertNotNull(lookupIdIn(found.bodyAsText()))
+        secrets += id
+        assertEquals(HttpStatusCode.BadRequest, confirm(id, language = "fr", headers = fragment).status) // invalid language
+        assertEquals(HttpStatusCode.OK, confirm(id, language = "de", headers = fragment).status) // queued
+        assertEquals(HttpStatusCode.OK, lookup(name = "Zq7FragName", city = null, country = null, osm = refs[1], headers = fragment).status) // not found
+        m.placeSource.lockHeld = true
+        assertEquals(
+          HttpStatusCode.ServiceUnavailable,
+          lookup(name = "Zq7FragName", city = null, country = null, osm = refs[0], headers = fragment).status,
+        ) // lock busy
+        metrics.append(client.get("/metrics-micrometer").bodyAsText())
+      }
+    }
+    for (secret in secrets) assertTrue(secret !in metrics, "metrics leak a secret")
+    assertNoneLogged(secrets)
+  }
+
+  /**
    * A visitor confirm that stores a business (typed city as fallback), its mail, the upload page
    * (GET, an invalid POST, a submit, a resubmit, an `Origin: null` POST, a bogus token), both public
    * lists, an admin approve, the admin Listings section with `?q=` and two delists: no business name,

@@ -18,7 +18,6 @@ import com.plantplate.outreach.RecipientRepository
 import com.plantplate.outreach.SubmitResult
 import io.ktor.http.*
 import io.ktor.server.application.*
-import io.ktor.server.html.*
 import io.ktor.server.plugins.ratelimit.*
 import io.ktor.server.request.*
 import io.ktor.server.response.*
@@ -41,6 +40,11 @@ private val languages = setOf("de", "en")
  * With a non-empty `osm` field (a picked suggestion, e.g. `N123`) the lookup resolves that one object
  * instead ([NameLookup.resolve]); city and country are ignored, and the posted name only refills the
  * landing form, which a failed resolve shows again (503) so the visitor can search by name and city.
+ *
+ * With the `X-VG-Fragment` request header (the script's pick) `/lookup`, `/confirm` and their error pages
+ * answer an HTML fragment (no shell, `Vary: X-VG-Fragment`) instead of the full page. `/confirm` requires
+ * a `language` (`de` or `en`), checked before the lookup is spent, so an invalid one counts as `invalid`
+ * and the visitor can retry.
  *
  * Metrics carry outcome labels only: `lookup_total{outcome}`, `lookup_resolve_total{outcome}` and
  * `lookup_confirm_total{outcome}`. Nothing about the query, the places or the addresses is logged.
@@ -67,42 +71,49 @@ fun Application.configureLookup(
           call.response.header(HttpHeaders.CacheControl, "no-store")
           val params = call.receiveParameters()
           // 1. Honeypot: a bot gets exactly the page of an empty search and nothing happens.
-          if (!params["website"].isNullOrEmpty()) return@post call.respondHtml { notFoundPage(ui, emptyList(), incomplete = false) }
-          // 2. Origin/Referer.
-          if (!sameOrigin(call.request.headers[HttpHeaders.Origin], call.request.headers[HttpHeaders.Referrer], publicHost)) {
-            return@post call.respondHtml(HttpStatusCode.Forbidden) { forbiddenPage(ui) }
+          if (!params["website"].isNullOrEmpty()) return@post call.respondStatus(ui = ui, view = notFoundView(ui, emptyList(), incomplete = false))
+          // 2. Origin/Referer; a fragment only for a same-origin fetch.
+          if (!sameOrigin(call.request.headers[HttpHeaders.Origin], call.request.headers[HttpHeaders.Referrer], publicHost) ||
+            !call.fragmentSiteAllowed()
+          ) {
+            return@post call.respondStatus(HttpStatusCode.Forbidden, ui, forbiddenView(ui))
           }
           val queueFull = suspend { repo.countCreatedSince(RecipientRepository.utcDayStart(clock.millis())) >= config.dailyQueueCap }
           // A picked suggestion: resolve that one object.
           if (!params["osm"].isNullOrEmpty()) {
             val ref = OsmRef.parse(params["osm"])
-            val language = params["language"]?.takeIf { it in languages }
-            if (ref == null || language == null) {
+            if (ref == null) {
               resolveCounted("invalid")
-              return@post call.respondHtml(HttpStatusCode.BadRequest) { lookupInvalidPage(ui) }
+              return@post call.respondStatus(HttpStatusCode.BadRequest, ui, lookupInvalidView(ui))
             }
             if (queueFull()) {
               resolveCounted("queue_full")
-              return@post call.respondHtml(HttpStatusCode.ServiceUnavailable) { queueFullPage(ui) }
+              return@post call.respondStatus(HttpStatusCode.ServiceUnavailable, ui, queueFullView(ui))
             }
             when (val outcome = lookup.resolve(ref)) {
               is LookupOutcome.Found -> {
-                val id = pending.put(language, outcome.matches.map { it.pending(city = it.place) })
+                val id = pending.put(outcome.matches.map { it.pending(city = it.place) })
                 resolveCounted("found")
-                call.respondHtml { matchesPage(ui, outcome.matches, id, single = outcome.matches.size == 1) }
+                call.respondView(
+                  full = { matchesPage(ui, outcome.matches, id, single = outcome.matches.size == 1) },
+                  fragment = { pickResultBody(ui, outcome.matches, id) },
+                )
               }
               is LookupOutcome.NotFound -> {
                 resolveCounted(if (outcome.websites.isEmpty()) "not_found" else "not_found_website")
-                call.respondHtml { notFoundPage(ui, outcome.websites, outcome.incomplete) }
+                call.respondStatus(ui = ui, view = notFoundView(ui, outcome.websites, outcome.incomplete))
               }
               LookupOutcome.Unavailable, LookupOutcome.LockBusy, LookupOutcome.GlobalLimited, LookupOutcome.Paused -> {
                 resolveCounted(failureLabel(outcome))
-                // Never a dead end: the landing form again, name kept, city and country shown.
+                // Never a dead end: the landing form again, name kept, city and country shown; in the
+                // pick flow the notice with the retry, which restores that form in place.
                 val fallback = LandingFallback(name = RestaurantName.normalize(params["name"]))
                 val counts = repo.landingCounts()
-                call.respondHtml(HttpStatusCode.ServiceUnavailable) {
-                  landingPage(ui, counts, fallback, suggestionsEnabled = config.suggestionsEnabled)
-                }
+                call.respondView(
+                  HttpStatusCode.ServiceUnavailable,
+                  full = { landingPage(ui, counts, fallback, suggestionsEnabled = config.suggestionsEnabled, lookupTimeout = config.lookupTimeout) },
+                  fragment = { statusBody(ui, resolveFailedView(ui), back = false) },
+                )
               }
             }
             return@post
@@ -111,30 +122,32 @@ fun Application.configureLookup(
           val name = RestaurantName.normalize(params["name"])
           val city = PlaceName.normalize(params["city"])
           val country = Country.fromIso(params["country"])
-          val language = params["language"]?.takeIf { it in languages }
-          if (name == null || city == null || country == null || language == null) {
+          if (name == null || city == null || country == null) {
             counted("invalid")
-            return@post call.respondHtml(HttpStatusCode.BadRequest) { lookupInvalidPage(ui) }
+            return@post call.respondStatus(HttpStatusCode.BadRequest, ui, lookupInvalidView(ui))
           }
           // 4. Nothing can be queued today: no Overpass request either.
           if (queueFull()) {
             counted("queue_full")
-            return@post call.respondHtml(HttpStatusCode.ServiceUnavailable) { queueFullPage(ui) }
+            return@post call.respondStatus(HttpStatusCode.ServiceUnavailable, ui, queueFullView(ui))
           }
           // 5. The search.
           when (val outcome = lookup.lookup(country, city, name)) {
             is LookupOutcome.Found -> {
-              val id = pending.put(language, outcome.matches.map { it.pending(city = it.place ?: city) })
+              val id = pending.put(outcome.matches.map { it.pending(city = it.place ?: city) })
               counted("found")
-              call.respondHtml { matchesPage(ui, outcome.matches, id) }
+              call.respondView(full = { matchesPage(ui, outcome.matches, id) }, fragment = {
+                matchesBody(ui, outcome.matches, id, single = false, submitLabel = confirmLabel(ui))
+                retryButton(ui)
+              })
             }
             is LookupOutcome.NotFound -> {
               counted("not_found")
-              call.respondHtml { notFoundPage(ui, outcome.websites, outcome.incomplete) }
+              call.respondStatus(ui = ui, view = notFoundView(ui, outcome.websites, outcome.incomplete))
             }
             LookupOutcome.Unavailable, LookupOutcome.LockBusy, LookupOutcome.GlobalLimited, LookupOutcome.Paused -> {
               counted(failureLabel(outcome))
-              call.respondHtml(HttpStatusCode.ServiceUnavailable) { unavailablePage(ui) }
+              call.respondStatus(HttpStatusCode.ServiceUnavailable, ui, unavailableView(ui))
             }
           }
         }
@@ -146,32 +159,40 @@ fun Application.configureLookup(
         call.response.header(HttpHeaders.CacheControl, "no-store")
         val params = call.receiveParameters()
         // 1. Honeypot: a bot gets exactly the queued page and nothing happens.
-        if (!params["website"].isNullOrEmpty()) return@post call.respondHtml { queuedPage(ui) }
-        // 2. Origin/Referer.
-        if (!sameOrigin(call.request.headers[HttpHeaders.Origin], call.request.headers[HttpHeaders.Referrer], publicHost)) {
-          return@post call.respondHtml(HttpStatusCode.Forbidden) { forbiddenPage(ui) }
+        if (!params["website"].isNullOrEmpty()) return@post call.respondStatus(ui = ui, view = queuedView(ui))
+        // 2. Origin/Referer; a fragment only for a same-origin fetch.
+        if (!sameOrigin(call.request.headers[HttpHeaders.Origin], call.request.headers[HttpHeaders.Referrer], publicHost) ||
+          !call.fragmentSiteAllowed()
+        ) {
+          return@post call.respondStatus(HttpStatusCode.Forbidden, ui, forbiddenView(ui))
         }
-        // 3. The lookup is spent here, whatever follows (a bad index included).
+        // 3. The language is checked first, so a malformed post does not spend the lookup.
+        val language = params["language"]?.takeIf { it in languages }
+        if (language == null) {
+          confirmCounted("invalid")
+          return@post call.respondStatus(HttpStatusCode.BadRequest, ui, languageInvalidView(ui))
+        }
+        // 4. The lookup is spent here, whatever follows (a bad index included).
         val entry = pending.take(params["lookup"])
         val match = params["match"]?.toIntOrNull()?.let { entry?.matches?.getOrNull(it) }
         if (entry == null || match == null) {
           confirmCounted("expired")
-          return@post call.respondHtml(HttpStatusCode.BadRequest) { expiredPage(ui) }
+          return@post call.respondStatus(HttpStatusCode.BadRequest, ui, expiredView(ui))
         }
-        // 4. The one queueing path: unique address, daily cap.
+        // 5. The one queueing path: unique address, daily cap.
         val business = Business(match.osmId, match.name, match.city, match.website)
-        when (repo.submit(match.address, entry.language, business = business)) {
+        when (repo.submit(match.address, language, business = business)) {
           SubmitResult.Queued -> {
             confirmCounted("queued")
-            call.respondHtml { queuedPage(ui) }
+            call.respondStatus(ui = ui, view = queuedView(ui))
           }
           SubmitResult.AlreadyContacted -> {
             confirmCounted("already_contacted")
-            call.respondHtml { alreadyContactedPage(ui) }
+            call.respondStatus(ui = ui, view = alreadyContactedView(ui))
           }
           SubmitResult.QueueCapReached -> {
             confirmCounted("queue_full")
-            call.respondHtml(HttpStatusCode.ServiceUnavailable) { queueFullPage(ui) }
+            call.respondStatus(HttpStatusCode.ServiceUnavailable, ui, queueFullView(ui))
           }
         }
       }
@@ -189,6 +210,9 @@ private fun failureLabel(outcome: LookupOutcome): String = when (outcome) {
   else -> "unavailable"
 }
 
+/** The classic confirm button; the pick result says "Submit" instead. */
+private fun confirmLabel(ui: UiLang) = ui.t(de = "Diesen bestätigen", en = "Confirm this one")
+
 /**
  * One card per match: name, street and town, the website host as text, and its own confirm form.
  * [single]: the one match of a picked suggestion, with its own heading.
@@ -196,46 +220,77 @@ private fun failureLabel(outcome: LookupOutcome): String = when (outcome) {
 private fun HTML.matchesPage(ui: UiLang, matches: List<Match>, id: String, single: Boolean = false) =
   page(ui.t(de = "Treffer", en = "Matches"), ui) {
     section(classes = "vg-narrow") {
-      if (single) {
-        h1(classes = "h3 mb-3") { +ui.t(de = "Ist es dieses?", en = "Is this the one?") }
-        p(classes = "text-body-secondary") {
-          +ui.t(de = "Bitte bestätigen. Die gefundene Adresse zeigen wir nicht an.", en = "Please confirm. We do not show the address we found.")
-        }
-      } else {
-        h1(classes = "h3 mb-3") { +ui.t(de = "Welches ist es?", en = "Which one is it?") }
-        p(classes = "text-body-secondary") {
-          +ui.t(
-            de = "Pro Suche lässt sich ein Treffer bestätigen. Die gefundene Adresse zeigen wir nicht an.",
-            en = "You can confirm one match per search. We do not show the address we found.",
-          )
-        }
-      }
-      matches.forEachIndexed { index, match ->
-        div(classes = "card mb-3") {
-          div(classes = "card-body") {
-            h2(classes = "h5 card-title") { +match.name }
-            val where = listOfNotNull(match.street, match.place).joinToString(", ")
-            if (where.isNotEmpty()) p(classes = "card-text mb-1") { +where }
-            match.websiteHost?.let { p(classes = "card-text small text-body-secondary") { +it } }
-            form(action = ui.href("/confirm"), method = FormMethod.post, encType = FormEncType.applicationXWwwFormUrlEncoded) {
-              hiddenInput(name = "lookup") { value = id }
-              hiddenInput(name = "match") { value = index.toString() }
-              honeypot(ui)
-              button(type = ButtonType.submit, classes = "btn btn-primary") { +ui.t(de = "Diesen bestätigen", en = "Confirm this one") }
-            }
-          }
-        }
-      }
+      matchesBody(ui, matches, id, single, confirmLabel(ui))
       p { a(href = ui.href("/"), classes = "btn btn-outline-secondary") { +ui.t(de = "Neue Suche", en = "New search") } }
     }
   }
+
+/** The heading, the note that the address stays hidden, and one [matchCard] per match. */
+private fun FlowContent.matchesBody(ui: UiLang, matches: List<Match>, id: String, single: Boolean, submitLabel: String) {
+  if (single) {
+    h1(classes = "h3 mb-3") { +ui.t(de = "Ist es dieses?", en = "Is this the one?") }
+    p(classes = "text-body-secondary") {
+      +ui.t(de = "Bitte bestätigen. Die gefundene Adresse zeigen wir nicht an.", en = "Please confirm. We do not show the address we found.")
+    }
+  } else {
+    h1(classes = "h3 mb-3") { +ui.t(de = "Welches ist es?", en = "Which one is it?") }
+    p(classes = "text-body-secondary") {
+      +ui.t(
+        de = "Pro Suche lässt sich ein Treffer bestätigen. Die gefundene Adresse zeigen wir nicht an.",
+        en = "You can confirm one match per search. We do not show the address we found.",
+      )
+    }
+  }
+  matches.forEachIndexed { index, match -> matchCard(ui, match, index, id, submitLabel) }
+}
+
+/** The pick flow's found fragment: "Is this the one?", the card with "Submit", and the retry. */
+private fun FlowContent.pickResultBody(ui: UiLang, matches: List<Match>, id: String) {
+  matchesBody(ui, matches, id, single = matches.size == 1, submitLabel = ui.t(de = "Absenden", en = "Submit"))
+  retryButton(ui)
+}
+
+/**
+ * One match as a card: name, street and town, the website host as text, and its own confirm form
+ * with a language select preset to the match's recommendation (else the UI language).
+ */
+internal fun FlowContent.matchCard(ui: UiLang, match: Match, index: Int, lookupId: String, submitLabel: String) {
+  div(classes = "card mb-3") {
+    div(classes = "card-body") {
+      h2(classes = "h5 card-title") { +match.name }
+      val where = listOfNotNull(match.street, match.place).joinToString(", ")
+      if (where.isNotEmpty()) p(classes = "card-text mb-1") { +where }
+      match.websiteHost?.let { p(classes = "card-text small text-body-secondary") { +it } }
+      form(action = ui.href("/confirm"), method = FormMethod.post, encType = FormEncType.applicationXWwwFormUrlEncoded) {
+        hiddenInput(name = "lookup") { value = lookupId }
+        hiddenInput(name = "match") { value = index.toString() }
+        val preset = match.languageHint ?: ui.lang.code
+        div(classes = "mb-3") {
+          label(classes = "form-label") {
+            htmlFor = "language-$index"
+            +ui.t(de = "Sprache der E-Mail", en = "Language of the e-mail")
+          }
+          select(classes = "form-select") {
+            id = "language-$index"
+            name = "language"
+            // Each language under its own name (endonym), whatever the UI language.
+            option { value = "de"; selected = preset == "de"; +"Deutsch" }
+            option { value = "en"; selected = preset == "en"; +"English" }
+          }
+        }
+        honeypot(ui)
+        button(type = ButtonType.submit, classes = "btn btn-primary") { +submitLabel }
+      }
+    }
+  }
+}
 
 /**
  * No usable match. Up to three [websites] (http/https, from OSM) are linked for their contact
  * forms; [incomplete] adds a line when some websites did not answer in time.
  */
-internal fun HTML.notFoundPage(ui: UiLang, websites: List<String>, incomplete: Boolean) = statusPage(
-  ui, Status.Warn,
+internal fun notFoundView(ui: UiLang, websites: List<String>, incomplete: Boolean) = StatusView(
+  Status.Warn,
   title = ui.t(de = "Nichts gefunden", en = "Nothing found"),
   message = ui.t(
     de = "Für diesen Namen an diesem Ort haben wir keine Kontaktadresse gefunden.",
@@ -261,22 +316,38 @@ internal fun HTML.notFoundPage(ui: UiLang, websites: List<String>, incomplete: B
   }
 }
 
-private fun HTML.lookupInvalidPage(ui: UiLang) = statusPage(
-  ui, Status.Error,
+private fun lookupInvalidView(ui: UiLang) = StatusView(
+  Status.Error,
   title = ui.t(de = "Ungültige Eingabe", en = "Invalid input"),
   message = ui.t(
     de = "Bitte einen Namen (bis 100 Zeichen: Buchstaben, Ziffern, Leerzeichen und & ' . , / ( ) + -) und einen Ort " +
-      "(nur Buchstaben) eingeben und Land und Sprache wählen.",
+      "(nur Buchstaben) eingeben und ein Land wählen.",
     en = "Please enter a name (up to 100 characters: letters, digits, spaces and & ' . , / ( ) + -) and a town " +
-      "(letters only), and choose a country and a language.",
+      "(letters only), and choose a country.",
   ),
 )
 
-private fun HTML.expiredPage(ui: UiLang) = statusPage(
-  ui, Status.Error,
+private fun languageInvalidView(ui: UiLang) = StatusView(
+  Status.Error,
+  title = ui.t(de = "Sprache fehlt", en = "Language missing"),
+  message = ui.t(
+    de = "Bitte wählen Sie die Sprache der E-Mail und senden Sie erneut.",
+    en = "Please choose the language of the e-mail and submit again.",
+  ),
+)
+
+private fun expiredView(ui: UiLang) = StatusView(
+  Status.Error,
   title = ui.t(de = "Suche abgelaufen", en = "Search expired"),
   message = ui.t(
     de = "Diese Suche ist abgelaufen, ungültig oder wurde schon verwendet. Bitte erneut suchen.",
     en = "This search has expired, is invalid or was already used. Please search again.",
   ),
+)
+
+/** A picked place could not be resolved (unavailable, lock busy, global limit, paused), in the pick flow. */
+private fun resolveFailedView(ui: UiLang) = StatusView(
+  Status.Warn,
+  title = ui.t(de = "Vorübergehend nicht verfügbar", en = "Temporarily unavailable"),
+  message = fallbackNotice(ui),
 )

@@ -225,6 +225,8 @@ class OverpassPlaceSource internal constructor(
           email = tag("email") ?: tag("contact:email"),
           street = tag("addr:street")?.let { street -> tag("addr:housenumber")?.let { "$street $it" } ?: street },
           place = tag("addr:city"),
+          postcode = tag("addr:postcode"),
+          country = tag("addr:country"),
         )
       }
     } catch (e: IllegalArgumentException) {

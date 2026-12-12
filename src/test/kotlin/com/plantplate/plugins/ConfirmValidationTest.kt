@@ -65,6 +65,32 @@ class ConfirmValidationTest {
   }
 
   @Test
+  fun aMissingOrInvalidLanguageGets400WithoutSpendingTheLookup() = testApplication {
+    install(t)
+    val id = found("info@restaurant.ch")
+    for (language in listOf(null, "", "fr", "DE", "de ")) {
+      val response = confirm(id, language = language)
+      assertEquals(HttpStatusCode.BadRequest, response.status, "$language")
+      val body = response.bodyAsText()
+      assertTrue("Language missing" in body && "Please choose the language of the e-mail and submit again." in body, "$language")
+      assertTrue("Search expired" !in body, "$language")
+      assertTrue(id !in body && "estaurant" !in body && "null" !in body, "$language")
+    }
+    val german = confirm(id, language = null, path = "/confirm?lang=de")
+    assertEquals(HttpStatusCode.BadRequest, german.status)
+    val germanBody = german.bodyAsText()
+    assertTrue("Sprache fehlt" in germanBody && "Bitte wählen Sie die Sprache der E-Mail und senden Sie erneut." in germanBody, germanBody)
+    assertEquals(0, t.rowCount())
+    assertTrue(t.mailer.attempts.isEmpty())
+    // The same lookup id still works with a valid language, with no second search.
+    assertEquals(1, t.placeSource.findByNameCalls.get())
+    assertEquals(HttpStatusCode.OK, confirm(id, language = "en").status)
+    assertEquals("en", assertNotNull(t.repo.findByAddress("info@restaurant.ch")).language)
+    assertEquals(1, t.rowCount())
+    assertEquals(1, t.placeSource.findByNameCalls.get())
+  }
+
+  @Test
   fun junkAndExampleAddressesFromThePlaceSourceAreNeverOffered() = testApplication {
     install(t)
     t.placeSource.places = listOf(

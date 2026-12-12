@@ -327,6 +327,25 @@ body > footer a:hover {
   background-color: #fbfdfc;
 }
 
+/* The in-place pick (suggest.js): the stage takes the form's place; its progress and result cards are
+   .vg-form cards (one shown at a time). The stage and the result heading get focus from the script
+   only, never from the keyboard, so they draw no focus ring. */
+.vg-pick-stage:focus,
+.vg-pick-step h1:focus {
+  outline: 0;
+}
+
+.vg-pick-step > :last-child {
+  margin-bottom: 0;
+}
+
+/* A status card inside the result card: no second frame, no outer margin. */
+.vg-pick-step .vg-status {
+  margin: 0 auto;
+  padding: 0.5rem 0 0;
+  box-shadow: none;
+}
+
 .vg-note {
   font-size: 0.88rem;
   color: var(--bs-secondary-color);

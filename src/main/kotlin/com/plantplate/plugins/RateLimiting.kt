@@ -6,7 +6,6 @@ import com.plantplate.i18n.uiLang
 import com.plantplate.outreach.DatabaseBusyException
 import io.ktor.http.*
 import io.ktor.server.application.*
-import io.ktor.server.html.*
 import io.ktor.server.plugins.*
 import io.ktor.server.plugins.forwardedheaders.*
 import io.ktor.server.plugins.ratelimit.*
@@ -59,18 +58,19 @@ fun Application.configureRateLimiting(config: AppConfig) {
       requestKey { call -> clientKey(call.request.origin.remoteAddress) }
     }
   }
+  // Every handler answers in both shapes ([respondStatus]): a pick-flow fetch gets a no-store fragment.
   install(StatusPages) {
     status(HttpStatusCode.TooManyRequests) { call, status ->
       val ui = call.uiLang()
-      call.respondHtml(status) { tooManyRequestsPage(ui) }
+      call.respondStatus(status, ui, tooManyRequestsView(ui))
     }
     exception<DatabaseClosedException> { call, _ ->
       val ui = call.uiLang()
-      call.respondHtml(HttpStatusCode.ServiceUnavailable) { unavailablePage(ui) }
+      call.respondStatus(HttpStatusCode.ServiceUnavailable, ui, unavailableView(ui))
     }
     exception<DatabaseBusyException> { call, _ ->
       val ui = call.uiLang()
-      call.respondHtml(HttpStatusCode.ServiceUnavailable) { unavailablePage(ui) }
+      call.respondStatus(HttpStatusCode.ServiceUnavailable, ui, unavailableView(ui))
     }
   }
 }

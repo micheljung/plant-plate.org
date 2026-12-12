@@ -38,9 +38,9 @@ class ConfirmTest {
   fun tearDown() = t.close()
 
   /** One lookup that finds [address] on an OSM tag; returns the lookup id. */
-  private suspend fun ApplicationTestBuilder.found(address: String, language: String = "de"): String {
+  private suspend fun ApplicationTestBuilder.found(address: String): String {
     t.placeSource.places = listOf(OsmPlace("node/1", "Hiltl", null, address, place = "Zürich"))
-    val response = lookup(language = language)
+    val response = lookup()
     assertEquals(HttpStatusCode.OK, response.status)
     return assertNotNull(lookupIdIn(response.bodyAsText()))
   }
@@ -48,7 +48,7 @@ class ConfirmTest {
   @Test
   fun queued() = testApplication {
     install(t)
-    val response = confirm(found("info@restaurant.ch", "en"))
+    val response = confirm(found("info@restaurant.ch"), language = "en")
     assertEquals(HttpStatusCode.OK, response.status)
     val body = response.bodyAsText()
     assertTrue(QUEUED_TEXT in body)
@@ -83,7 +83,7 @@ class ConfirmTest {
 
     suspend fun assertAlreadyContacted() {
       for (variant in listOf("info@restaurant.ch", "INFO@RESTAURANT.CH", " Info@Restaurant.CH ")) {
-        val response = confirm(found(variant, "en"))
+        val response = confirm(found(variant), language = "en")
         assertEquals(HttpStatusCode.OK, response.status)
         val body = response.bodyAsText()
         assertTrue(ALREADY_CONTACTED_TEXT in body, variant)
