@@ -108,11 +108,13 @@ class LookupTest {
     assertFalse("href=\"https://foo.ch" in body, "no link to the site")
     for (secret in listOf("zq7kontakt", "zq7tag", "@")) assertFalse(secret in body, secret)
     assertEquals(2, Regex("""action="/confirm"""").findAll(body).count())
-    // Each card has its own select, preset to its own match's recommendation (scraped html lang de; else the UI language en).
-    val card0 = body.substringAfter("""id="language-0"""").substringBefore("""id="language-1"""")
-    val card1 = body.substringAfter("""id="language-1"""")
-    assertTrue("<option value=\"de\" selected" in card0 && "<option value=\"en\" selected" !in card0, card0)
-    assertTrue("<option value=\"en\" selected" in card1 && "<option value=\"de\" selected" !in card1, card1)
+    // A detected language (scraped html lang de) travels hidden; without one the card asks, preset to the UI language (en).
+    val cards = body.split("""class="card vg-match""").drop(1)
+    assertEquals(2, cards.size, body)
+    assertTrue(Regex("""<input type="hidden" name="language" value="de">""").containsMatchIn(cards[0]), cards[0])
+    assertTrue("E-mail in German" in cards[0] && "<select" !in cards[0], cards[0])
+    assertTrue("id=\"language-1\"" in cards[1] && "<option value=\"en\" selected" in cards[1] && "<option value=\"de\" selected" !in cards[1], cards[1])
+    assertFalse("name=\"language\" value=" in cards[1], cards[1])
     assertEquals(listOf(FakePlaceSource.Search(Country.CH, "Zürich", null, "Hiltl")), t.placeSource.searches)
     assertTrue("lookup_total{outcome=\"found\"}" in metrics())
     assertTrue("lookup_pending 1.0" in metrics())

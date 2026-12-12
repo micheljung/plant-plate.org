@@ -62,8 +62,11 @@ class NameLookupTest {
   @Test
   fun languageHintComesFromTheScrapedHtmlLang() {
     places.places = listOf(place(1, "Hiltl", website = "https://hiltl.ch"))
-    scraper.results["https://hiltl.ch/"] = ScrapeResult("info@hiltl.ch", "fr-CH")
+    scraper.results["https://hiltl.ch/"] = ScrapeResult("info@hiltl.ch", "en-GB")
     assertEquals(listOf("en"), found(lookup().run("Hiltl")).map { it.languageHint })
+    // An unsupported page language is no hint: the visitor is asked.
+    scraper.results["https://hiltl.ch/"] = ScrapeResult("info@hiltl.ch", "fr-CH")
+    assertEquals(listOf(null), found(lookup().run("Hiltl")).map { it.languageHint })
   }
 
   @Test

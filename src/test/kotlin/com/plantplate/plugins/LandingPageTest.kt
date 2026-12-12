@@ -215,9 +215,9 @@ class LandingPageTest {
     assertTrue(t.repo.markOpened(assertNotNull(t.repo.findByAddress("c@r3.ch")?.pixel_token)))
     assertEquals("2", counter())
   }
-  /** The three counter pills of [body]: id to (count, the label text after the badge, the link or null). */
+  /** The three stat tiles of [body]: id to (count, the label text, the link or null). */
   private fun counters(body: String): Map<String, Triple<Long, String, String?>> =
-    Regex("""<span class="vg-counter">(?:<a href="([^"]*)">)?<span class="badge text-bg-success" id="([a-z-]+)">(\d+)</span> ([^<]*)""")
+    Regex("""<(?:a href="([^"]*)" class="vg-stat vg-stat-link"|div class="vg-stat")>\s*<span class="vg-stat-value" id="([a-z-]+)">(\d+)</span>\s*<span class="vg-stat-label">([^<]*)</span>""")
       .findAll(body)
       .associate { it.groupValues[2] to Triple(it.groupValues[3].toLong(), it.groupValues[4], it.groupValues[1].ifEmpty { null }) }
 

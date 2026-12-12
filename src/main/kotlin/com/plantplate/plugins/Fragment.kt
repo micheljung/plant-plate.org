@@ -48,10 +48,13 @@ internal suspend fun ApplicationCall.respondView(
 internal suspend fun ApplicationCall.respondStatus(status: HttpStatusCode = HttpStatusCode.OK, ui: UiLang, view: StatusView) =
   respondView(status, full = { statusPage(ui, view) }, fragment = { statusBody(ui, view, back = false) })
 
-/** Restores the search form in the pick flow (`suggest.js` handles the click); a fragment's way back. */
-internal fun FlowContent.retryButton(ui: UiLang) {
+/**
+ * Restores the search form in the pick flow (`suggest.js` handles the click); a fragment's way back.
+ * Not [primary] where the fragment has its own main action (the language buttons).
+ */
+internal fun FlowContent.retryButton(ui: UiLang, primary: Boolean = true) {
   p {
-    button(type = ButtonType.button, classes = "btn btn-primary") {
+    button(type = ButtonType.button, classes = if (primary) "btn btn-primary" else "btn btn-outline-secondary") {
       attributes["data-vg-retry"] = ""
       +ui.t(de = "Neue Suche", en = "New search")
     }

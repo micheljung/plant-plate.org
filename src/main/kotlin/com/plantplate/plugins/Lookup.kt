@@ -18,6 +18,7 @@ import com.plantplate.outreach.RecipientRepository
 import com.plantplate.outreach.SubmitResult
 import io.ktor.http.*
 import io.ktor.server.application.*
+import io.ktor.server.plugins.*
 import io.ktor.server.plugins.ratelimit.*
 import io.ktor.server.request.*
 import io.ktor.server.response.*
@@ -29,7 +30,9 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.URI
 import java.time.Clock
 
-private val languages = setOf("de", "en")
+/** The mail languages, in display order; [languages] is the same as a set. */
+private val mailLanguages = listOf("de", "en")
+private val languages = mailLanguages.toSet()
 
 /**
  * The public intake: `POST /lookup` searches a restaurant by name, city and country ([NameLookup])
@@ -40,6 +43,9 @@ private val languages = setOf("de", "en")
  * With a non-empty `osm` field (a picked suggestion, e.g. `N123`) the lookup resolves that one object
  * instead ([NameLookup.resolve]); city and country are ignored, and the posted name only refills the
  * landing form, which a failed resolve shows again (503) so the visitor can search by name and city.
+ * The pick is the visitor's confirmation: with a language hint ([Match.languageHint]) the found
+ * address is queued at once; without one the only question left is the mail language, whose buttons
+ * post the pending lookup to `/confirm`.
  *
  * With the `X-VG-Fragment` request header (the script's pick) `/lookup`, `/confirm` and their error pages
  * answer an HTML fragment (no shell, `Vary: X-VG-Fragment`) instead of the full page. `/confirm` requires
@@ -61,6 +67,33 @@ fun Application.configureLookup(
   fun counted(outcome: String) = Counter.builder("lookup").tag("outcome", outcome).register(registry).increment()
   fun resolveCounted(outcome: String) = Counter.builder("lookup.resolve").tag("outcome", outcome).register(registry).increment()
   fun confirmCounted(outcome: String) = Counter.builder("lookup.confirm").tag("outcome", outcome).register(registry).increment()
+
+  // A pick queued at once pays like a confirm: RATE_LIMIT_PER_HOUR per client, its own bucket.
+  val pickQueueBudget = ClientBudget(config.rateLimitPerHour, clock)
+
+  /**
+   * The one queueing path (unique address, daily cap): its status and result view. Counted as a
+   * confirm; a pick queued at once ([pick]) carries a `pick_` prefix on the outcome.
+   */
+  suspend fun ApplicationCall.queue(match: PendingMatch, language: String, pick: Boolean = false): Pair<HttpStatusCode, StatusView> {
+    val ui = uiLang()
+    fun count(outcome: String) = confirmCounted(if (pick) "pick_$outcome" else outcome)
+    val business = Business(match.osmId, match.name, match.city, match.website)
+    return when (repo.submit(match.address, language, business = business)) {
+      SubmitResult.Queued -> {
+        count("queued")
+        HttpStatusCode.OK to queuedView(ui)
+      }
+      SubmitResult.AlreadyContacted -> {
+        count("already_contacted")
+        HttpStatusCode.OK to alreadyContactedView(ui)
+      }
+      SubmitResult.QueueCapReached -> {
+        count("queue_full")
+        HttpStatusCode.ServiceUnavailable to queueFullView(ui)
+      }
+    }
+  }
 
   routing {
     // Per-IP outermost: a client over its own limit is stopped before it spends its network's tokens.
@@ -92,11 +125,30 @@ fun Application.configureLookup(
             }
             when (val outcome = lookup.resolve(ref)) {
               is LookupOutcome.Found -> {
-                val id = pending.put(outcome.matches.map { it.pending(city = it.place) })
                 resolveCounted("found")
+                // The pick was the visitor's confirmation: one object, so one match.
+                val match = outcome.matches.first()
+                val pendingMatch = match.pending(city = match.place)
+                // Queued at once only with positive same-origin evidence (`sameOrigin` lets a request
+                // without Origin and Referer through; here no lookup id guards the write) and within
+                // the client's queue budget; otherwise the language question, through `/confirm`.
+                val language = match.languageHint?.takeIf { it in languages && call.provenSameOrigin() }
+                if (language != null) {
+                  if (!pickQueueBudget.tryCharge(call.request.origin.remoteAddress)) {
+                    confirmCounted("pick_rate_limited")
+                    return@post call.respondStatus(HttpStatusCode.TooManyRequests, ui, tooManyRequestsView(ui))
+                  }
+                  val (status, view) = call.queue(pendingMatch, language, pick = true)
+                  return@post call.respondStatus(status, ui, view)
+                }
+                // No language signal: the one question left, answered through `/confirm`.
+                val id = pending.put(listOf(pendingMatch))
                 call.respondView(
-                  full = { matchesPage(ui, outcome.matches, id, single = outcome.matches.size == 1) },
-                  fragment = { pickResultBody(ui, outcome.matches, id) },
+                  full = { languagePage(ui, match, id) },
+                  fragment = {
+                    languageBody(ui, match, id)
+                    retryButton(ui, primary = false)
+                  },
                 )
               }
               is LookupOutcome.NotFound -> {
@@ -137,7 +189,7 @@ fun Application.configureLookup(
               val id = pending.put(outcome.matches.map { it.pending(city = it.place ?: city) })
               counted("found")
               call.respondView(full = { matchesPage(ui, outcome.matches, id) }, fragment = {
-                matchesBody(ui, outcome.matches, id, single = false, submitLabel = confirmLabel(ui))
+                matchesBody(ui, outcome.matches, id)
                 retryButton(ui)
               })
             }
@@ -179,26 +231,21 @@ fun Application.configureLookup(
           confirmCounted("expired")
           return@post call.respondStatus(HttpStatusCode.BadRequest, ui, expiredView(ui))
         }
-        // 5. The one queueing path: unique address, daily cap.
-        val business = Business(match.osmId, match.name, match.city, match.website)
-        when (repo.submit(match.address, language, business = business)) {
-          SubmitResult.Queued -> {
-            confirmCounted("queued")
-            call.respondStatus(ui = ui, view = queuedView(ui))
-          }
-          SubmitResult.AlreadyContacted -> {
-            confirmCounted("already_contacted")
-            call.respondStatus(ui = ui, view = alreadyContactedView(ui))
-          }
-          SubmitResult.QueueCapReached -> {
-            confirmCounted("queue_full")
-            call.respondStatus(HttpStatusCode.ServiceUnavailable, ui, queueFullView(ui))
-          }
-        }
+        // 5. The queueing step shared with a pick whose language is known.
+        val (status, view) = call.queue(match, language)
+        call.respondStatus(status, ui, view)
       }
     }
   }
 }
+
+/**
+ * The request shows where it came from: an Origin or Referer header (which [sameOrigin] has already
+ * matched against the public host) or `Sec-Fetch-Site: same-origin`.
+ */
+private fun ApplicationCall.provenSameOrigin(): Boolean =
+  request.headers[HttpHeaders.Origin] != null || request.headers[HttpHeaders.Referrer] != null ||
+    request.headers["Sec-Fetch-Site"] == "same-origin"
 
 /** The match as it waits for its confirm: the [city] given (OSM `addr:city`, else the typed one), the website by rule W. */
 private fun Match.pending(city: String?) = PendingMatch(address, osmId, name, city, storableUrl(website))
@@ -210,54 +257,43 @@ private fun failureLabel(outcome: LookupOutcome): String = when (outcome) {
   else -> "unavailable"
 }
 
-/** The confirm button of every match card, in the classic and the pick flow. */
+/** The confirm button of every match card. */
 private fun confirmLabel(ui: UiLang) = ui.t(de = "Anfrage senden", en = "Send request")
 
-/**
- * One card per match: name, street and town, the website host as text, and its own confirm form.
- * [single]: the one match of a picked suggestion, with its own heading.
- */
-private fun HTML.matchesPage(ui: UiLang, matches: List<Match>, id: String, single: Boolean = false) =
+/** The classic search's matches: one card per match, each with its own confirm form. */
+private fun HTML.matchesPage(ui: UiLang, matches: List<Match>, id: String) =
   page(ui.t(de = "Treffer", en = "Matches"), ui) {
     section(classes = "vg-narrow") {
-      matchesBody(ui, matches, id, single, confirmLabel(ui))
-      p { a(href = ui.href("/"), classes = "btn btn-outline-secondary") { +ui.t(de = "Neue Suche", en = "New search") } }
+      matchesBody(ui, matches, id)
+      newSearchLink(ui)
     }
   }
+
+private fun FlowContent.newSearchLink(ui: UiLang) {
+  p { a(href = ui.href("/"), classes = "btn btn-outline-secondary") { +ui.t(de = "Neue Suche", en = "New search") } }
+}
 
 /** The heading, the note that the address stays hidden, and one [matchCard] per match. */
-private fun FlowContent.matchesBody(ui: UiLang, matches: List<Match>, id: String, single: Boolean, submitLabel: String) {
-  if (single) {
-    h1(classes = "h3 mb-3") { +ui.t(de = "Ist das der richtige Betrieb?", en = "Is this the right place?") }
-    p(classes = "text-body-secondary") {
-      +ui.t(
-        de = "Prüfen Sie den Treffer und senden Sie die Anfrage. Die gefundene E-Mail-Adresse zeigen wir nicht an.",
-        en = "Check the match and send the request. We do not show the e-mail address we found.",
-      )
-    }
-  } else {
-    h1(classes = "h3 mb-3") { +ui.t(de = "Welchen Betrieb meinen Sie?", en = "Which place do you mean?") }
-    p(classes = "text-body-secondary") {
-      +ui.t(
-        de = "Pro Suche können Sie einen Treffer wählen. Die gefundenen E-Mail-Adressen zeigen wir nicht an.",
-        en = "You can choose one match per search. We do not show the e-mail addresses we found.",
-      )
-    }
+private fun FlowContent.matchesBody(ui: UiLang, matches: List<Match>, id: String) {
+  h1(classes = "h3 mb-3") { +ui.t(de = "Welchen Betrieb meinen Sie?", en = "Which place do you mean?") }
+  p(classes = "text-body-secondary") {
+    +ui.t(
+      de = "Pro Suche können Sie einen Treffer wählen. Die gefundenen E-Mail-Adressen zeigen wir nicht an.",
+      en = "You can choose one match per search. We do not show the e-mail addresses we found.",
+    )
   }
-  matches.forEachIndexed { index, match -> matchCard(ui, match, index, id, submitLabel) }
+  matches.forEachIndexed { index, match -> matchCard(ui, match, index, id) }
 }
 
-/** The pick flow's found fragment: the heading, the card(s) with their confirm button, and the retry. */
-private fun FlowContent.pickResultBody(ui: UiLang, matches: List<Match>, id: String) {
-  matchesBody(ui, matches, id, single = matches.size == 1, submitLabel = confirmLabel(ui))
-  retryButton(ui)
-}
+/** The endonym of a mail language, whatever the UI language. */
+private fun endonym(code: String) = if (code == "de") "Deutsch" else "English"
 
 /**
- * One match as a card: name, street and town, the website host as text, and its own confirm form
- * with a language select preset to the match's recommendation (else the UI language).
+ * One match as a card: name, street and town, the website host as text, and its own confirm form.
+ * With a language hint the language travels as a hidden field and a short line names it; without
+ * one a select, preset to the UI language, asks for it.
  */
-internal fun FlowContent.matchCard(ui: UiLang, match: Match, index: Int, lookupId: String, submitLabel: String) {
+internal fun FlowContent.matchCard(ui: UiLang, match: Match, index: Int, lookupId: String) {
   div(classes = "card vg-match mb-3") {
     div(classes = "card-body") {
       h2(classes = "h5 card-title mb-1") { +match.name }
@@ -267,29 +303,77 @@ internal fun FlowContent.matchCard(ui: UiLang, match: Match, index: Int, lookupI
       form(action = ui.href("/confirm"), method = FormMethod.post, encType = FormEncType.applicationXWwwFormUrlEncoded, classes = "mt-3") {
         hiddenInput(name = "lookup") { value = lookupId }
         hiddenInput(name = "match") { value = index.toString() }
-        val preset = match.languageHint ?: ui.lang.code
+        val hint = match.languageHint?.takeIf { it in languages }
         // Language and button side by side from `sm` up, stacked on phones.
         div(classes = "row g-2 align-items-end") {
           div(classes = "col-sm") {
-            label(classes = "form-label") {
-              htmlFor = "language-$index"
-              +ui.t(de = "Sprache der E-Mail", en = "Language of the e-mail")
-            }
-            select(classes = "form-select") {
-              id = "language-$index"
-              name = "language"
-              // Each language under its own name (endonym), whatever the UI language.
-              option { value = "de"; selected = preset == "de"; +"Deutsch" }
-              option { value = "en"; selected = preset == "en"; +"English" }
+            if (hint != null) {
+              hiddenInput(name = "language") { value = hint }
+              p(classes = "small text-body-secondary mb-0") {
+                +ui.t(de = "E-Mail auf ", en = "E-mail in ")
+                +(if (hint == "de") ui.t(de = "Deutsch", en = "German") else ui.t(de = "Englisch", en = "English"))
+              }
+            } else {
+              label(classes = "form-label") {
+                htmlFor = "language-$index"
+                +ui.t(de = "Sprache der E-Mail", en = "Language of the e-mail")
+              }
+              select(classes = "form-select") {
+                id = "language-$index"
+                name = "language"
+                for (code in mailLanguages) option { value = code; selected = ui.lang.code == code; +endonym(code) }
+              }
             }
           }
           div(classes = "col-sm-auto") {
-            button(type = ButtonType.submit, classes = "btn btn-primary w-100 vg-match-submit") { +submitLabel }
+            button(type = ButtonType.submit, classes = "btn btn-primary w-100 vg-match-submit") { +confirmLabel(ui) }
           }
         }
         honeypot(ui)
       }
     }
+  }
+}
+
+/** A picked place without a language signal, as a full page (the pick posted without the script's stage). */
+private fun HTML.languagePage(ui: UiLang, match: Match, id: String) =
+  page(ui.t(de = "Sprache wählen", en = "Choose the language"), ui) {
+    section(classes = "vg-narrow") {
+      div(classes = "card vg-match card-body p-4 mb-3") { languageBody(ui, match, id) }
+      newSearchLink(ui)
+    }
+  }
+
+/**
+ * The one question left after a pick: the mail language, as one button per language (endonyms),
+ * each posting the pending lookup to `/confirm`. The picked name and place stay visible.
+ */
+private fun FlowContent.languageBody(ui: UiLang, match: Match, id: String) {
+  h1(classes = "h3 mb-2") { +ui.t(de = "In welcher Sprache sollen wir schreiben?", en = "Which language should we write in?") }
+  p(classes = "fw-semibold mb-0") { +match.name }
+  val where = listOfNotNull(match.street, match.place).joinToString(", ")
+  if (where.isNotEmpty()) p(classes = "text-body-secondary mb-0") { +where }
+  match.websiteHost?.let { p(classes = "small text-body-secondary mb-0") { +it } }
+  p(classes = "text-body-secondary mt-3") {
+    +ui.t(
+      de = "Die Sprache des Betriebs konnten wir nicht sicher erkennen.",
+      en = "We could not reliably tell which language this place uses.",
+    )
+  }
+  form(action = ui.href("/confirm"), method = FormMethod.post, encType = FormEncType.applicationXWwwFormUrlEncoded) {
+    hiddenInput(name = "lookup") { value = id }
+    hiddenInput(name = "match") { value = "0" }
+    div(classes = "d-flex flex-wrap gap-2 mb-3") {
+      // The UI language first.
+      for (code in mailLanguages.sortedBy { it != ui.lang.code }) {
+        button(type = ButtonType.submit, name = "language", classes = "btn btn-primary btn-lg flex-fill") {
+          value = code
+          attributes["lang"] = code
+          +endonym(code)
+        }
+      }
+    }
+    honeypot(ui)
   }
 }
 

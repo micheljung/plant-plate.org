@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What This Is
 
 A Ktor 3 (Kotlin/JVM) web server for plant-plate.org. The site lets visitors search a
-restaurant by name and city (country CH or DE) and confirm one match; the app looks the address up
+restaurant by name (a picked suggestion is the confirmation) or by name and city (country CH or DE, then confirm one match); the app looks the address up
 (OSM tag or the restaurant's own website), never shows it, and queues the confirmed one in SQLite and a background worker
 sends that restaurant a templated request to offer a vegan menu. Each address is contacted only
 once (unique address, at-most-once sending). Sending is off by default (`SENDING_ENABLED=false`). There is no flag for the lookup: it is
@@ -99,7 +99,7 @@ reads `AppConfig.fromEnv()` (exits 1 listing all problems), starts embedded Nett
 - `plugins/` — `Layout.kt` (`page(title, ui, ...)`: the one shared shell, `<html lang>` from `ui`, a
   Bootstrap nav with the `plant-plate.org` brand link and the DE | EN switcher, `main.container` and
   the footer; admin pages pass `navEnd = { adminNav(session, ui) }`), `Routing.kt` (static assets at `/static`), `Templating.kt`
-  (kotlinx.html DSL pages: `GET /` landing page with the lookup form, the pick stage `#vg-pick-stage` and the result pages; no longer holds the shell), `Lookup.kt` (`POST /lookup`, with an `osm` field the resolve of a pick, whose failures re-render the landing form with 503; `POST /confirm`, which takes the mail `language` and validates it before spending the lookup; `POST /submit` no longer exists; both also answer an HTML fragment for the request header `X-VG-Fragment: 1` through `Fragment.kt` (`respondView`/`respondStatus`): in fragment mode `Sec-Fetch-Site` must be absent or `same-origin`, the response carries `X-VG-Fragment: 1` and `no-store`, and every response adds `Vary: X-VG-Fragment`), `Suggest.kt` (`POST /suggest`: JSON suggestions, `Cache-Control: no-store`, every refusal except 429 (400, 403, 503) answers `{"fallback":true}`; 429 is the shared HTML page), `Health.kt` (`/health`), `Legal.kt` (`/impressum`,
+  (kotlinx.html DSL pages: `GET /` landing page with the lookup form, the pick stage `#vg-pick-stage` and the result pages; no longer holds the shell), `Lookup.kt` (`POST /lookup`, with an `osm` field the resolve of a pick, which queues it at once when `Match.languageHint` is set and otherwise asks only for the mail language (two buttons posting to `/confirm`), whose failures re-render the landing form with 503; `POST /confirm`, which takes the mail `language` and validates it before spending the lookup; `POST /submit` no longer exists; both also answer an HTML fragment for the request header `X-VG-Fragment: 1` through `Fragment.kt` (`respondView`/`respondStatus`): in fragment mode `Sec-Fetch-Site` must be absent or `same-origin`, the response carries `X-VG-Fragment: 1` and `no-store`, and every response adds `Vary: X-VG-Fragment`), `Suggest.kt` (`POST /suggest`: JSON suggestions, `Cache-Control: no-store`, every refusal except 429 (400, 403, 503) answers `{"fallback":true}`; 429 is the shared HTML page), `Health.kt` (`/health`), `Legal.kt` (`/impressum`,
   `/privacy` placeholders), `Admin.kt` (`/admin` search form, job and candidate review, approve into the queue; with `READ_RECEIPT_ENABLED` the dashboard shows the opened-mail count, an aggregate only; the pending-submissions card with CSRF approve/reject (409 when not pending); `/admin/listings` with a `?q=` name filter (max 100 chars), name, city, status and recipient domain, and a CSRF delist form per row), `Tips.kt` (`/tips/en` article, `/tips/de` placeholder, the default
   `{{Website-URL}}` target; fixed language, the switcher links to the other tips page), `ReadReceipt.kt` (`/o/<token>.gif` pixel), `Upload.kt` (`GET`/`POST /upload/{token}`: form only for a named, possibly delivered, unused token, else one neutral page; `no-store`, `Referrer-Policy: same-origin`), `Listings.kt` (`/catalogue` and `/no-reaction`, always on, 50 rows per `?page=n`, name, city and website host only, a removal line to `/impressum`), `RateLimiting.kt` (per-IP confirm and upload limits, per-IP and per-network lookup and suggest limits, forwarded headers, error
   pages), `Monitoring.kt` (Micrometer + Prometheus at `/metrics-micrometer`)
@@ -131,8 +131,9 @@ each string next to its use as `ui.t(de = "…", en = "…")` (`Lang.t` where on
 hand); to add a language, add a `Lang` entry and a parameter to `Lang.t`, and the compiler lists
 every string to translate. Switching uses links only (`?lang=xx`, no cookie, no script): with an
 explicit `?lang` every internal link, form action and redirect goes through `ui.href(path)`, which
-appends it; with only `Accept-Language` links stay clean. The mail-language `<select>` (endonyms
-"Deutsch"/"English") is on the pick result and on each matches card and starts at the recommendation (a DE signal from OSM, else the website's `html lang`, else the UI language); the mail templates themselves are not UI text.
+appends it; with only `Accept-Language` links stay clean. The mail language is asked only without a
+recommendation (a DE signal from OSM, else the website's `html lang`): after a pick as two buttons (endonyms "Deutsch"/"English",
+the UI language first), on a matches card as a `<select>` preset to the UI language; with a recommendation it travels as a hidden field. The mail templates themselves are not UI text.
 The admin OIDC callback does not carry `?lang` (the header decides after login).
 
 Privacy rule: stored data is the address, language, status, attempts and timestamps, `pixel_token`

@@ -93,47 +93,52 @@ class PickFragmentTest {
   }
 
   private fun assertRetry(body: String) =
-    assertTrue(Regex("""<button type="button" class="btn btn-primary" data-vg-retry="">\s*New search\s*</button>""").containsMatchIn(body), body)
+    assertTrue(Regex("""<button type="button" class="btn (?:btn-primary|btn-outline-secondary)" data-vg-retry="">\s*New search\s*</button>""").containsMatchIn(body), body)
 
   // --- POST /lookup ---
 
   @Test
-  fun aFoundPickIsTheResultFragmentWithLanguageSelectAndSubmit() = testApplication {
+  fun aFoundPickWithoutALanguageSignalIsTheLanguageQuestionFragment() = testApplication {
     val t = module()
     install(t)
     val body = assertFragment(pick())
-    assertTrue("Is this the right place?" in body, body)
+    assertTrue("Which language should we write in?" in body, body)
+    assertFalse("Is this the right place?" in body || "<select" in body, body)
     assertTrue("Hiltl" in body && "Sihlstrasse 28, Zürich" in body && "hiltl.ch" in body, body)
     assertEquals(1, Regex("""action="/confirm"""").findAll(body).count(), body)
-    assertTrue(Regex("""<select[^>]*name="language"""").containsMatchIn(body), body)
-    // No DE signal and no html lang: the UI language (default en).
-    assertTrue("<option value=\"en\" selected=\"selected\">" in body, body)
+    // One submit button per language, endonyms, the UI language (default en) first.
+    val buttons = Regex("""<button name="language" type="submit" class="btn btn-primary btn-lg flex-fill" value="(de|en)" lang="\1">\s*(\S+)\s*</button>""")
+      .findAll(body).map { it.groupValues[1] to it.groupValues[2] }.toList()
+    assertEquals(listOf("en" to "English", "de" to "Deutsch"), buttons, body)
     assertNotNull(lookupIdIn(body))
     assertTrue(Regex("""<input[^>]*name="match"[^>]*value="0"""").containsMatchIn(body), body)
     assertTrue(Regex("""<input[^>]*name="website"""").containsMatchIn(body), "the honeypot")
-    assertTrue(Regex("""<button type="submit" class="btn btn-primary[^"]*">\s*Send request\s*</button>""").containsMatchIn(body), body)
     assertRetry(body)
+    assertEquals(0, t.rowCount())
   }
 
   @Test
-  fun aGermanPostcodePresetsGermanWhileTheUiLanguageIsEnglish() = testApplication {
+  fun aGermanPostcodeQueuesAtOnceInGermanWhileTheUiLanguageIsEnglish() = testApplication {
     val t = module()
     val n2 = OsmRef.parse("N2")!!
     t.placeSource.byId[n2] = OsmPlace("node/2", "Cafe Berlin", null, "zq7tag@cafe-berlin.de", place = "Berlin", postcode = "10115")
     install(t)
-    val body = assertFragment(pick(osm = "N2"))
-    assertTrue("<option value=\"de\" selected=\"selected\">" in body, body)
-    assertFalse("<option value=\"en\" selected" in body, body)
+    val body = assertFragment(pick(osm = "N2", headers = fragment + ("Sec-Fetch-Site" to "same-origin")))
+    assertTrue(QUEUED_TEXT in body, body)
+    assertNull(lookupIdIn(body), body)
+    assertRetry(body)
+    val row = assertNotNull(t.repo.findByAddress("zq7tag@cafe-berlin.de"))
+    assertEquals("queued" to "de", row.status to row.language)
   }
 
   @Test
-  fun theFoundFragmentKeepsAnExplicitLanguageInItsFormAndPresetsIt() = testApplication {
+  fun theLanguageQuestionKeepsAnExplicitLanguageInItsFormAndPutsItFirst() = testApplication {
     install(module())
     val response = pick(path = "/lookup?lang=de")
     val body = assertFragment(response)
-    assertTrue("Ist das der richtige Betrieb?" in body && "Anfrage senden" in body && "Neue Suche" in body, body)
+    assertTrue("In welcher Sprache sollen wir schreiben?" in body && "Neue Suche" in body, body)
     assertTrue("action=\"/confirm?lang=de\"" in body, body)
-    assertTrue("<option value=\"de\" selected=\"selected\">" in body, body)
+    assertTrue(body.indexOf("value=\"de\" lang=\"de\"") in 0 until body.indexOf("value=\"en\" lang=\"en\""), body)
     // ?lang chosen: Accept-Language was not consulted.
     assertEquals(listOf("X-VG-Fragment"), vary(response))
   }
@@ -238,7 +243,7 @@ class PickFragmentTest {
     assertEquals(listOf("no-store"), found.headers.getAll(HttpHeaders.CacheControl))
     assertTrue("Accept-Language" in vary(found) && "X-VG-Fragment" in vary(found), vary(found).toString())
     val body = assertFullPage(found)
-    assertTrue("Is this the right place?" in body && "Send request" in body && "data-vg-retry" !in body, body)
+    assertTrue("Which language should we write in?" in body && "data-vg-retry" !in body && "New search</a>" in body, body)
     assertTrue(">Back<" in assertFullPage(pick(osm = "R999", headers = emptyMap())).replace(Regex("\\s+"), ""), "the Back link")
     t.placeSource.lockHeld = true
     val fallback = pick(headers = emptyMap())
@@ -251,7 +256,7 @@ class PickFragmentTest {
     install(module())
     val response = pick(headers = fragment + (HttpHeaders.AcceptLanguage to "de"))
     val body = assertFragment(response)
-    assertTrue("Ist das der richtige Betrieb?" in body, body)
+    assertTrue("In welcher Sprache sollen wir schreiben?" in body, body)
     assertTrue("Accept-Language" in vary(response) && "X-VG-Fragment" in vary(response), vary(response).toString())
   }
 

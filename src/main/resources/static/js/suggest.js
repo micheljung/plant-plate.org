@@ -252,10 +252,12 @@
     });
   }
 
-  /* The result's own form (Submit): no progress bar, no minimum wait, the button off while busy. */
-  function runSubmit(target) {
+  /* The result's own form (a language button): no progress bar, no minimum wait, the buttons off
+     while busy. The pressed button's name and value travel along, as in a plain form post. */
+  function runSubmit(target, submitter) {
     var token = {};
     var body = new URLSearchParams(new FormData(target));
+    if (submitter && submitter.name) body.append(submitter.name, submitter.value);
     busy = token;
     var buttons = target.querySelectorAll("button");
     for (var i = 0; i < buttons.length; i++) buttons[i].disabled = true;
@@ -411,9 +413,12 @@
     stage.addEventListener("submit", function (event) {
       var target = event.target;
       if (!target || target.tagName !== "FORM") return;
+      /* Without SubmitEvent.submitter (older browsers) the pressed button would be lost: let the
+         browser post the form itself, which sends it. */
+      if (!("submitter" in event)) return;
       event.preventDefault();
       if (busy) return;
-      runSubmit(target);
+      runSubmit(target, event.submitter);
     });
 
     stage.addEventListener("click", function (event) {
