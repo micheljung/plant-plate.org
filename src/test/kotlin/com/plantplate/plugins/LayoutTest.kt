@@ -73,7 +73,7 @@ class LayoutTest {
       assertFalse("href=\"//" in link || "href=\"http" in link.lowercase(), "$id: $link")
       assertNotNull(ownStylesheet.find(link), "$id: $link").groupValues[1]
     }
-    assertEquals(setOf("/static/css/bootstrap.min.css", "/static/css/app.css"), hrefs.toSet(), id)
+    assertEquals(setOf(StaticAssets.url("css/bootstrap.min.css"), StaticAssets.url("css/app.css")), hrefs.toSet(), id)
 
     assertTrue("class=\"navbar" in body, id)
     assertTrue("<main class=\"container" in body, id)
