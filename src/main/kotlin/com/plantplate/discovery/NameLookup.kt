@@ -19,9 +19,18 @@ import kotlin.time.toKotlinDuration
 
 /**
  * A place the visitor may confirm. [address] stays on the server (it goes into [PendingLookups]
- * only); [toString] omits it.
+ * only), as do [osmId] (`node/123`) and the OSM [website] value as [DiscoveryWorker.sanitize] left it;
+ * [toString] omits all three.
  */
-class Match(val name: String, val street: String?, val place: String?, val websiteHost: String?, val address: String) {
+class Match(
+  val name: String,
+  val street: String?,
+  val place: String?,
+  val websiteHost: String?,
+  val address: String,
+  val osmId: String,
+  val website: String?,
+) {
   override fun toString(): String = "Match(name=$name, street=$street, place=$place, websiteHost=$websiteHost)"
 }
 
@@ -191,7 +200,7 @@ class NameLookup(
 
     val matches = ranked.indices.filter { addresses[it] != null }.take(MAX_MATCHES).map { i ->
       val place = ranked[i]
-      Match(place.name!!, place.street, place.place, place.website?.toHttpUrlOrNull()?.host, addresses[i]!!)
+      Match(place.name!!, place.street, place.place, place.website?.toHttpUrlOrNull()?.host, addresses[i]!!, place.osmId, place.website)
     }
     return if (matches.isNotEmpty()) {
       LookupOutcome.Found(matches)

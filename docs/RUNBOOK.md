@@ -10,10 +10,8 @@ be >= 1 (except `LOOKUP_GLOBAL_PER_HOUR` and `SUGGEST_GLOBAL_PER_HOUR`, which ma
 
 | Variable | Default | Required | Meaning |
 |---|---|---|---|
-| `PUBLIC_BASE_URL` | none | yes | Public `https://` origin of the site (`http://` only for localhost). Used by the `Origin`/`Referer` check on `POST /lookup` and `POST /confirm`. |
+| `PUBLIC_BASE_URL` | none | yes | Public `https://` origin of the site (`http://` only for localhost). Used by the `Origin`/`Referer` check on `POST /lookup`, `POST /confirm` and `POST /upload/<token>`, and as the base of the mail links `{{Upload-URL}}` (`$PUBLIC_BASE_URL/upload/<token>`) and `{{Verzeichnis-URL}}` (`$PUBLIC_BASE_URL/catalogue`). |
 | `WEBSITE_URL` | `$PUBLIC_BASE_URL/tips/<lang>` | no | `{{Website-URL}}` in the e-mail. `https://` URL, used verbatim when set. Unset, each mail links the built-in tips page in its own language (`/tips/de`, `/tips/en`). |
-| `DIRECTORY_URL` | none | yes | `{{Verzeichnis-URL}}` in the e-mail. `https://` URL. |
-| `UPLOAD_BASE_URL` | none | yes | Base of `{{Upload-URL}}` in the e-mail. `https://` URL. |
 | `SENDER_NAME` | none | yes | `{{Absendername}}` in the e-mail. |
 | `INITIATIVE_NAME` | none | yes | `{{Initiativenname}}` in the e-mail. |
 | `PORT` | `8080` | no | HTTP port. |
@@ -67,8 +65,7 @@ be >= 1 (except `LOOKUP_GLOBAL_PER_HOUR` and `SUGGEST_GLOBAL_PER_HOUR`, which ma
 ```bash
 docker build -t plant-plate .
 docker run -d --name plant-plate -p 8080:8080 -v plant-plate-data:/data \
-  -e PUBLIC_BASE_URL=https://plant-plate.org -e DIRECTORY_URL=... \
-  -e UPLOAD_BASE_URL=... -e SENDER_NAME=... -e INITIATIVE_NAME=... plant-plate
+  -e PUBLIC_BASE_URL=https://plant-plate.org -e SENDER_NAME=... -e INITIATIVE_NAME=... plant-plate
 ```
 
 The SQLite file (WAL mode, so also `-wal` and `-shm` files) lives in the `/data` volume, owned by
@@ -87,6 +84,63 @@ Sending is off until `SENDING_ENABLED=true` with `SMTP_HOST` and `SMTP_FROM` set
 `SMTP_SECURITY=starttls` (port 587) or `ssl` (port 465). Before enabling, set up SPF, DKIM and
 DMARC for the `SMTP_FROM` domain. Each address is mailed once, with no follow-ups. Start with the
 default caps and watch the first sends.
+
+## Upload page
+
+`{{Upload-URL}}` in each mail is `$PUBLIC_BASE_URL/upload/<token>`. There the business confirms
+that it offers clearly labelled vegan dishes, optionally with a menu link and a short note (no
+files); the submission waits as `pending` for an admin. Only a named recipient (confirmed by a
+visitor) whose mail may have been delivered (`sent`, or `failed` with `post_data`/`interrupted`)
+and that has not submitted yet gets the form; every other link shows one neutral page. One
+submission per address. `POST` is limited per client like `POST /confirm` (`RATE_LIMIT_PER_HOUR`).
+Metric: `upload_total{outcome}` (`form`, `neutral`, `submitted`, `duplicate`, `invalid`, `forbidden`).
+
+### Upgrade note: `UPLOAD_BASE_URL` and `DIRECTORY_URL` retired
+
+Both variables are gone; if still set they are ignored. `{{Upload-URL}}` is now
+`$PUBLIC_BASE_URL/upload/<token>` and `{{Verzeichnis-URL}}` is `$PUBLIC_BASE_URL/catalogue`.
+Before deploying, compare the old `UPLOAD_BASE_URL` with `$PUBLIC_BASE_URL/upload` and the old
+`DIRECTORY_URL` with `$PUBLIC_BASE_URL/catalogue`, and count the `sent` rows with
+`./gradlew inspectDb --args=<db>`: mails already sent keep their old links (and the old photo
+wording) and are not reissued, so their links work only if the old values matched exactly.
+Rollback: the previous binary runs on the new database file (it skips migration and ignores the
+new columns and the `submission` table) but needs `UPLOAD_BASE_URL` and `DIRECTORY_URL` set again.
+
+## Catalogue and non-responders
+
+A visitor confirm stores the business with the address: OSM ref, name, city (OSM `addr:city`, else
+the city the visitor typed) and website (only an http(s) URL of at most 500 characters). Rows queued
+by an admin and rows from before this release have no business data: they count in "sent" but are
+never listed, and their upload link shows the neutral page.
+
+- `GET /catalogue`: businesses whose submission an admin approved (name, city, website host, optional
+  menu link). This is the public directory behind `{{Verzeichnis-URL}}`.
+- `GET /no-reaction`: businesses with `status='sent'`, mailed at least 30 days ago and without any
+  submission (pending, approved or rejected), under the neutral heading "Keine Rückmeldung erhalten" /
+  "No reply received". `failed` rows never appear; a rejected business is in neither list.
+- Both lists are always on (no flag), 50 rows per `?page=n`, sorted by name, without any address,
+  token or date, and carry a removal-request line linking `/impressum`. `/` shows three counts: sent
+  (all `sent` rows), catalogue and no-reaction (the list totals).
+- **Review**: `/admin` lists pending submissions (name, city, website, menu URL, note, sent date) with
+  Approve and Reject. Without OIDC nothing can be approved, so the catalogue stays empty.
+- **Delisting**: `/admin/listings` shows named, not delisted businesses (name, city, status, recipient
+  domain; at most 50; `?q=` filters by name). "Delist" sets `delisted_at`: the business leaves both
+  lists and their counts for good; the sent count is unchanged and nothing is mailed. Use it for
+  removal requests and bounced mails. There is no relisting from the UI.
+
+### Before deploying
+
+1. **Legal check**: have the `/no-reaction` wording and the removal route checked (UWG/UCA,
+   DSGVO/nDSG), and put a real contact for removal requests on `/impressum` instead of the
+   placeholder; both list pages point there.
+2. **OIDC configured** (see [Admin and discovery](#admin-and-discovery)): without it submissions
+   cannot be approved and nothing can be delisted, while both lists are public from the first deploy.
+3. **Bounce check**: bounces are not processed, so a bounced mail stays `sent` and its business
+   appears on `/no-reaction` after 30 days. Review the `SMTP_FROM` bounce mailbox before deploying
+   and regularly afterwards, and delist every business whose mail bounced.
+4. **Old links**: follow the [upgrade note](#upgrade-note-upload_base_url-and-directory_url-retired)
+   (compare the old link bases, count `sent` rows with `inspectDb`).
+5. **Rollback**: the previous binary runs on the upgraded (v3) file, see the upgrade note.
 
 ## Admin and discovery
 
@@ -324,7 +378,8 @@ the file out first (`docker cp plant-plate:/data/plant-plate.db .`), or use the 
 ## Known limitations
 
 - Bounces and delivery reports go to the `SMTP_FROM` mailbox and are never processed. A
-  delivered-then-bounced address stays `sent`.
+  delivered-then-bounced address stays `sent` and its business appears on `/no-reaction` after 30
+  days until an admin delists it.
 - Several alias mailboxes of one restaurant (`info@`, `kontakt@`) are not detected and may each be contacted once.
 - Non-ASCII local parts are rejected; IDN domains are accepted.
 
@@ -336,7 +391,9 @@ and opt-out wording, is the operator's responsibility; this software does not de
 
 Before going live, replace the placeholders served at `/impressum` and `/privacy`
 (`plugins/Legal.kt`, marked `PLATZHALTER / PLACEHOLDER`) with the real Impressum and privacy
-policy, including that confirmed addresses and an upload token are stored, that search terms go to Overpass and the business's website is read (found matches are kept in memory for at most 15 minutes), and, depending on
+policy, including that confirmed addresses, an upload token and the business data (OSM ref, name, city,
+website) are stored, that submissions (menu URL, note) are stored, that `/catalogue` and
+`/no-reaction` are public lists, that search terms go to Overpass and the business's website is read (found matches are kept in memory for at most 15 minutes), and, depending on
 configuration, the first-open time (`READ_RECEIPT_ENABLED`) and discovered candidate data (admin).
 
 ## Published image

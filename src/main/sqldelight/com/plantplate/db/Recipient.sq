@@ -1,6 +1,8 @@
 -- All times are epoch millis UTC. Every statement is IF NOT EXISTS so that Schema.create is
 -- re-runnable on a partly created file (see Database.open). pixel_token and opened_at were added
--- in schema v2 by ALTER TABLE, so they are nullable and stay the last columns.
+-- in schema v2, osm_ref, business_name, business_city, business_website and delisted_at in schema v3,
+-- all by ALTER TABLE: they are nullable, stay the last columns and keep the order of the ALTERs
+-- (Database.ensureSchema). The business columns are set only by a visitor confirm.
 CREATE TABLE IF NOT EXISTS recipient (
   id INTEGER PRIMARY KEY,
   address TEXT NOT NULL UNIQUE,
@@ -14,7 +16,12 @@ CREATE TABLE IF NOT EXISTS recipient (
   updated_at INTEGER NOT NULL,
   sent_at INTEGER,
   pixel_token TEXT,
-  opened_at INTEGER
+  opened_at INTEGER,
+  osm_ref TEXT,
+  business_name TEXT,
+  business_city TEXT,
+  business_website TEXT,
+  delisted_at INTEGER
 );
 
 CREATE INDEX IF NOT EXISTS recipient_status_next_attempt ON recipient(status, next_attempt_at);
@@ -25,11 +32,18 @@ CREATE INDEX IF NOT EXISTS recipient_updated_at ON recipient(updated_at);
 
 CREATE UNIQUE INDEX IF NOT EXISTS recipient_pixel_token ON recipient(pixel_token);
 
+CREATE INDEX IF NOT EXISTS recipient_status_sent_at ON recipient(status, sent_at);
+
 -- Atomic dedupe + daily queue cap: the count subquery and the insert are one write statement.
--- Returns 1 on insert, 0 on conflict or when the cap is reached.
+-- Returns 1 on insert, 0 on conflict or when the cap is reached. The business columns ride on the
+-- same insert; a conflict leaves the existing row as it is (first confirm wins, no backfill).
 insertIfAllowed:
-INSERT INTO recipient (address, language, upload_token, pixel_token, status, attempts, next_attempt_at, created_at, updated_at)
-SELECT :address, :language, :token, :pixelToken, 'queued', 0, :now, :now, :now
+INSERT INTO recipient (
+  address, language, upload_token, pixel_token, status, attempts, next_attempt_at, created_at, updated_at,
+  osm_ref, business_name, business_city, business_website
+)
+SELECT :address, :language, :token, :pixelToken, 'queued', 0, :now, :now, :now,
+  :osmRef, :businessName, :businessCity, :businessWebsite
 WHERE (SELECT count(*) FROM recipient WHERE created_at >= :dayStart) < :queueCap
 ON CONFLICT(address) DO NOTHING;
 
@@ -99,3 +113,59 @@ SELECT id FROM recipient WHERE pixel_token = ? AND opened_at IS NULL;
 markOpened:
 UPDATE recipient SET opened_at = :now
 WHERE pixel_token = :token AND opened_at IS NULL;
+
+-- Landing page: sent mails, catalogue entries and non-responders in one statement. The last two
+-- equal the row totals of listCatalogue and listNoReaction.
+landingCounts:
+SELECT
+  (SELECT count(*) FROM recipient WHERE status = 'sent') AS sent,
+  (SELECT count(*) FROM recipient r JOIN submission s ON s.recipient_id = r.id
+    WHERE s.status = 'approved' AND r.business_name IS NOT NULL AND r.delisted_at IS NULL) AS catalogue,
+  (SELECT count(*) FROM recipient r
+    WHERE r.business_name IS NOT NULL AND r.delisted_at IS NULL
+      AND r.status = 'sent' AND r.sent_at <= :cutoff
+      AND NOT EXISTS (SELECT 1 FROM submission s WHERE s.recipient_id = r.id)) AS noReaction;
+
+-- Public catalogue: approved, named, not delisted. Business fields and the submitted menu URL only.
+listCatalogue:
+SELECT r.business_name, r.business_city, r.business_website, s.menu_url
+FROM recipient r JOIN submission s ON s.recipient_id = r.id
+WHERE s.status = 'approved' AND r.business_name IS NOT NULL AND r.delisted_at IS NULL
+ORDER BY r.business_name, r.id
+LIMIT :limit OFFSET :offset;
+
+countCatalogue:
+SELECT count(*) FROM recipient r JOIN submission s ON s.recipient_id = r.id
+WHERE s.status = 'approved' AND r.business_name IS NOT NULL AND r.delisted_at IS NULL;
+
+-- Public non-responder list: named, not delisted, sent at or before the cutoff, no submission of
+-- any status. Business fields only, no dates.
+listNoReaction:
+SELECT r.business_name, r.business_city, r.business_website
+FROM recipient r
+WHERE r.business_name IS NOT NULL AND r.delisted_at IS NULL
+  AND r.status = 'sent' AND r.sent_at <= :cutoff
+  AND NOT EXISTS (SELECT 1 FROM submission s WHERE s.recipient_id = r.id)
+ORDER BY r.business_name, r.id
+LIMIT :limit OFFSET :offset;
+
+countNoReaction:
+SELECT count(*) FROM recipient r
+WHERE r.business_name IS NOT NULL AND r.delisted_at IS NULL
+  AND r.status = 'sent' AND r.sent_at <= :cutoff
+  AND NOT EXISTS (SELECT 1 FROM submission s WHERE s.recipient_id = r.id);
+
+-- Admin Listings: named, not delisted rows, optionally filtered by a name substring (:q already
+-- escaped for %, _ and \; LIKE is ASCII case-insensitive). The repository reduces address to its domain.
+listListable:
+SELECT id, business_name, business_city, status, address
+FROM recipient
+WHERE business_name IS NOT NULL AND delisted_at IS NULL
+  AND (:q IS NULL OR business_name LIKE '%' || :q || '%' ESCAPE '\')
+ORDER BY business_name, id
+LIMIT :limit;
+
+-- Leaves updated_at alone, like markOpened: countSendCapSince counts by updated_at.
+delist:
+UPDATE recipient SET delisted_at = :now
+WHERE id = :id AND delisted_at IS NULL;

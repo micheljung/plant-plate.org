@@ -20,6 +20,7 @@ class Database internal constructor(val driver: SqlDriver) {
   val queries: RecipientQueries = db.recipientQueries
   val searchJobQueries: SearchJobQueries = db.searchJobQueries
   val candidateQueries: CandidateQueries = db.candidateQueries
+  val submissionQueries: SubmissionQueries = db.submissionQueries
 
   private val closed = AtomicBoolean(false)
 
@@ -32,7 +33,7 @@ class Database internal constructor(val driver: SqlDriver) {
   }
 
   companion object {
-    private const val SCHEMA_VERSION = 2L
+    private const val SCHEMA_VERSION = 3L
 
     fun open(path: String): Database {
       File(path).absoluteFile.parentFile?.mkdirs()
@@ -44,21 +45,36 @@ class Database internal constructor(val driver: SqlDriver) {
           put("foreign_keys", "true")
         },
       )
-      ensureSchemaV2(driver)
+      ensureSchema(driver)
       return Database(driver)
     }
 
     /**
-     * Brings a file at `user_version` 0 (new, or a v1 run that crashed before setting it) or 1 to
-     * version 2. Every step is one idempotent statement and `user_version` is set last, so a run that
-     * crashed half-way is completed by the next one:
-     * 1. add the v2 recipient columns if a recipient table already exists without them;
+     * The recipient columns added after v1 by ALTER TABLE, in CREATE order (`Recipient.sq`): v2
+     * `pixel_token`, `opened_at`; v3 the business columns and `delisted_at`.
+     */
+    private val addedColumns = listOf(
+      "pixel_token" to "TEXT",
+      "opened_at" to "INTEGER",
+      "osm_ref" to "TEXT",
+      "business_name" to "TEXT",
+      "business_city" to "TEXT",
+      "business_website" to "TEXT",
+      "delisted_at" to "INTEGER",
+    )
+
+    /**
+     * Brings a file at `user_version` 0 (new, or a v1 run that crashed before setting it), 1 or 2 to
+     * [SCHEMA_VERSION]. Every step is one idempotent statement and `user_version` is set last, so a run
+     * that crashed half-way is completed by the next one:
+     * 1. add each missing column of [addedColumns], in list order, if a recipient table already exists
+     *    (a partial upgrade thus still ends in CREATE order);
      * 2. give every row without one a pixel token (same 32 hex format as the app's tokens);
      * 3. Schema.create, all IF NOT EXISTS: new tables and indexes, existing ones are skipped.
      * The columns come first because Schema.create skips an existing recipient table and would then
      * fail on the pixel_token index of a v1-era table.
      */
-    internal fun ensureSchemaV2(driver: SqlDriver) {
+    internal fun ensureSchema(driver: SqlDriver) {
       val version = driver.executeQuery(
         identifier = null,
         sql = "PRAGMA user_version",
@@ -75,8 +91,9 @@ class Database internal constructor(val driver: SqlDriver) {
         parameters = 0,
       ).value
       if (columns.isNotEmpty()) {
-        if ("pixel_token" !in columns) driver.execute(null, "ALTER TABLE recipient ADD COLUMN pixel_token TEXT", 0)
-        if ("opened_at" !in columns) driver.execute(null, "ALTER TABLE recipient ADD COLUMN opened_at INTEGER", 0)
+        for ((name, type) in addedColumns) {
+          if (name !in columns) driver.execute(null, "ALTER TABLE recipient ADD COLUMN $name $type", 0)
+        }
         driver.execute(
           null,
           "UPDATE recipient SET pixel_token = lower(hex(randomblob(16))) WHERE pixel_token IS NULL",

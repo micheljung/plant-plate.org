@@ -16,7 +16,10 @@ import kotlin.test.assertTrue
 class PendingLookupsTest {
   private val clock = MutableClock(Instant.parse("2026-12-08T10:00:00Z"))
   private val pending = PendingLookups(clock)
-  private val addresses = listOf("zq7kontakt@foo.ch", "info@bar.ch")
+  private val addresses = listOf(
+    PendingMatch("zq7kontakt@foo.ch", "node/1", "Zq7Name", "Zq7stadt", "https://zq7.ch/"),
+    PendingMatch("info@bar.ch", "way/2", "Bar", null, null),
+  )
 
   @Test
   fun idsAre22Base64UrlCharactersAndUnique() {
@@ -31,7 +34,7 @@ class PendingLookupsTest {
     val id = pending.put("en", addresses)
     val entry = assertNotNull(pending.take(id))
     assertEquals("en", entry.language)
-    assertEquals(addresses, entry.addresses)
+    assertEquals(addresses, entry.matches)
     assertNull(pending.take(id), "spent")
     assertEquals(0, pending.size)
   }
@@ -85,10 +88,9 @@ class PendingLookupsTest {
   fun toStringHoldsNoAddressOrId() {
     val id = pending.put("de", addresses)
     val entry = assertNotNull(pending.take(pending.put("de", addresses)))
-    for (text in listOf(pending.toString(), entry.toString())) {
+    for (text in listOf(pending.toString(), entry.toString()) + entry.matches.map { it.toString() }) {
       assertFalse(id in text, text)
-      assertFalse("zq7kontakt" in text, text)
-      assertFalse("@" in text, text)
+      for (field in listOf("zq7kontakt", "@", "node/1", "way/2", "Zq7Name", "Zq7stadt", "zq7.ch")) assertFalse(field in text, text)
     }
   }
 }

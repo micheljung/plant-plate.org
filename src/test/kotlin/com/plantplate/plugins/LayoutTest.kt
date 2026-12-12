@@ -12,6 +12,7 @@ import com.plantplate.support.confirm
 import com.plantplate.support.lookup
 import com.plantplate.support.lookupIdIn
 import io.ktor.client.request.*
+import io.ktor.client.request.forms.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
 import io.ktor.server.testing.*
@@ -120,6 +121,29 @@ class LayoutTest {
       check("lookup-queue-full", lookup(), HttpStatusCode.ServiceUnavailable, Nav.Public)
       t.placeSource.lockHeld = true
       check("lookup-unavailable", lookup(), HttpStatusCode.ServiceUnavailable, Nav.Public)
+      // The upload pages (the first confirmed row, mailed): form, invalid form, thanks, neutral, forbidden.
+      val row = assertNotNull(t.repo.findByAddress("a@restaurant.ch"))
+      t.repo.claim(row.id)
+      t.repo.markSent(row.id)
+      val upload = "/upload/${row.upload_token}"
+      suspend fun uploadPost(vararg fields: Pair<String, String>, origin: String? = null) = client.submitForm(
+        upload,
+        parameters { fields.forEach { (name, value) -> append(name, value) } },
+      ) { origin?.let { header(HttpHeaders.Origin, it) } }
+      check("upload-form", client.get(upload), HttpStatusCode.OK, Nav.Public)
+      check("upload-invalid", uploadPost("menu_url" to "javascript:x"), HttpStatusCode.BadRequest, Nav.Public)
+      check("upload-forbidden", uploadPost("vegan_confirmed" to "yes", origin = "null"), HttpStatusCode.Forbidden, Nav.Public)
+      check("upload-thanks", uploadPost("vegan_confirmed" to "yes"), HttpStatusCode.OK, Nav.Public)
+      check("upload-neutral", client.get(upload), HttpStatusCode.OK, Nav.Public)
+      // The public lists, each with a row: the submission approved, the second row mailed 30 days ago.
+      assertTrue(t.submissions.approve(t.submissions.listPending(1).single().id))
+      val silent = assertNotNull(t.repo.findByAddress("b@restaurant.ch"))
+      t.repo.claim(silent.id)
+      t.repo.markSent(silent.id)
+      t.clock.advance(java.time.Duration.ofDays(30))
+      check("catalogue", client.get("/catalogue"), HttpStatusCode.OK, Nav.Public)
+      check("no-reaction", client.get("/no-reaction"), HttpStatusCode.OK, Nav.Public)
+      check("catalogue-empty-page", client.get("/catalogue?page=3"), HttpStatusCode.OK, Nav.Public)
       check("tips-de", client.get("/tips/de"), HttpStatusCode.OK, Nav.Public)
       check("tips-en", client.get("/tips/en"), HttpStatusCode.OK, Nav.Public)
       check("impressum", client.get("/impressum"), HttpStatusCode.OK, Nav.Public)
@@ -167,7 +191,14 @@ class LayoutTest {
       val three = t.discoveryRepo.insertCandidate(jobId, OsmPlace("node/3", "Three", "https://three.ch/", null), null, "de", looksSafe = false, scraped = true)!!
       val four = t.discoveryRepo.insertCandidate(jobId, OsmPlace("node/4", "Four", "https://four.ch/", null), "chef@gmail.com", "de", looksSafe = false, scraped = true)!!
 
+      val business = t.sentBusiness("owner@business.ch", "Business")
+      assertTrue(t.submissions.submit(business.upload_token, "https://business.ch/menu", "note"))
+      val submission = t.submissions.listPending(1).single().id
+
       check("dashboard", client.getWith(jar, "/admin"), HttpStatusCode.OK, Nav.AdminWithNav)
+      check("listings", client.getWith(jar, "/admin/listings?q=Bus"), HttpStatusCode.OK, Nav.AdminWithNav)
+      post("/admin/submissions/$submission/approve")
+      check("submission-not-pending", post("/admin/submissions/$submission/reject"), HttpStatusCode.Conflict, Nav.AdminWithNav)
       check("job", client.getWith(jar, "/admin/jobs/$jobId"), HttpStatusCode.OK, Nav.AdminWithNav)
       check("invalid-search", post("/admin/jobs", "country" to "FR", "city" to "Bern"), HttpStatusCode.BadRequest, Nav.AdminWithNav)
       check("not-found", client.getWith(jar, "/admin/jobs/999"), HttpStatusCode.NotFound, Nav.AdminWithNav)

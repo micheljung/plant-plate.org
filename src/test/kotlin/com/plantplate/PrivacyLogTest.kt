@@ -29,6 +29,7 @@ import com.plantplate.support.lookup
 import com.plantplate.support.lookupIdIn
 import com.plantplate.support.suggest
 import io.ktor.client.request.*
+import io.ktor.client.request.forms.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
 import io.ktor.server.testing.*
@@ -36,6 +37,7 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.slf4j.LoggerFactory
 import java.io.IOException
+import java.time.Duration
 import kotlinx.coroutines.awaitCancellation
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -335,6 +337,91 @@ class PrivacyLogTest {
     assertTrue("suggest_total" in metrics && "lookup_resolve_total" in metrics, "outcome counters exist")
     for (secret in secrets) assertTrue(secret !in metrics, "metrics leak a secret")
     assertTrue(logs.list.any { "suggest unavailable" in it.formattedMessage }, "error logged")
+    assertNoneLogged(secrets)
+  }
+
+  /**
+   * A visitor confirm that stores a business (typed city as fallback), its mail, the upload page
+   * (GET, an invalid POST, a submit, a resubmit, an `Origin: null` POST, a bogus token), both public
+   * lists, an admin approve, the admin Listings section with `?q=` and two delists: no business name,
+   * city, website, OSM ref, upload token, menu URL, note or `?q=` value appears in any log event or in
+   * `/metrics-micrometer`.
+   */
+  @Test
+  fun noBusinessOrUploadDataInAnyLogEventOrMetric() {
+    val adminEnv = arrayOf(
+      "OIDC_ISSUER" to "https://id.plant-plate.test",
+      "OIDC_CLIENT_ID" to "plant-plate",
+      "OIDC_CLIENT_SECRET" to "secret-client-value",
+      "OIDC_ADMIN_GROUP" to "vegan-admins",
+    )
+    val secrets = mutableListOf(
+      "Zq8Name", "Zqachtstadt", "https://zq8.ch/", "node/880011", "880011", "https://zq8.ch/menu", "Zq8note", "zq8info@zq8.ch",
+      "Zq9Silent", "Zq9stadt", "https://zq9.ch/", "zq9info@zq9.ch",
+    )
+    val metrics = StringBuilder()
+    TestModule("RATE_LIMIT_PER_HOUR" to "100", "LOOKUP_RATE_LIMIT_PER_HOUR" to "100", "LOOKUP_NET_RATE_LIMIT_PER_HOUR" to "100", *adminEnv).use { m ->
+      testApplication {
+        install(m)
+        val client = createClient { followRedirects = false }
+
+        // Visitor confirm: the business is stored, then mailed.
+        m.placeSource.places = listOf(OsmPlace("node/880011", "Zq8Name", "https://zq8.ch/", "zq8info@zq8.ch"))
+        val id = assertNotNull(lookupIdIn(lookup(name = "Zq8Name", city = "Zqachtstadt").bodyAsText()))
+        assertEquals(HttpStatusCode.OK, confirm(id).status)
+        val row = assertNotNull(m.repo.findByAddress("zq8info@zq8.ch"))
+        assertEquals(listOf("node/880011", "Zq8Name", "Zqachtstadt", "https://zq8.ch/"), listOf(row.osm_ref, row.business_name, row.business_city, row.business_website))
+        m.worker().processDue()
+        val token = row.upload_token
+        assertTrue("/upload/$token" in m.mailer.sent.single().textBody)
+        secrets += listOf(token, id)
+
+        // The upload page.
+        assertEquals(HttpStatusCode.OK, client.get("/upload/$token").status)
+        assertEquals(HttpStatusCode.OK, client.get("/upload/AAAAAAAAAAAAAAAAAAAAAA").status)
+        suspend fun upload(confirmed: Boolean, origin: String? = null) = client.submitForm(
+          "/upload/$token",
+          parameters {
+            if (confirmed) append("vegan_confirmed", "yes")
+            append("menu_url", "https://zq8.ch/menu")
+            append("note", "Zq8note")
+          },
+        ) { origin?.let { header(HttpHeaders.Origin, it) } }
+        assertEquals(HttpStatusCode.Forbidden, upload(true, origin = "null").status)
+        assertEquals(HttpStatusCode.BadRequest, upload(false).status)
+        assertEquals(HttpStatusCode.OK, upload(true).status)
+        assertEquals(HttpStatusCode.OK, upload(true).status) // duplicate
+
+        // A second business that never replies, then both public lists after 30 days.
+        secrets += m.sentBusiness("zq9info@zq9.ch", "Zq9Silent", city = "Zq9stadt", website = "https://zq9.ch/").upload_token
+        m.clock.advance(Duration.ofDays(30))
+        assertTrue("Zq9Silent" in client.get("/no-reaction").bodyAsText())
+        assertEquals(HttpStatusCode.OK, client.get("/catalogue").status)
+
+        // Admin: approve the submission, then find and delist both businesses via ?q=.
+        val jar = CookieJar()
+        client.getWith(jar, "/admin/login")
+        client.getWith(jar, "/admin/callback?code=the-code&state=${m.oidc.begun.last().state}")
+        val dashboard = client.getWith(jar, "/admin").bodyAsText()
+        val csrf = csrfOf(dashboard)
+        secrets += csrf
+        val approve = assertNotNull(Regex("<form action=\"(/admin/submissions/\\d+/approve)\"").find(dashboard)).groupValues[1]
+        assertEquals(HttpStatusCode.SeeOther, client.postWith(jar, approve, csrf).status)
+        assertTrue("Zq8Name" in client.get("/catalogue").bodyAsText())
+        for (name in listOf("Zq8Name", "Zq9Silent")) {
+          val listings = client.getWith(jar, "/admin/listings?q=$name").bodyAsText()
+          assertTrue(name in listings)
+          val delist = assertNotNull(Regex("<form action=\"(/admin/listings/\\d+/delist)\"").find(listings)).groupValues[1]
+          assertEquals(HttpStatusCode.SeeOther, client.postWith(jar, delist, csrf).status)
+        }
+        assertTrue("Zq8Name" !in client.get("/catalogue").bodyAsText())
+        assertTrue("Zq9Silent" !in client.get("/no-reaction").bodyAsText())
+        metrics.append(client.get("/metrics-micrometer").bodyAsText())
+      }
+    }
+    assertTrue("upload_total" in metrics, "outcome counters exist")
+    for (secret in secrets) assertTrue(secret !in metrics, "metrics leak a secret")
+    assertTrue(logs.list.any { "admin logged in" in it.formattedMessage }, "login logged")
     assertNoneLogged(secrets)
   }
 

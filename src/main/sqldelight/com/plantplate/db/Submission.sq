@@ -1,0 +1,56 @@
+-- A business's answer to its mail (schema v3): it confirms that it offers clearly labelled vegan
+-- options, optionally with a menu URL or a short note. One submission per recipient (UNIQUE), so a
+-- token is used once; an admin approves or rejects it. Nothing about the submitter is stored. All
+-- times are epoch millis UTC.
+CREATE TABLE IF NOT EXISTS submission (
+  id INTEGER PRIMARY KEY,
+  recipient_id INTEGER NOT NULL UNIQUE REFERENCES recipient(id),
+  menu_url TEXT,
+  note TEXT,
+  status TEXT NOT NULL CHECK (status IN ('pending','approved','rejected')),
+  created_at INTEGER NOT NULL,
+  decided_at INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS submission_status ON submission(status, created_at);
+
+-- Read-only check for the upload page: a named recipient whose mail may have been delivered (sent,
+-- or failed at or after DATA) and that has no submission yet.
+findUploadable:
+SELECT r.id, r.business_name
+FROM recipient r
+WHERE r.upload_token = :token
+  AND r.business_name IS NOT NULL
+  AND (r.status = 'sent' OR (r.status = 'failed' AND r.failure_kind IN ('post_data','interrupted')))
+  AND NOT EXISTS (SELECT 1 FROM submission s WHERE s.recipient_id = r.id);
+
+-- One statement: inserts a pending submission for an uploadable recipient; 0 rows for an unknown
+-- token, a non-uploadable row or a resubmit.
+insertSubmission:
+INSERT INTO submission (recipient_id, menu_url, note, status, created_at)
+SELECT r.id, :menuUrl, :note, 'pending', :now
+FROM recipient r
+WHERE r.upload_token = :token
+  AND r.business_name IS NOT NULL
+  AND (r.status = 'sent' OR (r.status = 'failed' AND r.failure_kind IN ('post_data','interrupted')))
+ON CONFLICT(recipient_id) DO NOTHING;
+
+-- Admin review: pending submissions with the business fields and the send date, oldest first.
+listPending:
+SELECT s.id, r.business_name, r.business_city, r.business_website, s.menu_url, s.note, r.sent_at
+FROM submission s JOIN recipient r ON r.id = s.recipient_id
+WHERE s.status = 'pending'
+ORDER BY s.created_at, s.id
+LIMIT :limit;
+
+-- Only a pending submission can be decided.
+decide:
+UPDATE submission SET status = :status, decided_at = :now
+WHERE id = :id AND status = 'pending';
+
+-- Read-only: whether the recipient behind the token has already submitted (a resubmit answers the
+-- thanks page again; an unknown token the neutral page).
+hasSubmission:
+SELECT EXISTS (
+  SELECT 1 FROM submission s JOIN recipient r ON r.id = s.recipient_id WHERE r.upload_token = :token
+);

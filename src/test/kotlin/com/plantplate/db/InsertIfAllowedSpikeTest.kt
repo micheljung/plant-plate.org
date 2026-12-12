@@ -22,6 +22,10 @@ class InsertIfAllowedSpikeTest {
       token = token,
       pixelToken = "p-$token",
       now = now,
+      osmRef = null,
+      businessName = null,
+      businessCity = null,
+      businessWebsite = null,
       dayStart = 0L,
       queueCap = queueCap,
     ).value

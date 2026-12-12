@@ -10,9 +10,12 @@ import com.plantplate.support.getWith
 import com.plantplate.support.install
 import com.plantplate.support.lookup
 import com.plantplate.support.lookupIdIn
+import io.ktor.client.request.*
+import io.ktor.client.request.forms.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
 import io.ktor.server.testing.*
+import java.time.Duration
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -25,8 +28,9 @@ import kotlin.test.assertTrue
  * suggestion script on the landing form, `/` and its resolve fallback), no inline handler, no stylesheet link except the app's own
  * `/static/` stylesheets (`rel="stylesheet"`, relative `/static/` href), no CSS import or `url(`, no
  * absolute `src`. Absolute links are allowed only as plain navigation: the OSM copyright
- * page, outgoing candidate websites (marked `nofollow`, admin pages only) and the restaurant websites on the
- * lookup's not-found page (`rel="noopener noreferrer"`).
+ * page, outgoing candidate and submission websites (marked `nofollow`, admin pages only), the restaurant websites on the
+ * lookup's not-found page (`rel="noopener noreferrer"`) and the business websites and menu links on
+ * `/catalogue` and `/no-reaction` (`rel="nofollow noopener noreferrer"`).
  */
 class NoThirdPartyAssetsTest {
   private val t = TestModule(
@@ -76,7 +80,7 @@ class NoThirdPartyAssetsTest {
         if (!isAbsolute(value)) continue
         val allowed = element == "a" && name == "href" &&
           (value == "https://www.openstreetmap.org/copyright" || (admin && "rel=\"noopener noreferrer nofollow\"" in match.value) ||
-            (!admin && "rel=\"noopener noreferrer\"" in match.value))
+            (!admin && ("rel=\"noopener noreferrer\"" in match.value || "rel=\"nofollow noopener noreferrer\"" in match.value)))
         assertTrue(allowed, "$path: ${match.value}")
       }
     }
@@ -110,6 +114,27 @@ class NoThirdPartyAssetsTest {
     val fallback = lookup(city = null, country = null, osm = "N1")
     t.placeSource.lockHeld = false
     assertEquals(HttpStatusCode.ServiceUnavailable, fallback.status)
+    // The upload pages: form, invalid form (400), neutral, thanks.
+    val row = assertNotNull(t.repo.findByAddress("zq7tag@hiltl.ch"))
+    t.repo.claim(row.id)
+    t.repo.markSent(row.id)
+    bodies["upload-form"] = client.get("/upload/${row.upload_token}").bodyAsText()
+    bodies["upload-invalid"] = client.submitForm("/upload/${row.upload_token}", parameters { append("menu_url", "javascript:x") }).bodyAsText()
+    bodies["upload-neutral"] = client.get("/upload/bogus").bodyAsText()
+    bodies["upload-thanks"] = client.submitForm("/upload/${row.upload_token}", parameters { append("vegan_confirmed", "yes") }).bodyAsText()
+    assertTrue("name=\"vegan_confirmed\"" in bodies.getValue("upload-form"))
+    assertTrue("alert-danger" in bodies.getValue("upload-invalid"))
+    // The public lists, with outgoing website and menu links.
+    assertTrue(t.submissions.approve(t.submissions.listPending(1).single().id))
+    val listed = t.sentBusiness("owner@listed.ch", "Listed", website = "https://listed.example/")
+    assertTrue(t.submissions.submit(listed.upload_token, "https://listed.example/menu", null))
+    assertTrue(t.submissions.approve(t.submissions.listPending(1).single().id))
+    t.sentBusiness("owner@silent.ch", "Silent", website = "https://silent.example/")
+    t.clock.advance(Duration.ofDays(30))
+    bodies["catalogue"] = client.get("/catalogue").bodyAsText()
+    bodies["no-reaction"] = client.get("/no-reaction").bodyAsText()
+    assertTrue("href=\"https://listed.example/menu\"" in bodies.getValue("catalogue"))
+    assertTrue("href=\"https://silent.example/\"" in bodies.getValue("no-reaction"))
     for ((name, body) in bodies) assertSelfContained("lookup page $name", body, admin = false)
     assertSelfContained("lookup page resolve-fallback", fallback.bodyAsText(), admin = false, allowSuggestScript = true)
     assertTrue("href=\"https://restaurant.example/\"" in bodies.getValue("not-found-with-website"))
@@ -119,12 +144,15 @@ class NoThirdPartyAssetsTest {
     client.getWith(jar, "/admin/callback?code=the-code&state=${t.oidc.begun.last().state}")
     val jobId = t.discoveryRepo.insertJob(Country.CH, "Bern", null)
     t.discoveryRepo.insertCandidate(jobId, OsmPlace("node/1", "Linked", "https://restaurant.example/", null), "info@restaurant.ch", "de", looksSafe = true, scraped = true)
-    val adminPages = listOf("/admin", "/admin/jobs/$jobId")
+    val pending = t.sentBusiness("owner@pending.ch", "Pending", website = "https://pending.example/")
+    assertTrue(t.submissions.submit(pending.upload_token, "https://pending.example/menu", "note"))
+    val adminPages = listOf("/admin", "/admin/jobs/$jobId", "/admin/listings")
     for (path in adminPages) {
       val response = client.getWith(jar, path)
       assertEquals(HttpStatusCode.OK, response.status, path)
       assertSelfContained(path, response.bodyAsText(), admin = true)
     }
     assertTrue("href=\"https://restaurant.example/\"" in client.getWith(jar, "/admin/jobs/$jobId").bodyAsText())
+    assertTrue("href=\"https://pending.example/menu\"" in client.getWith(jar, "/admin").bodyAsText())
   }
 }

@@ -6,10 +6,12 @@ import com.plantplate.outreach.TerminalFailure
 import com.plantplate.support.SUGGEST_SCRIPT_TAG
 import com.plantplate.support.TestModule
 import com.plantplate.support.install
+import com.plantplate.support.lookup
 import io.ktor.client.request.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
 import io.ktor.server.testing.*
+import java.time.Duration
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -152,7 +154,7 @@ class LandingPageTest {
     for (token in listOf("{{Website-URL}}", "{{Verzeichnis-URL}}", "{{Upload-URL}}", "{{Absendername}}", "{{Initiativenname}}")) {
       assertTrue(token in body, token)
     }
-    for (value in listOfNotNull(t.config.websiteUrl, t.config.directoryUrl, t.config.uploadBaseUrl, t.config.senderName)) {
+    for (value in listOfNotNull(t.config.websiteUrl, t.config.senderName)) {
       assertTrue(value !in body, value)
     }
     // With WEBSITE_URL unset the mail links the tips page; the preview still shows the token.
@@ -176,5 +178,51 @@ class LandingPageTest {
     assertTrue(t.repo.markOpened(assertNotNull(t.repo.findByAddress("a@r1.ch")?.pixel_token)))
     assertTrue(t.repo.markOpened(assertNotNull(t.repo.findByAddress("c@r3.ch")?.pixel_token)))
     assertEquals("2", counter())
+  }
+  /** The three counter pills of [body]: id to (count, the label text after the badge, the link or null). */
+  private fun counters(body: String): Map<String, Triple<Long, String, String?>> =
+    Regex("""<span class="vg-counter">(?:<a href="([^"]*)">)?<span class="badge text-bg-success" id="([a-z-]+)">(\d+)</span> ([^<]*)""")
+      .findAll(body)
+      .associate { it.groupValues[2] to Triple(it.groupValues[3].toLong(), it.groupValues[4], it.groupValues[1].ifEmpty { null }) }
+
+  @Test
+  fun countersShowSentCatalogueAndNoReactionAndLinkTheLists() = testApplication {
+    install(t)
+    val approved = t.sentBusiness("a@zq8-approved.ch", "Approved")
+    assertTrue(t.submissions.submit(approved.upload_token, null, null))
+    assertTrue(t.submissions.approve(t.submissions.listPending(1).single().id))
+    t.sentBusiness("b@zq8-silent.ch", "Silent")
+    t.sentBusiness("c@zq8-legacy.ch", name = null)
+    t.clock.advance(Duration.ofDays(30))
+
+    val en = counters(client.get("/").bodyAsText())
+    assertEquals(listOf("sent-count", "catalogue-count", "no-reaction-count"), en.keys.toList())
+    assertEquals(Triple(3L, "restaurants have been contacted", null), en["sent-count"])
+    assertEquals(Triple(1L, "businesses with vegan options in the directory", "/catalogue"), en["catalogue-count"])
+    assertEquals(Triple(1L, "businesses with no reply received", "/no-reaction"), en["no-reaction-count"])
+    val de = counters(client.get("/?lang=de").bodyAsText())
+    assertEquals(Triple(1L, "Betriebe mit veganem Angebot im Verzeichnis", "/catalogue?lang=de"), de["catalogue-count"])
+    assertEquals(Triple(1L, "Betriebe ohne Rückmeldung", "/no-reaction?lang=de"), de["no-reaction-count"])
+    for (label in listOf(en, de).flatMap { it.values }.filter { it.third != null }.map { it.second }) {
+      assertFalse("estaurant" in label, label)
+    }
+    // The counts equal the list totals.
+    for ((path, id) in listOf("/catalogue" to "catalogue-count", "/no-reaction" to "no-reaction-count")) {
+      val rows = Regex("<li class=\"list-group-item\">").findAll(client.get(path).bodyAsText()).count()
+      assertEquals(en.getValue(id).first, rows.toLong(), path)
+    }
+  }
+
+  @Test
+  fun resolveFallbackShowsTheSameCounters() = testApplication {
+    install(t)
+    t.sentBusiness("b@zq8-silent.ch", "Silent")
+    t.clock.advance(Duration.ofDays(30))
+    t.placeSource.lockHeld = true
+    val fallback = lookup(city = null, country = null, osm = "N1")
+    assertEquals(HttpStatusCode.ServiceUnavailable, fallback.status)
+    val shown = counters(fallback.bodyAsText())
+    assertEquals(listOf(1L, 0L, 1L), shown.values.map { it.first })
+    assertEquals(counters(client.get("/").bodyAsText()), shown)
   }
 }

@@ -26,9 +26,11 @@ import com.plantplate.mail.JakartaMailer
 import com.plantplate.mail.Mailer
 import com.plantplate.outreach.OutreachWorker
 import com.plantplate.outreach.RecipientRepository
+import com.plantplate.outreach.SubmissionRepository
 import com.plantplate.plugins.configureAdminReview
 import com.plantplate.plugins.configureHealth
 import com.plantplate.plugins.configureLegal
+import com.plantplate.plugins.configureListings
 import com.plantplate.plugins.configureLookup
 import com.plantplate.plugins.configureMonitoring
 import com.plantplate.plugins.configureRateLimiting
@@ -37,6 +39,7 @@ import com.plantplate.plugins.configureRouting
 import com.plantplate.plugins.configureSuggest
 import com.plantplate.plugins.configureTemplating
 import com.plantplate.plugins.configureTips
+import com.plantplate.plugins.configureUpload
 import io.ktor.server.application.*
 import io.ktor.server.engine.*
 import io.ktor.server.netty.*
@@ -135,6 +138,9 @@ fun Application.module(
   Gauge.builder("lookup.pending", pendingLookups) { it.size.toDouble() }.register(registry)
   val nameLookup = NameLookup(placeSource, lookupScraper, config, GlobalBudget(config.lookupGlobalPerHour, clock))
   configureLookup(config, repo, nameLookup, pendingLookups, clock, registry)
+  val submissions = SubmissionRepository(database, clock)
+  configureUpload(config, submissions, registry)
+  configureListings(repo)
   configureSuggest(config, suggestionSource, clock, registry)
   configureHealth(repo)
   configureLegal(config.readReceiptEnabled, adminEnabled = config.admin != null, suggestionsEnabled = config.suggestionsEnabled)
@@ -142,7 +148,7 @@ fun Application.module(
   configureReadReceipt(config, repo)
   val discoveryWorker = config.admin?.let { DiscoveryWorker(discoveryRepo, placeSource, scraper, config) }
   configureAdmin(config, oidcClient, clock) {
-    discoveryWorker?.let { configureAdminReview(config, repo, discoveryRepo, it, clock) }
+    discoveryWorker?.let { configureAdminReview(config, repo, submissions, discoveryRepo, it, clock) }
   }
   val workerJob = if (startWorker) {
     val worker = OutreachWorker(repo, mailer, config, clock, registry)

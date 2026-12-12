@@ -206,7 +206,7 @@ class NameLookupTest {
 
   @Test
   fun aMatchsToStringOmitsTheAddress() {
-    val match = Match("Hiltl", "Sihlstrasse 28", "Zürich", "hiltl.ch", "zq7kontakt@hiltl.ch")
-    assertFalse("zq7kontakt" in match.toString(), match.toString())
+    val match = Match("Hiltl", "Sihlstrasse 28", "Zürich", "hiltl.ch", "zq7kontakt@hiltl.ch", "node/7", "https://hiltl.ch/zq7site")
+    for (field in listOf("zq7kontakt", "node/7", "zq7site")) assertFalse(field in match.toString(), match.toString())
   }
 }

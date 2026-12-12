@@ -7,10 +7,13 @@ import com.plantplate.discovery.Match
 import com.plantplate.discovery.NameLookup
 import com.plantplate.discovery.OsmRef
 import com.plantplate.discovery.PendingLookups
+import com.plantplate.discovery.PendingMatch
 import com.plantplate.discovery.PlaceName
 import com.plantplate.discovery.RestaurantName
+import com.plantplate.discovery.storableUrl
 import com.plantplate.i18n.UiLang
 import com.plantplate.i18n.uiLang
+import com.plantplate.outreach.Business
 import com.plantplate.outreach.RecipientRepository
 import com.plantplate.outreach.SubmitResult
 import io.ktor.http.*
@@ -84,7 +87,7 @@ fun Application.configureLookup(
             }
             when (val outcome = lookup.resolve(ref)) {
               is LookupOutcome.Found -> {
-                val id = pending.put(language, outcome.matches.map { it.address })
+                val id = pending.put(language, outcome.matches.map { it.pending(city = it.place) })
                 resolveCounted("found")
                 call.respondHtml { matchesPage(ui, outcome.matches, id, single = outcome.matches.size == 1) }
               }
@@ -96,9 +99,9 @@ fun Application.configureLookup(
                 resolveCounted(failureLabel(outcome))
                 // Never a dead end: the landing form again, name kept, city and country shown.
                 val fallback = LandingFallback(name = RestaurantName.normalize(params["name"]))
-                val sent = repo.countSent()
+                val counts = repo.landingCounts()
                 call.respondHtml(HttpStatusCode.ServiceUnavailable) {
-                  landingPage(ui, sent, fallback, suggestionsEnabled = config.suggestionsEnabled)
+                  landingPage(ui, counts, fallback, suggestionsEnabled = config.suggestionsEnabled)
                 }
               }
             }
@@ -121,7 +124,7 @@ fun Application.configureLookup(
           // 5. The search.
           when (val outcome = lookup.lookup(country, city, name)) {
             is LookupOutcome.Found -> {
-              val id = pending.put(language, outcome.matches.map { it.address })
+              val id = pending.put(language, outcome.matches.map { it.pending(city = it.place ?: city) })
               counted("found")
               call.respondHtml { matchesPage(ui, outcome.matches, id) }
             }
@@ -150,13 +153,14 @@ fun Application.configureLookup(
         }
         // 3. The lookup is spent here, whatever follows (a bad index included).
         val entry = pending.take(params["lookup"])
-        val address = params["match"]?.toIntOrNull()?.let { entry?.addresses?.getOrNull(it) }
-        if (entry == null || address == null) {
+        val match = params["match"]?.toIntOrNull()?.let { entry?.matches?.getOrNull(it) }
+        if (entry == null || match == null) {
           confirmCounted("expired")
           return@post call.respondHtml(HttpStatusCode.BadRequest) { expiredPage(ui) }
         }
         // 4. The one queueing path: unique address, daily cap.
-        when (repo.submit(address, entry.language)) {
+        val business = Business(match.osmId, match.name, match.city, match.website)
+        when (repo.submit(match.address, entry.language, business = business)) {
           SubmitResult.Queued -> {
             confirmCounted("queued")
             call.respondHtml { queuedPage(ui) }
@@ -174,6 +178,9 @@ fun Application.configureLookup(
     }
   }
 }
+
+/** The match as it waits for its confirm: the [city] given (OSM `addr:city`, else the typed one), the website by rule W. */
+private fun Match.pending(city: String?) = PendingMatch(address, osmId, name, city, storableUrl(website))
 
 private fun failureLabel(outcome: LookupOutcome): String = when (outcome) {
   LookupOutcome.LockBusy -> "lock_busy"

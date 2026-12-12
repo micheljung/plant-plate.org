@@ -292,6 +292,25 @@ body > footer a:hover {
   color: var(--vg-green-deep) !important;
 }
 
+/* The catalogue and no-reaction counts link to their lists. */
+.vg-counter a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  color: inherit;
+  text-decoration: none;
+}
+
+.vg-counter a:hover,
+.vg-counter a:focus-visible {
+  text-decoration: underline;
+}
+
+/* The public lists (/catalogue, /no-reaction). */
+.vg-listing .list-group-item {
+  padding-block: 0.85rem;
+}
+
 .vg-form {
   background: #fff;
   position: relative;

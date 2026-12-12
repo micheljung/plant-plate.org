@@ -18,7 +18,10 @@ import com.plantplate.i18n.UiLang
 import com.plantplate.i18n.uiLang
 import com.plantplate.outreach.AddressCheck
 import com.plantplate.outreach.EmailAddress
+import com.plantplate.outreach.Listable
+import com.plantplate.outreach.PendingSubmission
 import com.plantplate.outreach.RecipientRepository
+import com.plantplate.outreach.SubmissionRepository
 import com.plantplate.outreach.SubmitResult
 import io.ktor.http.*
 import io.ktor.server.application.*
@@ -33,6 +36,8 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
 private const val JOB_LIST_LIMIT = 50
+private const val SUBMISSION_LIST_LIMIT = 50
+private const val MAX_LISTING_QUERY = 100
 private const val REFRESH_SECONDS = 5
 private const val OSM_COPYRIGHT_URL = "https://www.openstreetmap.org/copyright"
 private val mailLanguages = setOf("de", "en")
@@ -46,7 +51,11 @@ private val whenFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm 'UTC'").w
  * - `POST /admin/jobs`: queues a search and nudges the discovery worker;
  * - `GET /admin/jobs/{id}`: progress (meta refresh while queued or running) and the candidates,
  *   split into "looks safe" and "needs review" by [ReviewHeuristic];
- * - `POST /admin/candidates/{id}/approve|ignore|edit` and `POST /admin/jobs/{id}/approve-safe`.
+ * - `POST /admin/candidates/{id}/approve|ignore|edit` and `POST /admin/jobs/{id}/approve-safe`;
+ * - `POST /admin/submissions/{id}/approve|reject`: one conditional statement each, 409 unless pending;
+ * - `GET /admin/listings?q=`: named, not delisted businesses (recipient domain only, never the full
+ *   address), each with a delist form; `POST /admin/listings/{id}/delist` removes one from both public
+ *   lists. Neither route logs anything (no `q`, no row field).
  *
  * Approval is [RecipientRepository.submit] with the admin cap `DAILY_QUEUE_CAP - ADMIN_QUEUE_RESERVE`,
  * the same single statement visitors use, so the recipient table stays the only dedupe registry.
@@ -57,6 +66,7 @@ private val whenFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm 'UTC'").w
 fun Route.configureAdminReview(
   config: AppConfig,
   recipients: RecipientRepository,
+  submissions: SubmissionRepository,
   discovery: DiscoveryRepository,
   worker: DiscoveryWorker,
   clock: Clock,
@@ -84,7 +94,39 @@ fun Route.configureAdminReview(
     val jobs = discovery.listJobs(JOB_LIST_LIMIT)
     val room = room()
     val opened = if (config.readReceiptEnabled) recipients.countOpened() else null
-    call.respondHtml { dashboardPage(ui, call.adminSession, room, jobs, opened) }
+    val pending = submissions.listPending(SUBMISSION_LIST_LIMIT)
+    call.respondHtml { dashboardPage(ui, call.adminSession, room, jobs, opened, pending) }
+  }
+
+  route("/submissions/{id}") {
+    for ((action, decide) in listOf<Pair<String, suspend (Long) -> Boolean>>("approve" to submissions::approve, "reject" to submissions::reject)) {
+      post("/$action") {
+        val ui = call.uiLang()
+        val id = call.parameters["id"]?.toLongOrNull()
+          ?: return@post call.respondHtml(HttpStatusCode.NotFound) { notFoundPage(ui, call.adminSession) }
+        // One conditional UPDATE: false for an unknown or already decided submission.
+        if (!decide(id)) {
+          return@post call.respondHtml(HttpStatusCode.Conflict) { submissionNotPendingPage(ui, call.adminSession) }
+        }
+        call.seeOther(ui, "/admin")
+      }
+    }
+  }
+
+  get("/listings") {
+    val ui = call.uiLang()
+    val q = call.request.queryParameters["q"]?.trim()?.takeIf { it.isNotEmpty() && it.length <= MAX_LISTING_QUERY }
+    val rows = recipients.listable(q)
+    call.respondHtml { listingsPage(ui, call.adminSession, q, rows) }
+  }
+
+  post("/listings/{id}/delist") {
+    val ui = call.uiLang()
+    val id = call.parameters["id"]?.toLongOrNull()
+      ?: return@post call.respondHtml(HttpStatusCode.NotFound) { notFoundPage(ui, call.adminSession) }
+    // Idempotent: an already delisted or unknown row changes nothing.
+    recipients.delist(id)
+    call.seeOther(ui, "/admin/listings")
   }
 
   post("/jobs") {
@@ -311,7 +353,14 @@ private fun candidateStatusText(ui: UiLang, status: String): String = when (stat
 private fun isActive(job: Search_job): Boolean = job.status == "queued" || job.status == "running"
 
 /** [opened] is the read-receipt count, null (not shown) when `READ_RECEIPT_ENABLED` is off. */
-private fun HTML.dashboardPage(ui: UiLang, session: AdminSession, room: Room, jobs: List<Search_job>, opened: Long?) =
+private fun HTML.dashboardPage(
+  ui: UiLang,
+  session: AdminSession,
+  room: Room,
+  jobs: List<Search_job>,
+  opened: Long?,
+  pending: List<PendingSubmission>,
+) =
   page("Admin", ui, navEnd = { adminNav(session, ui) }) {
     h1(classes = "h2 mb-3") { +"Admin" }
     roomLine(ui, room)
@@ -321,6 +370,7 @@ private fun HTML.dashboardPage(ui: UiLang, session: AdminSession, room: Room, jo
         statCard(ui.t(de = "Geöffnete Mails", en = "Opened mails"), "opened-count", opened.toString())
       }
     }
+    submissionsCard(ui, session, pending)
     div(classes = "card shadow-sm mb-4") {
       div(classes = "card-body") {
         h2(classes = "h5 card-title") { +ui.t(de = "Neue Suche", en = "New search") }
@@ -413,6 +463,153 @@ private fun HTML.dashboardPage(ui: UiLang, session: AdminSession, room: Room, jo
       }
     }
     osmAttribution(ui)
+  }
+
+private fun FlowContent.submissionsCard(ui: UiLang, session: AdminSession, pending: List<PendingSubmission>) {
+  div(classes = "card shadow-sm mb-4") {
+    id = "submissions"
+    div(classes = "card-body") {
+      div(classes = "d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2") {
+        h2(classes = "h5 card-title mb-0") { +ui.t(de = "Einreichungen (${pending.size})", en = "Submissions (${pending.size})") }
+        a(href = ui.href("/admin/listings"), classes = "btn btn-sm btn-outline-secondary") { +ui.t(de = "Einträge verwalten", en = "Manage listings") }
+      }
+      if (pending.isEmpty()) {
+        p(classes = "text-body-secondary mb-0") { +ui.t(de = "Keine offenen Einreichungen.", en = "No pending submissions.") }
+        return@div
+      }
+      p(classes = "small text-body-secondary") { +ui.t(de = "Zeiten in UTC.", en = "Times are UTC.") }
+      div(classes = "table-responsive") {
+        table(classes = "table table-sm table-striped align-middle mb-0") {
+          thead {
+            tr {
+              th { +"Name" }
+              th { +ui.t(de = "Ort", en = "City") }
+              th { +"Website" }
+              th { +ui.t(de = "Speisekarte", en = "Menu") }
+              th { +ui.t(de = "Notiz", en = "Note") }
+              th(classes = "text-nowrap") { +ui.t(de = "Versendet", en = "Sent") }
+              th { +ui.t(de = "Aktionen", en = "Actions") }
+            }
+          }
+          tbody {
+            for (s in pending) {
+              tr {
+                id = "submission-${s.id}"
+                td(classes = "fw-semibold") { +(s.name ?: "–") }
+                td { +(s.city ?: "–") }
+                td(classes = "text-break") { websiteLink(s.website) }
+                td(classes = "text-break") { websiteLink(s.menuUrl) }
+                td(classes = "text-break") {
+                  val lines = s.note?.lines().orEmpty()
+                  if (lines.isEmpty()) +"–"
+                  lines.forEachIndexed { index, line ->
+                    if (index > 0) br()
+                    +line
+                  }
+                }
+                td(classes = "text-nowrap") {
+                  val sentAt = s.sentAt
+                  if (sentAt == null) +"–" else whenText(sentAt)
+                }
+                td(classes = "vg-actions") {
+                  div(classes = "d-flex flex-wrap gap-1") {
+                    adminPostForm(ui.href("/admin/submissions/${s.id}/approve"), session) {
+                      button(type = ButtonType.submit, classes = "btn btn-sm btn-success") { +ui.t(de = "Freigeben", en = "Approve") }
+                    }
+                    adminPostForm(ui.href("/admin/submissions/${s.id}/reject"), session) {
+                      button(type = ButtonType.submit, classes = "btn btn-sm btn-outline-danger") { +ui.t(de = "Ablehnen", en = "Reject") }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+private fun listableStatusText(ui: UiLang, status: String): String = when (status) {
+  "queued" -> ui.t(de = "Vorgemerkt", en = "Queued")
+  "sending" -> ui.t(de = "Wird gesendet", en = "Sending")
+  "sent" -> ui.t(de = "Versendet", en = "Sent")
+  "failed" -> ui.t(de = "Fehlgeschlagen", en = "Failed")
+  else -> status
+}
+
+/** [q] is the applied filter (null: none); rows carry the recipient domain only. */
+private fun HTML.listingsPage(ui: UiLang, session: AdminSession, q: String?, rows: List<Listable>) =
+  page(ui.t(de = "Einträge", en = "Listings"), ui, navEnd = { adminNav(session, ui) }) {
+    backToDashboard(ui)
+    h1(classes = "h2 mb-3") { +ui.t(de = "Einträge", en = "Listings") }
+    p(classes = "text-body-secondary") {
+      +ui.t(
+        de = "Benannte Betriebe, die in den öffentlichen Listen erscheinen können. Entfernen nimmt einen Betrieb aus dem Verzeichnis " +
+          "und aus der Liste ohne Rückmeldung; die Zahl der angeschriebenen bleibt gleich.",
+        en = "Named businesses that can appear on the public lists. Removing one takes it off the directory and the no-reply list; " +
+          "the count of contacted ones stays the same.",
+      )
+    }
+    // A GET form drops the action's query, so an explicit language rides along as a field.
+    form(action = "/admin/listings", method = FormMethod.get, classes = "row g-2 align-items-end mb-3") {
+      if (ui.explicit) hiddenInput(name = "lang") { value = ui.lang.code }
+      div(classes = "col-12 col-md") {
+        label(classes = "form-label") {
+          htmlFor = "listings-q"
+          +"Name"
+        }
+        input(InputType.search, name = "q", classes = "form-control") {
+          id = "listings-q"
+          maxLength = MAX_LISTING_QUERY.toString()
+          attributes["autocomplete"] = "off"
+          q?.let { value = it }
+        }
+      }
+      div(classes = "col-12 col-md-auto") {
+        button(type = ButtonType.submit, classes = "btn btn-primary w-100") { +ui.t(de = "Filtern", en = "Filter") }
+      }
+    }
+    if (rows.isEmpty()) {
+      div(classes = "card card-body text-center text-body-secondary") { +ui.t(de = "Keine Einträge.", en = "No listings.") }
+      return@page
+    }
+    div(classes = "table-responsive") {
+      table(classes = "table table-sm table-striped table-hover align-middle") {
+        thead {
+          tr {
+            th { +"Name" }
+            th { +ui.t(de = "Ort", en = "City") }
+            th { +"Status" }
+            th { +ui.t(de = "Domain", en = "Domain") }
+            th { +ui.t(de = "Aktionen", en = "Actions") }
+          }
+        }
+        tbody {
+          for (row in rows) {
+            tr {
+              id = "listing-${row.id}"
+              td(classes = "fw-semibold") { +row.name }
+              td { +(row.city ?: "–") }
+              td { span(classes = "badge text-bg-light border") { +listableStatusText(ui, row.status) } }
+              td { code { +row.domain } }
+              td(classes = "vg-actions") {
+                adminPostForm(ui.href("/admin/listings/${row.id}/delist"), session) {
+                  button(type = ButtonType.submit, classes = "btn btn-sm btn-outline-danger") { +ui.t(de = "Entfernen", en = "Remove") }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+private fun HTML.submissionNotPendingPage(ui: UiLang, session: AdminSession) =
+  page(ui.t(de = "Bereits entschieden", en = "Already decided"), ui, navEnd = { adminNav(session, ui) }) {
+    h1 { +ui.t(de = "Bereits entschieden", en = "Already decided") }
+    p(classes = "alert alert-warning") { +ui.t(de = "Diese Einreichung ist nicht mehr offen.", en = "This submission is no longer pending.") }
+    backToDashboard(ui)
   }
 
 private fun HTML.jobPage(ui: UiLang, session: AdminSession, room: Room, job: Search_job, candidates: List<ListByJob>) =

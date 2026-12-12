@@ -79,7 +79,7 @@ class RestartTest {
       assertEquals(SubmitResult.Queued, repo.submit("info@b.ch", "de"))
     }
     DriverManager.getConnection("jdbc:sqlite:$path").use { c ->
-      c.createStatement().executeQuery("PRAGMA user_version").use { assertEquals(2, it.getInt(1)) }
+      c.createStatement().executeQuery("PRAGMA user_version").use { assertEquals(3, it.getInt(1)) }
     }
   }
 }

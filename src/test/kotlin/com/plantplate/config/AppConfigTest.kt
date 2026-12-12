@@ -16,14 +16,12 @@ import kotlin.test.assertTrue
 class AppConfigTest {
   private val validEnv = mapOf(
     "PUBLIC_BASE_URL" to "https://plant-plate.org",
-    "DIRECTORY_URL" to "https://plant-plate.org/verzeichnis",
-    "UPLOAD_BASE_URL" to "https://plant-plate.org/upload",
     "SENDER_NAME" to "Michel",
     "INITIATIVE_NAME" to "plant-plate.org",
   )
 
   private val requiredNames = validEnv.keys
-  private val urlNames = listOf("PUBLIC_BASE_URL", "WEBSITE_URL", "DIRECTORY_URL", "UPLOAD_BASE_URL")
+  private val urlNames = listOf("PUBLIC_BASE_URL", "WEBSITE_URL")
 
   private fun problemsOf(env: Map<String, String>): List<String> =
     assertFailsWith<ConfigException> { AppConfig.fromEnv(env) }.problems
@@ -349,6 +347,16 @@ class AppConfigTest {
   }
 
   @Test
+  fun retiredUrlVariablesAreIgnored() {
+    // DIRECTORY_URL and UPLOAD_BASE_URL are retired: both mail links derive from PUBLIC_BASE_URL.
+    // A leftover value, valid or not, neither fails the start nor changes anything.
+    for (value in listOf("https://old.example.org/upload", "not a url")) {
+      val config = AppConfig.fromEnv(validEnv + ("DIRECTORY_URL" to value) + ("UPLOAD_BASE_URL" to value))
+      assertEquals(AppConfig.fromEnv(validEnv), config)
+    }
+  }
+
+  @Test
   fun websiteUrlIsOptionalAndUsedVerbatimWhenSet() {
     assertNull(AppConfig.fromEnv(validEnv).websiteUrl)
     assertNull(AppConfig.fromEnv(validEnv + ("WEBSITE_URL" to "  ")).websiteUrl)
@@ -407,8 +415,6 @@ class AppConfigTest {
     val e = assertFailsWith<ConfigException> { AppConfig.fromEnv(env) }
     val expected = listOf(
       "PUBLIC_BASE_URL must be an https:// URL",
-      "DIRECTORY_URL is required",
-      "UPLOAD_BASE_URL is required",
       "SENDER_NAME is required",
       "INITIATIVE_NAME is required",
       "TRUSTED_PROXY_COUNT must be an integer >= 1",

@@ -135,6 +135,38 @@ class LegalPagesTest {
     }
   }
 
+  /** AC2: business data at a visitor confirm, submissions and both public lists, in every mode. */
+  @Test
+  fun privacyPageListsBusinessDataSubmissionsAndThePublicLists() {
+    val admin = arrayOf(
+      "OIDC_ISSUER" to "https://id.plant-plate.test",
+      "OIDC_CLIENT_ID" to "plant-plate",
+      "OIDC_CLIENT_SECRET" to "secret",
+      "OIDC_ADMIN_GROUP" to "vegan-admins",
+    )
+    for (module in listOf(t, TestModule(*admin), TestModule("SUGGEST_GLOBAL_PER_HOUR" to "0"))) {
+      try {
+        testApplication {
+          install(module)
+          val en = client.get("/privacy").bodyAsText()
+          assertTrue("we store public OpenStreetMap details of the business: its id, name, city and website" in en, "en business")
+          assertTrue("we store the city you typed" in en, "en typed city")
+          assertTrue("we store the menu link and note it entered" in en && "nothing about the person submitting" in en, "en submission")
+          assertTrue("are always public" in en && "mailed at least 30 days ago" in en, "en lists")
+          assertTrue("E-mail addresses and dates are never shown." in en && "request removal" in en, "en lists")
+          val de = client.get("/privacy?lang=de").bodyAsText()
+          assertTrue("öffentliche Angaben aus OpenStreetMap: Kennung, Name, Ort und Website" in de, "de business")
+          assertTrue("den von Ihnen eingegebenen Ort" in de, "de typed city")
+          assertTrue("Speisekarten-Link, die Notiz" in de && "nichts über die einreichende Person" in de, "de submission")
+          assertTrue("vor mindestens 30 Tagen" in de && "keine Rückmeldung" in de, "de lists")
+          assertTrue("Entfernung" in de, "de removal")
+        }
+      } finally {
+        if (module !== t) module.close()
+      }
+    }
+  }
+
   @Test
   fun everyPageHasTheFooter()= testApplication {
     install(t)

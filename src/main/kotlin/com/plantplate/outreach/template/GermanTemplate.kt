@@ -76,9 +76,9 @@ val GermanTemplate = OutreachTemplate(
       Text(" anbieten – als Orientierung für Gäste, die gezielt danach suchen: "),
       Link("{{Verzeichnis-URL}}", "{{Verzeichnis-URL}}"),
       Text(
-        ". Wenn Sie dort erscheinen möchten, laden Sie einfach ein Foto Ihrer " +
-          "gekennzeichneten Speisekarte als Nachweis hoch – über Ihren persönlichen Link, der " +
-          "nur für Ihr Haus gültig ist:",
+        ". Wenn Sie dort erscheinen möchten, bestätigen Sie es einfach über Ihren persönlichen " +
+          "Link, der nur für Ihr Haus gültig ist – gern mit einem Link zu Ihrer gekennzeichneten " +
+          "Speisekarte oder einer kurzen Notiz:",
       ),
     ),
     Paragraph(Link("{{Upload-URL}}", "→ {{Upload-URL}}", bold = true)),
