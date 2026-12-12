@@ -72,14 +72,14 @@ class ConfirmValidationTest {
       val response = confirm(id, language = language)
       assertEquals(HttpStatusCode.BadRequest, response.status, "$language")
       val body = response.bodyAsText()
-      assertTrue("Language missing" in body && "Please choose the language of the e-mail and submit again." in body, "$language")
+      assertTrue("Language missing" in body && "Please choose the language of the e-mail and send the request again." in body, "$language")
       assertTrue("Search expired" !in body, "$language")
       assertTrue(id !in body && "estaurant" !in body && "null" !in body, "$language")
     }
     val german = confirm(id, language = null, path = "/confirm?lang=de")
     assertEquals(HttpStatusCode.BadRequest, german.status)
     val germanBody = german.bodyAsText()
-    assertTrue("Sprache fehlt" in germanBody && "Bitte wählen Sie die Sprache der E-Mail und senden Sie erneut." in germanBody, germanBody)
+    assertTrue("Sprache fehlt" in germanBody && "Bitte wählen Sie die Sprache der E-Mail und senden Sie die Anfrage erneut." in germanBody, germanBody)
     assertEquals(0, t.rowCount())
     assertTrue(t.mailer.attempts.isEmpty())
     // The same lookup id still works with a valid language, with no second search.

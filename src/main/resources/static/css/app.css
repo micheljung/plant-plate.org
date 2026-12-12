@@ -306,9 +306,46 @@ body > footer a:hover {
   text-decoration: underline;
 }
 
-/* The public lists (/catalogue, /no-reaction). */
+/* The public lists (/catalogue, /no-reaction): white rows like the other cards, and the empty state. */
+.vg-listing {
+  box-shadow: var(--vg-shadow);
+}
+
 .vg-listing .list-group-item {
   padding-block: 0.85rem;
+  background: #fff;
+}
+
+.vg-empty {
+  padding-block: 2rem;
+  background: #fff;
+  border: 1.5px dashed var(--vg-line);
+}
+
+/* One match (name, street, website host, language and confirm): a white card; inside the pick
+   result card it is a plain outlined box, not a second floating card. */
+.vg-match {
+  background: #fff;
+  border: 0;
+  box-shadow: var(--vg-shadow);
+}
+
+.vg-match .card-title {
+  font-weight: 800;
+}
+
+.vg-pick-step .vg-match {
+  border: 1.5px solid var(--vg-line);
+  box-shadow: none;
+}
+
+.vg-match-submit {
+  white-space: nowrap;
+}
+
+/* Inside a .vg-form card the select is taller; the button matches it so both share one line. */
+.vg-form .vg-match-submit {
+  padding-block: 0.8rem;
 }
 
 .vg-form {
@@ -421,12 +458,6 @@ body > footer a:hover {
   background: #fff;
   border-radius: var(--bs-border-radius-lg);
   box-shadow: var(--vg-shadow);
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
-}
-
-.vg-steps li:hover {
-  transform: translateY(-3px);
-  box-shadow: var(--vg-shadow-lg);
 }
 
 .vg-steps li::before {
@@ -572,13 +603,34 @@ details > summary {
     scroll-behavior: auto;
   }
 
-  .btn-primary,
-  .vg-steps li {
+  .btn-primary {
     transition: none;
   }
 
-  .btn-primary:hover,
-  .vg-steps li:hover {
+  .btn-primary:hover {
     transform: none;
+  }
+}
+
+/* Phones: a smaller hero, so the form is reachable without much scrolling. */
+@media (max-width: 575.98px) {
+  .vg-hero {
+    padding: 2rem 1rem 5.5rem;
+  }
+
+  .vg-hero h1 {
+    font-size: 1.9rem;
+  }
+
+  .vg-hero .lead {
+    font-size: 1.05rem;
+  }
+
+  .vg-counter {
+    font-size: 0.9rem;
+  }
+
+  .vg-form {
+    padding: 1.25rem !important;
   }
 }

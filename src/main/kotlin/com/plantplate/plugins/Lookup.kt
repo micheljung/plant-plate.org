@@ -210,8 +210,8 @@ private fun failureLabel(outcome: LookupOutcome): String = when (outcome) {
   else -> "unavailable"
 }
 
-/** The classic confirm button; the pick result says "Submit" instead. */
-private fun confirmLabel(ui: UiLang) = ui.t(de = "Diesen bestätigen", en = "Confirm this one")
+/** The confirm button of every match card, in the classic and the pick flow. */
+private fun confirmLabel(ui: UiLang) = ui.t(de = "Anfrage senden", en = "Send request")
 
 /**
  * One card per match: name, street and town, the website host as text, and its own confirm form.
@@ -228,25 +228,28 @@ private fun HTML.matchesPage(ui: UiLang, matches: List<Match>, id: String, singl
 /** The heading, the note that the address stays hidden, and one [matchCard] per match. */
 private fun FlowContent.matchesBody(ui: UiLang, matches: List<Match>, id: String, single: Boolean, submitLabel: String) {
   if (single) {
-    h1(classes = "h3 mb-3") { +ui.t(de = "Ist es dieses?", en = "Is this the one?") }
-    p(classes = "text-body-secondary") {
-      +ui.t(de = "Bitte bestätigen. Die gefundene Adresse zeigen wir nicht an.", en = "Please confirm. We do not show the address we found.")
-    }
-  } else {
-    h1(classes = "h3 mb-3") { +ui.t(de = "Welches ist es?", en = "Which one is it?") }
+    h1(classes = "h3 mb-3") { +ui.t(de = "Ist das der richtige Betrieb?", en = "Is this the right place?") }
     p(classes = "text-body-secondary") {
       +ui.t(
-        de = "Pro Suche lässt sich ein Treffer bestätigen. Die gefundene Adresse zeigen wir nicht an.",
-        en = "You can confirm one match per search. We do not show the address we found.",
+        de = "Prüfen Sie den Treffer und senden Sie die Anfrage. Die gefundene E-Mail-Adresse zeigen wir nicht an.",
+        en = "Check the match and send the request. We do not show the e-mail address we found.",
+      )
+    }
+  } else {
+    h1(classes = "h3 mb-3") { +ui.t(de = "Welchen Betrieb meinen Sie?", en = "Which place do you mean?") }
+    p(classes = "text-body-secondary") {
+      +ui.t(
+        de = "Pro Suche können Sie einen Treffer wählen. Die gefundenen E-Mail-Adressen zeigen wir nicht an.",
+        en = "You can choose one match per search. We do not show the e-mail addresses we found.",
       )
     }
   }
   matches.forEachIndexed { index, match -> matchCard(ui, match, index, id, submitLabel) }
 }
 
-/** The pick flow's found fragment: "Is this the one?", the card with "Submit", and the retry. */
+/** The pick flow's found fragment: the heading, the card(s) with their confirm button, and the retry. */
 private fun FlowContent.pickResultBody(ui: UiLang, matches: List<Match>, id: String) {
-  matchesBody(ui, matches, id, single = matches.size == 1, submitLabel = ui.t(de = "Absenden", en = "Submit"))
+  matchesBody(ui, matches, id, single = matches.size == 1, submitLabel = confirmLabel(ui))
   retryButton(ui)
 }
 
@@ -255,31 +258,36 @@ private fun FlowContent.pickResultBody(ui: UiLang, matches: List<Match>, id: Str
  * with a language select preset to the match's recommendation (else the UI language).
  */
 internal fun FlowContent.matchCard(ui: UiLang, match: Match, index: Int, lookupId: String, submitLabel: String) {
-  div(classes = "card mb-3") {
+  div(classes = "card vg-match mb-3") {
     div(classes = "card-body") {
-      h2(classes = "h5 card-title") { +match.name }
+      h2(classes = "h5 card-title mb-1") { +match.name }
       val where = listOfNotNull(match.street, match.place).joinToString(", ")
-      if (where.isNotEmpty()) p(classes = "card-text mb-1") { +where }
-      match.websiteHost?.let { p(classes = "card-text small text-body-secondary") { +it } }
-      form(action = ui.href("/confirm"), method = FormMethod.post, encType = FormEncType.applicationXWwwFormUrlEncoded) {
+      if (where.isNotEmpty()) p(classes = "card-text mb-0") { +where }
+      match.websiteHost?.let { p(classes = "card-text small text-body-secondary mb-0") { +it } }
+      form(action = ui.href("/confirm"), method = FormMethod.post, encType = FormEncType.applicationXWwwFormUrlEncoded, classes = "mt-3") {
         hiddenInput(name = "lookup") { value = lookupId }
         hiddenInput(name = "match") { value = index.toString() }
         val preset = match.languageHint ?: ui.lang.code
-        div(classes = "mb-3") {
-          label(classes = "form-label") {
-            htmlFor = "language-$index"
-            +ui.t(de = "Sprache der E-Mail", en = "Language of the e-mail")
+        // Language and button side by side from `sm` up, stacked on phones.
+        div(classes = "row g-2 align-items-end") {
+          div(classes = "col-sm") {
+            label(classes = "form-label") {
+              htmlFor = "language-$index"
+              +ui.t(de = "Sprache der E-Mail", en = "Language of the e-mail")
+            }
+            select(classes = "form-select") {
+              id = "language-$index"
+              name = "language"
+              // Each language under its own name (endonym), whatever the UI language.
+              option { value = "de"; selected = preset == "de"; +"Deutsch" }
+              option { value = "en"; selected = preset == "en"; +"English" }
+            }
           }
-          select(classes = "form-select") {
-            id = "language-$index"
-            name = "language"
-            // Each language under its own name (endonym), whatever the UI language.
-            option { value = "de"; selected = preset == "de"; +"Deutsch" }
-            option { value = "en"; selected = preset == "en"; +"English" }
+          div(classes = "col-sm-auto") {
+            button(type = ButtonType.submit, classes = "btn btn-primary w-100 vg-match-submit") { +submitLabel }
           }
         }
         honeypot(ui)
-        button(type = ButtonType.submit, classes = "btn btn-primary") { +submitLabel }
       }
     }
   }
@@ -293,8 +301,8 @@ internal fun notFoundView(ui: UiLang, websites: List<String>, incomplete: Boolea
   Status.Warn,
   title = ui.t(de = "Nichts gefunden", en = "Nothing found"),
   message = ui.t(
-    de = "Für diesen Namen an diesem Ort haben wir keine Kontaktadresse gefunden.",
-    en = "We found no contact address for this name in this town.",
+    de = "Für diese Suche haben wir keine E-Mail-Adresse gefunden.",
+    en = "We could not find an e-mail address for this search.",
   ),
 ) {
   val links = websites.filter { it.toHttpUrlOrNull()?.scheme in setOf("http", "https") }
@@ -309,8 +317,8 @@ internal fun notFoundView(ui: UiLang, websites: List<String>, incomplete: Boolea
   if (incomplete) {
     p(classes = "text-body-secondary mb-4") {
       +ui.t(
-        de = "Einige Websites haben nicht rechtzeitig geantwortet; ein späterer Versuch kann helfen.",
-        en = "Some websites did not answer in time; you can try again later.",
+        de = "Einige Websites haben nicht rechtzeitig geantwortet. Ein späterer Versuch kann sich lohnen.",
+        en = "Some websites did not respond in time, so trying again later may help.",
       )
     }
   }
@@ -320,8 +328,8 @@ private fun lookupInvalidView(ui: UiLang) = StatusView(
   Status.Error,
   title = ui.t(de = "Ungültige Eingabe", en = "Invalid input"),
   message = ui.t(
-    de = "Bitte einen Namen (bis 100 Zeichen: Buchstaben, Ziffern, Leerzeichen und & ' . , / ( ) + -) und einen Ort " +
-      "(nur Buchstaben) eingeben und ein Land wählen.",
+    de = "Bitte geben Sie einen Namen (bis 100 Zeichen: Buchstaben, Ziffern, Leerzeichen und & ' . , / ( ) + -) und einen Ort " +
+      "(nur Buchstaben) ein und wählen Sie ein Land.",
     en = "Please enter a name (up to 100 characters: letters, digits, spaces and & ' . , / ( ) + -) and a town " +
       "(letters only), and choose a country.",
   ),
@@ -331,8 +339,8 @@ private fun languageInvalidView(ui: UiLang) = StatusView(
   Status.Error,
   title = ui.t(de = "Sprache fehlt", en = "Language missing"),
   message = ui.t(
-    de = "Bitte wählen Sie die Sprache der E-Mail und senden Sie erneut.",
-    en = "Please choose the language of the e-mail and submit again.",
+    de = "Bitte wählen Sie die Sprache der E-Mail und senden Sie die Anfrage erneut.",
+    en = "Please choose the language of the e-mail and send the request again.",
   ),
 )
 
@@ -340,8 +348,8 @@ private fun expiredView(ui: UiLang) = StatusView(
   Status.Error,
   title = ui.t(de = "Suche abgelaufen", en = "Search expired"),
   message = ui.t(
-    de = "Diese Suche ist abgelaufen, ungültig oder wurde schon verwendet. Bitte erneut suchen.",
-    en = "This search has expired, is invalid or was already used. Please search again.",
+    de = "Diese Suche ist abgelaufen, ungültig oder wurde bereits verwendet. Bitte suchen Sie erneut.",
+    en = "This search has expired, is invalid or has already been used. Please search again.",
   ),
 )
 

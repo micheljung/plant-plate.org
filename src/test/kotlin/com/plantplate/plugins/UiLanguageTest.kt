@@ -245,7 +245,7 @@ class UiLanguageTest {
       assertTrue("action=\"/confirm?lang=de\"" in explicitMatches)
       assertTrue("<option value=\"de\" selected=\"selected\">Deutsch</option>" in explicitMatches, "mail language preselected")
       val result = confirm(assertNotNull(lookupIdIn(explicitMatches)), path = "/confirm?lang=de", language = "en").bodyAsText()
-      assertTrue("Die Anfrage ist vorgemerkt" in result && "href=\"/?lang=de\"" in result)
+      assertTrue("Ihre Anfrage ist vorgemerkt" in result && "href=\"/?lang=de\"" in result)
       assertEquals("en", t.repo.findByAddress("a@restaurant.ch")!!.language, "UI and mail language are independent")
 
       val header = client.get("/") { header(HttpHeaders.AcceptLanguage, "de") }.bodyAsText()
@@ -256,7 +256,7 @@ class UiLanguageTest {
       val headerMatches = lookup(headers = mapOf(HttpHeaders.AcceptLanguage to "de")).bodyAsText()
       assertTrue("action=\"/confirm\"" in headerMatches)
       val headerResult = confirm(assertNotNull(lookupIdIn(headerMatches)), headers = mapOf(HttpHeaders.AcceptLanguage to "de")).bodyAsText()
-      assertTrue("Die Anfrage ist vorgemerkt" in headerResult && "<a href=\"/\" class=\"btn" in headerResult)
+      assertTrue("Ihre Anfrage ist vorgemerkt" in headerResult && "<a href=\"/\" class=\"btn" in headerResult)
     }
   }
 
@@ -322,6 +322,6 @@ class UiLanguageTest {
   }
 
   private companion object {
-    val QUEUED_PAGES = mapOf("de" to "Die Anfrage ist vorgemerkt", "en" to "The request is queued")
+    val QUEUED_PAGES = mapOf("de" to "Ihre Anfrage ist vorgemerkt", "en" to "Your request is queued")
   }
 }

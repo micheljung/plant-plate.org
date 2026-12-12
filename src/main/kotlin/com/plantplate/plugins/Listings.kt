@@ -71,7 +71,10 @@ private fun HTML.noReactionPage(ui: UiLang, page: Int, rows: List<Listing>, tota
     section(classes = "vg-narrow") {
       h1(classes = "h3 mb-3") { +title }
       p(classes = "text-body-secondary") {
-        +ui.t(de = "Vor mindestens 30 Tagen angeschrieben.", en = "Mailed at least 30 days ago.")
+        +ui.t(
+          de = "Diese Betriebe haben wir vor mindestens 30 Tagen angeschrieben und bisher keine Antwort erhalten.",
+          en = "We wrote to these businesses at least 30 days ago and have not heard back yet.",
+        )
       }
       listing(ui, rows, withMenu = false)
       pager(ui, "/no-reaction", page, total)
@@ -82,7 +85,7 @@ private fun HTML.noReactionPage(ui: UiLang, page: Int, rows: List<Listing>, tota
 
 private fun FlowContent.listing(ui: UiLang, rows: List<Listing>, withMenu: Boolean) {
   if (rows.isEmpty()) {
-    p(classes = "card card-body text-center text-body-secondary") { +ui.t(de = "Noch keine Einträge.", en = "No entries yet.") }
+    p(classes = "card card-body vg-empty text-center text-body-secondary") { +ui.t(de = "Noch keine Einträge.", en = "No entries yet.") }
     return
   }
   ul(classes = "list-group vg-listing mb-4") {
@@ -130,8 +133,8 @@ private fun FlowContent.removalLine(ui: UiLang) {
   p(classes = "vg-note") {
     id = "removal"
     +ui.t(
-      de = "Ein Betrieb möchte hier nicht genannt werden? Bitte über das ",
-      en = "Does a business not want to be listed here? Please contact us via the ",
+      de = "Möchte ein Betrieb hier nicht aufgeführt werden? Bitte melden Sie sich über das ",
+      en = "Would a business rather not be listed here? Please get in touch via the ",
     )
     a(href = ui.href("/impressum")) { +ui.t(de = "Impressum", en = "legal notice") }
     +ui.t(de = " melden.", en = ".")

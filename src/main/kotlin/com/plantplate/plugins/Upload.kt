@@ -133,10 +133,10 @@ private fun HTML.uploadFormPage(ui: UiLang, token: String, name: String, form: U
       h1(classes = "h3 mb-3") { +name }
       p(classes = "text-body-secondary") {
         +ui.t(
-          de = "Wenn Ihr Betrieb klar gekennzeichnete vegane Gerichte anbietet, können Sie das hier bestätigen. " +
-            "Nach unserer Prüfung erscheint er im öffentlichen Verzeichnis.",
-          en = "If your business offers clearly labelled vegan dishes, you can confirm it here. " +
-            "After our review it appears in the public directory.",
+          de = "Bietet Ihr Betrieb klar gekennzeichnete vegane Gerichte an? Dann können Sie das hier bestätigen. " +
+            "Nach unserer Prüfung erscheint Ihr Betrieb im öffentlichen Verzeichnis.",
+          en = "Does your business offer clearly labelled vegan dishes? Then you can confirm it here. " +
+            "Once we have reviewed it, your business will appear in the public directory.",
         )
       }
       form(action = ui.href("/upload/$token"), method = FormMethod.post, encType = FormEncType.applicationXWwwFormUrlEncoded, classes = "vg-form card card-body p-4 mb-4") {
@@ -144,7 +144,7 @@ private fun HTML.uploadFormPage(ui: UiLang, token: String, name: String, form: U
           div(classes = "alert alert-danger") {
             role = "alert"
             +ui.t(
-              de = "Bitte das Kästchen ankreuzen. Ein Link zur Speisekarte muss mit http:// oder https:// beginnen " +
+              de = "Bitte kreuzen Sie das Kästchen an. Ein Link zur Speisekarte muss mit http:// oder https:// beginnen " +
                 "(bis $MAX_STORED_URL_LENGTH Zeichen), die Notiz darf höchstens $MAX_NOTE_LENGTH Zeichen lang sein.",
               en = "Please tick the box. A menu link must start with http:// or https:// " +
                 "(up to $MAX_STORED_URL_LENGTH characters), and the note may be at most $MAX_NOTE_LENGTH characters long.",
@@ -169,7 +169,7 @@ private fun HTML.uploadFormPage(ui: UiLang, token: String, name: String, form: U
         div(classes = "mb-3") {
           label(classes = "form-label") {
             htmlFor = "menu_url"
-            +ui.t(de = "Link zur Speisekarte (freiwillig)", en = "Link to the menu (optional)")
+            +ui.t(de = "Link zur Speisekarte (optional)", en = "Link to your menu (optional)")
           }
           input(InputType.url, name = "menu_url", classes = "form-control") {
             id = "menu_url"
@@ -181,7 +181,7 @@ private fun HTML.uploadFormPage(ui: UiLang, token: String, name: String, form: U
         div(classes = "mb-4") {
           label(classes = "form-label") {
             htmlFor = "note"
-            +ui.t(de = "Kurze Notiz (freiwillig)", en = "Short note (optional)")
+            +ui.t(de = "Kurze Notiz (optional)", en = "Short note (optional)")
           }
           textArea(rows = "4", classes = "form-control") {
             id = "note"
@@ -201,8 +201,8 @@ private fun HTML.neutralUploadPage(ui: UiLang) = statusPage(
   ui, Status.Warn,
   title = ui.t(de = "Link nicht verfügbar", en = "Link not available"),
   message = ui.t(
-    de = "Über diesen Link ist keine Bestätigung möglich.",
-    en = "No confirmation is possible through this link.",
+    de = "Über diesen Link ist keine Bestätigung möglich. Er ist ungültig oder wird nicht mehr benötigt.",
+    en = "No confirmation is possible through this link. It is either invalid or no longer needed.",
   ),
 )
 
@@ -212,6 +212,6 @@ private fun HTML.uploadThanksPage(ui: UiLang) = statusPage(
   heading = ui.t(de = "Danke!", en = "Thank you!"),
   message = ui.t(
     de = "Ihre Angaben sind eingegangen. Wir prüfen sie, bevor etwas veröffentlicht wird.",
-    en = "We have received your details. We review them before anything is published.",
+    en = "We have received your details. We will review them before anything is published.",
   ),
 )
