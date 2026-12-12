@@ -1,10 +1,10 @@
 # Stop with `docker stop -t 60` (worst case 10 s Netty + 40 s worker join); see docs/RUNBOOK.md.
-FROM gradle:9.5.1-jdk21 AS build
+FROM gradle:9.5.1-jdk25 AS build
 WORKDIR /src
 COPY . .
 RUN gradle installDist --no-daemon
 
-FROM eclipse-temurin:21-jre
+FROM eclipse-temurin:25-jre
 RUN useradd -r -u 10001 app && mkdir /data && chown app /data
 COPY --from=build /src/build/install/plant-plate /app
 ENV DB_PATH=/data/plant-plate.db
