@@ -119,34 +119,34 @@ internal fun HTML.landingPage(
   lookupTimeout: Duration,
 ) = page("plant-plate.org", ui) {
   section(classes = "vg-hero vg-narrow") {
-    h1 { +ui.t(de = "Bitten wir alle Restaurants um vegane Menüs", en = "Let's ask all restaurants to offer vegan menus") }
+    h1 { +ui.t(de = "Jedes Restaurant mit klar gekennzeichneten pflanzlichen Optionen", en = "Every restaurant with clearly labeled plant-based options") }
     p(classes = "lead text-body-secondary mt-3") {
       +ui.t(
-        de = "Geben Sie den Namen eines Restaurants ein und wählen Sie es aus. Wir suchen die Kontaktadresse heraus und schicken eine freundliche, einmalige Anfrage.",
-        en = "Type a restaurant's name and pick it. We'll look up its contact address and send a single, friendly request.",
+        de = "Das ist unsere Vision, und wir bauen sie Restaurant für Restaurant auf. Kennst du eins, das mitmachen sollte? Nenn uns den Namen, wir laden es herzlich ein.",
+        en = "That's our vision, and we're building it one restaurant at a time. Know one that should join in? Tell us its name and we'll send a warm invitation.",
       )
     }
     // Three stat tiles: the value large, the label below; the list counts link to their lists.
     div(classes = "vg-stats") {
       stat(ui, "sent-count", counts.sent, href = null,
-        one = ui.t(de = "Restaurant angeschrieben", en = "restaurant contacted"),
-        many = ui.t(de = "Restaurants angeschrieben", en = "restaurants contacted"))
+        one = ui.t(de = "Restaurant eingeladen", en = "restaurant invited"),
+        many = ui.t(de = "Restaurants eingeladen", en = "restaurants invited"))
       stat(ui, "catalogue-count", counts.catalogue, href = "/catalogue",
-        one = ui.t(de = "Betrieb im veganen Verzeichnis", en = "business in the vegan directory"),
-        many = ui.t(de = "Betriebe im veganen Verzeichnis", en = "businesses in the vegan directory"))
+        one = ui.t(de = "Betrieb im Verzeichnis", en = "business in the directory"),
+        many = ui.t(de = "Betriebe im Verzeichnis", en = "businesses in the directory"))
       stat(ui, "no-reaction-count", counts.noReaction, href = "/no-reaction",
-        one = ui.t(de = "Betrieb ohne Rückmeldung", en = "business without a reply"),
-        many = ui.t(de = "Betriebe ohne Rückmeldung", en = "businesses without a reply"))
+        one = ui.t(de = "Betrieb noch ohne Rückmeldung", en = "business yet to reply"),
+        many = ui.t(de = "Betriebe noch ohne Rückmeldung", en = "businesses yet to reply"))
     }
   }
   form(action = ui.href("/lookup"), method = FormMethod.post, encType = FormEncType.applicationXWwwFormUrlEncoded, classes = "vg-form vg-narrow card card-body p-4 mb-5") {
     // Read by static/js/suggest.js: the endpoint and every visible string of the dropdown.
     attributes["data-vg-suggest"] = ui.href("/suggest")
     attributes["data-vg-msg-results"] = ui.t(de = "{n} Vorschläge, Auswahl mit den Pfeiltasten", en = "{n} suggestions, use the arrow keys to choose")
-    attributes["data-vg-msg-none"] = ui.t(de = "Keine Vorschläge. Sie können trotzdem suchen.", en = "No suggestions. You can still search.")
-    attributes["data-vg-msg-fallback"] = ui.t(de = "Bitte geben Sie auch den Ort an.", en = "Please also enter the town.")
+    attributes["data-vg-msg-none"] = ui.t(de = "Keine Vorschläge. Du kannst trotzdem suchen.", en = "No suggestions. You can still search.")
+    attributes["data-vg-msg-fallback"] = ui.t(de = "Bitte gib auch den Ort an.", en = "Please also enter the town.")
     attributes["data-vg-msg-picked"] = ui.t(de = "Ausgewählt", en = "Selected")
-    attributes["data-vg-msg-error"] = ui.t(de = "Die Suche ist fehlgeschlagen. Bitte versuchen Sie es erneut.", en = "The search failed. Please try again.")
+    attributes["data-vg-msg-error"] = ui.t(de = "Die Suche ist fehlgeschlagen. Bitte versuche es erneut.", en = "The search failed. Please try again.")
     attributes["data-vg-country-ch"] = ui.t(de = "Schweiz", en = "Switzerland")
     attributes["data-vg-country-de"] = ui.t(de = "Deutschland", en = "Germany")
     if (fallback != null) {
@@ -215,23 +215,49 @@ internal fun HTML.landingPage(
       }
     }
     honeypot(ui)
-    button(type = ButtonType.submit, classes = "btn btn-primary btn-lg w-100") { +ui.t(de = "Suchen", en = "Search") }
+    button(type = ButtonType.submit, classes = "btn btn-primary btn-lg w-100") { +ui.t(de = "Restaurant finden", en = "Find the restaurant") }
     p(classes = "vg-note text-center mt-3 mb-0") {
-      +ui.t(de = "Jedes Restaurant erhält höchstens eine E-Mail von uns.", en = "Each restaurant gets at most one e-mail from us.")
+      +ui.t(de = "Ein freundlicher Anstoß: höchstens eine einzige E-Mail pro Restaurant.", en = "One friendly nudge: at most one e-mail per restaurant.")
     }
   }
   if (suggestionsEnabled) pickStage(ui, lookupTimeout)
-  h2(classes = "h4 text-center mb-3") { +ui.t(de = "So funktioniert es", en = "How it works") }
+  h2(classes = "h4 text-center mb-3") { +ui.t(de = "So einfach geht's", en = "How it works") }
   ol(classes = "vg-steps mb-5") {
     role = "list"
-    for (step in listOf(
-      ui.t(de = "Namen des Restaurants eingeben und den Betrieb auswählen", en = "Type the restaurant's name and pick it"),
-      ui.t(de = "Wir suchen die Kontaktadresse heraus, ohne sie anzuzeigen", en = "We look up its contact address without showing it"),
-      ui.t(de = "Das Restaurant erhält die E-Mail unten, ein einziges Mal", en = "The restaurant gets the e-mail below, just once"),
+    for ((head, text) in listOf(
+      ui.t(de = "Restaurant nennen", en = "Name it") to ui.t(de = "Namen eintippen und den Betrieb auswählen.", en = "Type the name and pick the place."),
+      ui.t(de = "Wir übernehmen", en = "We take it from here") to ui.t(de = "Wir finden den Kontakt, ohne ihn anzuzeigen.", en = "We find the contact without showing it."),
+      ui.t(de = "Einladung geht raus", en = "The invitation goes out") to ui.t(de = "Eine freundliche E-Mail, ein einziges Mal.", en = "One friendly e-mail, just once."),
     )) {
-      li { +step }
+      li {
+        strong { +head }
+        +text
+      }
     }
   }
+  section(classes = "vg-vision vg-narrow mb-5") {
+    h2(classes = "h3") { +ui.t(de = "Pflanzlich essen, ganz selbstverständlich", en = "Plant-based, made easy") }
+    p(classes = "lead") {
+      +ui.t(
+        de = "Wir stellen uns eine Welt vor, in der jedes Restaurant pflanzliche Optionen anbietet und klar kennzeichnet. Auf jeder Karte findest du etwas Passendes, ohne Suchen und ohne Nachfragen.",
+        en = "We picture a world where every restaurant offers plant-based options and labels them clearly. You'd find something great on every menu, with no digging and no asking.",
+      )
+    }
+    ul(classes = "vg-points") {
+      for ((head, text) in listOf(
+        ui.t(de = "Für Gäste", en = "For guests") to ui.t(de = "Du siehst sofort, was pflanzlich ist.", en = "See at a glance what's plant-based."),
+        ui.t(de = "Für Restaurants", en = "For restaurants") to ui.t(de = "Neue Gäste und zufriedene Stammgäste.", en = "New guests and happy regulars."),
+        ui.t(de = "Für uns alle", en = "For all of us") to ui.t(de = "Genuss, der Klima und Umwelt schont.", en = "Great food that's kinder to the planet."),
+      )) {
+        li {
+          strong { +head }
+          +text
+        }
+      }
+    }
+    a(href = ui.href("/catalogue"), classes = "btn btn-outline-primary") { +ui.t(de = "Zum Verzeichnis", en = "Browse the directory") }
+  }
+  h2(classes = "h4 text-center mb-3") { +ui.t(de = "Unsere Einladung im Wortlaut", en = "Our invitation, word for word") }
   val (shown, other) = when (ui.lang) {
     Lang.DE -> GermanTemplate to EnglishTemplate
     Lang.EN -> EnglishTemplate to GermanTemplate
@@ -280,7 +306,7 @@ private fun FlowContent.pickStage(ui: UiLang, lookupTimeout: Duration) {
 
 /** Why a picked place could not be resolved: on the landing fallback and on the pick flow's 503 fragment. */
 internal fun fallbackNotice(ui: UiLang) = ui.t(
-  de = "Dieser Eintrag lässt sich gerade nicht abrufen. Bitte geben Sie den Ort ein und suchen Sie erneut.",
+  de = "Dieser Eintrag lässt sich gerade nicht abrufen. Bitte gib den Ort ein und suche erneut.",
   en = "We couldn't look up this place just now. Please enter the town and search again.",
 )
 
@@ -297,16 +323,16 @@ internal fun queuedView(ui: UiLang) = StatusView(
   Status.Ok,
   title = ui.t(de = "Danke", en = "Thank you"),
   heading = ui.t(de = "Danke!", en = "Thank you!"),
-  message = ui.t(de = "Ihre Anfrage ist vorgemerkt. Die E-Mail wird genau einmal versendet.", en = "Your request is queued. The e-mail will be sent exactly once."),
+  message = ui.t(de = "Deine Einladung ist vorgemerkt. Die E-Mail wird genau einmal versendet.", en = "Your invitation is queued. The e-mail will be sent exactly once."),
 )
 
 internal fun alreadyContactedView(ui: UiLang) = StatusView(
   Status.Warn,
   title = ui.t(de = "Bereits angeschrieben", en = "Already contacted"),
   message = ui.t(
-    de = "An diese Adresse ist bereits eine Anfrage vorgemerkt oder versendet. Jede Adresse erhält " +
+    de = "An diese Adresse ist bereits eine Einladung vorgemerkt oder versendet. Jede Adresse erhält " +
       "nur eine einzige E-Mail, darum schreiben wir nicht erneut.",
-    en = "A request to this address is already queued or sent. Each address gets only one e-mail, " +
+    en = "An invitation to this address is already queued or sent. Each address gets only one e-mail, " +
       "so we will not write again.",
   ),
 )
@@ -315,15 +341,15 @@ internal fun queueFullView(ui: UiLang) = StatusView(
   Status.Warn,
   title = ui.t(de = "Tageslimit erreicht", en = "Daily limit reached"),
   message = ui.t(
-    de = "Für heute nehmen wir keine weiteren Anfragen an. Bitte versuchen Sie es morgen wieder.",
-    en = "We can't accept any more requests today. Please try again tomorrow.",
+    de = "Für heute nehmen wir keine weiteren Einladungen an. Bitte versuche es morgen wieder.",
+    en = "We can't accept any more invitations today. Please try again tomorrow.",
   ),
 )
 
 internal fun forbiddenView(ui: UiLang) = StatusView(
   Status.Error,
   title = ui.t(de = "Nicht erlaubt", en = "Not allowed"),
-  message = ui.t(de = "Bitte verwenden Sie das Formular auf dieser Website.", en = "Please use the form on this website."),
+  message = ui.t(de = "Bitte verwende das Formular auf dieser Website.", en = "Please use the form on this website."),
 )
 
 internal fun HTML.forbiddenPage(ui: UiLang) = statusPage(ui, forbiddenView(ui))
@@ -331,11 +357,11 @@ internal fun HTML.forbiddenPage(ui: UiLang) = statusPage(ui, forbiddenView(ui))
 internal fun tooManyRequestsView(ui: UiLang) = StatusView(
   Status.Warn,
   title = ui.t(de = "Zu viele Anfragen", en = "Too many requests"),
-  message = ui.t(de = "Bitte versuchen Sie es später erneut.", en = "Please try again later."),
+  message = ui.t(de = "Bitte versuche es später erneut.", en = "Please try again later."),
 )
 
 internal fun unavailableView(ui: UiLang) = StatusView(
   Status.Warn,
   title = ui.t(de = "Vorübergehend nicht verfügbar", en = "Temporarily unavailable"),
-  message = ui.t(de = "Bitte versuchen Sie es in einigen Minuten erneut.", en = "Please try again in a few minutes."),
+  message = ui.t(de = "Bitte versuche es in einigen Minuten erneut.", en = "Please try again in a few minutes."),
 )

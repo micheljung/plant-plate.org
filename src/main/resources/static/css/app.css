@@ -501,6 +501,48 @@ body > footer a:hover {
   font-weight: 800;
 }
 
+.vg-steps strong {
+  display: block;
+  margin-bottom: 0.25rem;
+  font-size: 1.1rem;
+  font-weight: 800;
+  color: var(--vg-green-dark);
+}
+
+/* The vision band: the claim, three short points and a link to the directory. */
+.vg-vision {
+  padding: 2rem 1.5rem;
+  text-align: center;
+  border-radius: var(--bs-border-radius-lg);
+  background: var(--vg-green-soft);
+}
+
+.vg-vision .lead {
+  font-size: 1.1rem;
+}
+
+.vg-points {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: 0.75rem;
+  margin: 1.5rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.vg-points li {
+  padding: 1rem 0.75rem;
+  background: #fff;
+  border-radius: var(--bs-border-radius);
+  box-shadow: var(--vg-shadow);
+}
+
+.vg-points strong {
+  display: block;
+  margin-bottom: 0.25rem;
+  color: var(--vg-green-dark);
+}
+
 /* Landing-page mail preview (outreach/template/TemplateRenderer.kt), styled as a mail window. */
 .mail-preview {
   padding: 0 !important;

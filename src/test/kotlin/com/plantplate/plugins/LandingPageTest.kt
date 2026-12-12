@@ -128,7 +128,7 @@ class LandingPageTest {
     install(t)
     for ((path, label, error) in listOf(
       Triple("/?lang=en", "Looking up the contact address …", "The search failed. Please try again."),
-      Triple("/?lang=de", "Wir suchen die Kontaktadresse …", "Die Suche ist fehlgeschlagen. Bitte versuchen Sie es erneut."),
+      Triple("/?lang=de", "Wir suchen die Kontaktadresse …", "Die Suche ist fehlgeschlagen. Bitte versuche es erneut."),
     )) {
       val body = client.get(path).bodyAsText()
       val stage = assertNotNull(Regex("<div\\b[^>]*id=\"vg-pick-stage\"[^>]*>").find(body), path).value
@@ -233,12 +233,12 @@ class LandingPageTest {
 
     val en = counters(client.get("/").bodyAsText())
     assertEquals(listOf("sent-count", "catalogue-count", "no-reaction-count"), en.keys.toList())
-    assertEquals(Triple(3L, "restaurants contacted", null), en["sent-count"])
-    assertEquals(Triple(1L, "business in the vegan directory", "/catalogue"), en["catalogue-count"])
-    assertEquals(Triple(1L, "business without a reply", "/no-reaction"), en["no-reaction-count"])
+    assertEquals(Triple(3L, "restaurants invited", null), en["sent-count"])
+    assertEquals(Triple(1L, "business in the directory", "/catalogue"), en["catalogue-count"])
+    assertEquals(Triple(1L, "business yet to reply", "/no-reaction"), en["no-reaction-count"])
     val de = counters(client.get("/?lang=de").bodyAsText())
-    assertEquals(Triple(1L, "Betrieb im veganen Verzeichnis", "/catalogue?lang=de"), de["catalogue-count"])
-    assertEquals(Triple(1L, "Betrieb ohne Rückmeldung", "/no-reaction?lang=de"), de["no-reaction-count"])
+    assertEquals(Triple(1L, "Betrieb im Verzeichnis", "/catalogue?lang=de"), de["catalogue-count"])
+    assertEquals(Triple(1L, "Betrieb noch ohne Rückmeldung", "/no-reaction?lang=de"), de["no-reaction-count"])
     for (label in listOf(en, de).flatMap { it.values }.filter { it.third != null }.map { it.second }) {
       assertFalse("estaurant" in label, label)
     }

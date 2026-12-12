@@ -329,9 +329,9 @@ class LookupTest {
     install(t)
     val body = lookup(path = "/lookup?lang=de").bodyAsText()
     assertTrue("action=\"/confirm?lang=de\"" in body, body)
-    assertTrue("Welchen Betrieb meinen Sie?" in body)
+    assertTrue("Welchen Betrieb meinst du?" in body)
     val response = confirm(assertNotNull(lookupIdIn(body)), path = "/confirm?lang=de")
-    assertTrue("Ihre Anfrage ist vorgemerkt" in response.bodyAsText())
+    assertTrue("Deine Einladung ist vorgemerkt" in response.bodyAsText())
     assertTrue("action=\"/lookup?lang=de\"" in client.get("/?lang=de").bodyAsText())
   }
 

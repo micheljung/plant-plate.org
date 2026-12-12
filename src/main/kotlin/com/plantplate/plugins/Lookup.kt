@@ -275,10 +275,10 @@ private fun FlowContent.newSearchLink(ui: UiLang) {
 
 /** The heading, the note that the address stays hidden, and one [matchCard] per match. */
 private fun FlowContent.matchesBody(ui: UiLang, matches: List<Match>, id: String) {
-  h1(classes = "h3 mb-3") { +ui.t(de = "Welchen Betrieb meinen Sie?", en = "Which place do you mean?") }
+  h1(classes = "h3 mb-3") { +ui.t(de = "Welchen Betrieb meinst du?", en = "Which place do you mean?") }
   p(classes = "text-body-secondary") {
     +ui.t(
-      de = "Pro Suche können Sie einen Treffer wählen. Die gefundenen E-Mail-Adressen zeigen wir nicht an.",
+      de = "Pro Suche kannst du einen Treffer wählen. Die gefundenen E-Mail-Adressen zeigen wir nicht an.",
       en = "You can choose one match per search. We do not show the e-mail addresses we found.",
     )
   }
@@ -412,8 +412,8 @@ private fun lookupInvalidView(ui: UiLang) = StatusView(
   Status.Error,
   title = ui.t(de = "Ungültige Eingabe", en = "Invalid input"),
   message = ui.t(
-    de = "Bitte geben Sie einen Namen (bis 100 Zeichen: Buchstaben, Ziffern, Leerzeichen und & ' . , / ( ) + -) und einen Ort " +
-      "(nur Buchstaben) ein und wählen Sie ein Land.",
+    de = "Bitte gib einen Namen (bis 100 Zeichen: Buchstaben, Ziffern, Leerzeichen und & ' . , / ( ) + -) und einen Ort " +
+      "(nur Buchstaben) ein und wähle ein Land.",
     en = "Please enter a name (up to 100 characters: letters, digits, spaces and & ' . , / ( ) + -) and a town " +
       "(letters only), and choose a country.",
   ),
@@ -423,7 +423,7 @@ private fun languageInvalidView(ui: UiLang) = StatusView(
   Status.Error,
   title = ui.t(de = "Sprache fehlt", en = "Language missing"),
   message = ui.t(
-    de = "Bitte wählen Sie die Sprache der E-Mail und senden Sie die Anfrage erneut.",
+    de = "Bitte wähle die Sprache der E-Mail und sende die Einladung erneut.",
     en = "Please choose the language of the e-mail and send the request again.",
   ),
 )
@@ -432,7 +432,7 @@ private fun expiredView(ui: UiLang) = StatusView(
   Status.Error,
   title = ui.t(de = "Suche abgelaufen", en = "Search expired"),
   message = ui.t(
-    de = "Diese Suche ist abgelaufen, ungültig oder wurde bereits verwendet. Bitte suchen Sie erneut.",
+    de = "Diese Suche ist abgelaufen, ungültig oder wurde bereits verwendet. Bitte suche erneut.",
     en = "This search has expired, is invalid or has already been used. Please search again.",
   ),
 )
