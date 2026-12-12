@@ -49,9 +49,9 @@ class LookupResolveTest {
 
   private suspend fun ApplicationTestBuilder.metrics(): String = client.get("/metrics-micrometer").bodyAsText()
 
-  /** A resolve as the script posts it: `osm`, the picked name and the mail language; no city or country. */
-  private suspend fun ApplicationTestBuilder.resolve(osm: String = "N1", name: String? = "Hiltl", language: String? = "de", path: String = "/lookup") =
-    lookup(name = name, city = null, country = null, language = language, osm = osm, path = path)
+  /** A resolve as the script posts it: `osm`, the picked name; no city or country. */
+  private suspend fun ApplicationTestBuilder.resolve(osm: String = "N1", name: String? = "Hiltl", path: String = "/lookup") =
+    lookup(name = name, city = null, country = null, osm = osm, path = path)
 
   private fun inputTag(body: String, name: String): String =
     assertNotNull(Regex("""<input[^>]*name="$name"[^>]*>""").find(body), name).value
@@ -60,7 +60,7 @@ class LookupResolveTest {
   fun aPickWithAnOsmTagGivesOneConfirmCardAndConfirmQueuesItOnce() = testApplication {
     val t = module()
     install(t)
-    val response = resolve(language = "en")
+    val response = resolve()
     assertEquals(HttpStatusCode.OK, response.status)
     assertEquals("no-store", response.headers[HttpHeaders.CacheControl])
     assertNull(response.headers[HttpHeaders.SetCookie])
@@ -72,7 +72,7 @@ class LookupResolveTest {
     assertEquals(1, t.placeSource.findByIdCalls.get())
     assertEquals(0, t.placeSource.findByNameCalls.get())
     val id = assertNotNull(lookupIdIn(body))
-    assertTrue(QUEUED_TEXT in confirm(id).bodyAsText())
+    assertTrue(QUEUED_TEXT in confirm(id, language = "en").bodyAsText())
     val row = assertNotNull(t.repo.findByAddress("zq7tag@hiltl.ch"))
     assertEquals("queued" to "en", row.status to row.language)
     assertEquals(HttpStatusCode.BadRequest, confirm(id).status)
@@ -128,16 +128,16 @@ class LookupResolveTest {
   }
 
   @Test
-  fun aMalformedRefOrLanguageIs400WithoutAnOverpassCall() = testApplication {
+  fun aMalformedRefIs400WithoutAnOverpassCall() = testApplication {
     val t = module()
     install(t)
-    for ((osm, language) in listOf("N0" to "de", "node/1" to "de", "n1" to "de", "N1<b>" to "de", "N1" to "fr", "N1" to null)) {
-      val response = resolve(osm = osm, language = language)
-      assertEquals(HttpStatusCode.BadRequest, response.status, "$osm/$language")
+    for (osm in listOf("N0", "node/1", "n1", "N1<b>")) {
+      val response = resolve(osm = osm)
+      assertEquals(HttpStatusCode.BadRequest, response.status, osm)
       assertTrue("Invalid input" in response.bodyAsText())
     }
     assertEquals(0, t.placeSource.findByIdCalls.get())
-    assertTrue("lookup_resolve_total{outcome=\"invalid\"} 6.0" in metrics(), metrics())
+    assertTrue("lookup_resolve_total{outcome=\"invalid\"} 4.0" in metrics(), metrics())
   }
 
   @Test

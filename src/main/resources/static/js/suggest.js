@@ -1,7 +1,11 @@
 /* Name suggestions for the landing form (progressive enhancement; the form works without it).
    Asks our own server (POST, form field q), never a third party. Builds the list with
    textContent only. All visible text comes from data-* attributes rendered by the server.
-   Any failure reveals the town and country fields, so the old name + town lookup stays usable. */
+   Any failure reveals the town and country fields, so the old name + town lookup stays usable.
+   A pick is posted at once (X-VG-Fragment: 1) and shown in place in #vg-pick-stage: a progress
+   bar, then the server's fragment, adopted through DOMParser only when the same-origin response
+   carries X-VG-Fragment: 1 and is text/html. Without the stage (an older page) a pick only fills
+   the form, and the visitor presses Search. */
 (function () {
   "use strict";
 
@@ -35,6 +39,22 @@
   var active = -1;
   var timer = 0;
   var controller = null;
+
+  /* The in-place pick flow; off when the page has no complete stage. */
+  var RAMP_MS = 1200;
+  var MIN_WAIT_MS = 1000;
+  var stage = document.getElementById("vg-pick-stage");
+  var progressBox = stage && stage.querySelector("#vg-pick-progress");
+  var bar = stage && stage.querySelector("progress");
+  var pickStatus = stage && stage.querySelector("#vg-pick-status");
+  var result = stage && stage.querySelector("#vg-pick-result");
+  var timeoutMs = stage ? parseInt(stage.getAttribute("data-vg-pick-timeout-ms"), 10) : 0;
+  var inPlace = !!(progressBox && bar && pickStatus && result && timeoutMs > 0 &&
+    window.DOMParser && window.URLSearchParams && window.FormData && window.Promise && result.replaceChildren);
+  var busy = null;
+  var pickController = null;
+  var pickTimer = 0;
+  var frame = 0;
 
   function announce(message) {
     status.textContent = message;
@@ -92,6 +112,7 @@
 
   function pick(index) {
     cancelPending();
+    if (busy) return;
     var item = items[index];
     if (!item) return;
     name.value = item.name;
@@ -99,7 +120,152 @@
     /* The server ignores town and country when a pick is posted. */
     city.required = false;
     close();
-    announce(text("picked"));
+    if (!inPlace) {
+      announce(text("picked"));
+      return;
+    }
+    runPick();
+  }
+
+  function delay(ms) {
+    return new Promise(function (resolve) { setTimeout(resolve, ms); });
+  }
+
+  /* Ends the request in flight, if any: timer, fetch, progress loop and guard. */
+  function stopPick() {
+    if (pickTimer) {
+      clearTimeout(pickTimer);
+      pickTimer = 0;
+    }
+    if (pickController) {
+      pickController.abort();
+      pickController = null;
+    }
+    if (frame) {
+      cancelAnimationFrame(frame);
+      frame = 0;
+    }
+    busy = null;
+  }
+
+  /* Raises the bar toward 90 over RAMP_MS; with reduced motion it jumps there. */
+  function animate() {
+    bar.value = 0;
+    if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      bar.value = 90;
+      return;
+    }
+    var start = 0;
+    function step(now) {
+      if (!start) start = now;
+      var share = Math.min((now - start) / RAMP_MS, 1);
+      bar.value = 90 * share;
+      frame = share < 1 ? requestAnimationFrame(step) : 0;
+    }
+    frame = requestAnimationFrame(step);
+  }
+
+  /* POSTs body to target and resolves with a fragment's HTML; any other answer rejects. The status
+     does not matter: a 400, 403, 429 or 503 fragment is content too. */
+  function send(target, body) {
+    pickController = new AbortController();
+    var mine = pickController;
+    pickTimer = setTimeout(function () { mine.abort(); }, timeoutMs);
+    return fetch(target, {
+      method: "POST",
+      body: body,
+      credentials: "same-origin",
+      redirect: "error",
+      headers: { "X-VG-Fragment": "1" },
+      signal: mine.signal
+    }).then(function (response) {
+      var type = (response.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+      if (type !== "text/html" || response.headers.get("X-VG-Fragment") !== "1") throw new Error("shape");
+      return response.text();
+    });
+  }
+
+  /* Hides the stage and empties it; the form is shown again as it was. */
+  function resetStage() {
+    stopPick();
+    result.replaceChildren();
+    result.hidden = true;
+    bar.value = 0;
+    progressBox.hidden = false;
+    pickStatus.textContent = "";
+    stage.hidden = true;
+    form.hidden = false;
+  }
+
+  /* Back to the search: the name stays, town and country are shown, the pick is dropped. */
+  function restore() {
+    resetStage();
+    reveal(true);
+  }
+
+  function failPick() {
+    restore();
+    announce(text("error"));
+  }
+
+  function swap(html) {
+    var doc = new DOMParser().parseFromString(html, "text/html");
+    var nodes = Array.prototype.slice.call(doc.body.childNodes);
+    result.replaceChildren.apply(result, nodes);
+    progressBox.hidden = true;
+    result.hidden = false;
+    var heading = result.querySelector("h1, h2, h3");
+    if (heading) {
+      heading.setAttribute("tabindex", "-1");
+      heading.focus();
+      pickStatus.textContent = heading.textContent;
+    }
+  }
+
+  /* Only the request still waited for may swap: a late answer never replaces a newer view. */
+  function finished(token) {
+    if (busy !== token) return false;
+    pickController = null;
+    stopPick();
+    return true;
+  }
+
+  function runPick() {
+    var token = {};
+    var body = new URLSearchParams(new FormData(form));
+    busy = token;
+    form.hidden = true;
+    result.replaceChildren();
+    result.hidden = true;
+    progressBox.hidden = false;
+    stage.hidden = false;
+    stage.focus();
+    pickStatus.textContent = progressBox.textContent.trim();
+    animate();
+    Promise.all([send(form.getAttribute("action"), body), delay(MIN_WAIT_MS)]).then(function (done) {
+      if (!finished(token)) return;
+      bar.value = 100;
+      swap(done[0]);
+    }).catch(function () {
+      if (!finished(token)) return;
+      failPick();
+    });
+  }
+
+  /* The result's own form (Submit): no progress bar, no minimum wait, the button off while busy. */
+  function runSubmit(target) {
+    var token = {};
+    var body = new URLSearchParams(new FormData(target));
+    busy = token;
+    var buttons = target.querySelectorAll("button");
+    for (var i = 0; i < buttons.length; i++) buttons[i].disabled = true;
+    send(target.getAttribute("action"), body).then(function (html) {
+      if (!finished(token)) return;
+      swap(html);
+    }).catch(function () {
+      if (!finished(token)) return;
+      failPick();
+    });
   }
 
   function render(found) {
@@ -241,8 +407,27 @@
     }
   });
 
+  if (inPlace) {
+    stage.addEventListener("submit", function (event) {
+      var target = event.target;
+      if (!target || target.tagName !== "FORM") return;
+      event.preventDefault();
+      if (busy) return;
+      runSubmit(target);
+    });
+
+    stage.addEventListener("click", function (event) {
+      var control = event.target && event.target.closest ? event.target.closest("[data-vg-retry]") : null;
+      if (!control || !stage.contains(control)) return;
+      event.preventDefault();
+      if (busy) return;
+      restore();
+    });
+  }
+
   window.addEventListener("pageshow", function (event) {
     if (event.persisted) {
+      if (inPlace) resetStage();
       cancelPending();
       osm.value = "";
       if (revealed) city.required = true;

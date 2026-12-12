@@ -201,7 +201,7 @@ class OverpassPlaceSourceTest {
   fun findByNameChargesOncePostsTheNameQueryAndReadsTheAddressTags() {
     server.enqueue(
       json(
-        """{"elements":[{"type":"node","id":7,"tags":{"name":"Hiltl","website":"https://hiltl.ch","addr:street":"Sihlstrasse","addr:housenumber":"28","addr:city":"Zürich"}},""" +
+        """{"elements":[{"type":"node","id":7,"tags":{"name":"Hiltl","website":"https://hiltl.ch","addr:street":"Sihlstrasse","addr:housenumber":"28","addr:city":"Zürich","addr:postcode":"8001","addr:country":"CH"}},""" +
           """{"type":"node","id":8,"tags":{"name":"Hiltl Dachterrasse","addr:street":"Bahnhofstrasse"}}]}""",
       ),
     )
@@ -211,8 +211,8 @@ class OverpassPlaceSourceTest {
     assertEquals(overpassNameQuery(Country.CH, "Zürich", "Hiltl"), queryOf(server.takeRequest()))
     assertEquals(
       listOf(
-        OsmPlace("node/7", "Hiltl", "https://hiltl.ch", null, street = "Sihlstrasse 28", place = "Zürich"),
-        OsmPlace("node/8", "Hiltl Dachterrasse", null, null, street = "Bahnhofstrasse"),
+        OsmPlace("node/7", "Hiltl", "https://hiltl.ch", null, street = "Sihlstrasse 28", place = "Zürich", postcode = "8001", country = "CH"),
+        OsmPlace("node/8", "Hiltl Dachterrasse", null, null, street = "Bahnhofstrasse", postcode = null, country = null),
       ),
       places,
     )

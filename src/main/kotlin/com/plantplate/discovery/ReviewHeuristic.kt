@@ -14,9 +14,9 @@ object ReviewHeuristic {
   }
 
   /** German for a declared `de*` page, English for any other declared language, else the country's default. */
-  fun language(htmlLang: String?, country: Country): String = when {
-    htmlLang == null -> country.defaultLanguage
-    htmlLang.lowercase().startsWith("de") -> "de"
-    else -> "en"
-  }
+  fun language(htmlLang: String?, country: Country): String =
+    if (htmlLang == null) country.defaultLanguage else htmlLanguage(htmlLang)
 }
+
+/** `de` for a declared `de*` page, `en` for any other declared language. */
+internal fun htmlLanguage(htmlLang: String): String = if (htmlLang.lowercase().startsWith("de")) "de" else "en"

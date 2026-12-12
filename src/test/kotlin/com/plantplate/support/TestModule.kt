@@ -88,7 +88,6 @@ suspend fun ApplicationTestBuilder.lookup(
   name: String? = "Hiltl",
   city: String? = "Zürich",
   country: String? = "CH",
-  language: String? = "de",
   website: String? = null,
   headers: Map<String, String> = emptyMap(),
   path: String = "/lookup",
@@ -99,7 +98,6 @@ suspend fun ApplicationTestBuilder.lookup(
     name?.let { append("name", it) }
     city?.let { append("city", it) }
     country?.let { append("country", it) }
-    language?.let { append("language", it) }
     website?.let { append("website", it) }
     osm?.let { append("osm", it) }
   },
@@ -123,6 +121,7 @@ suspend fun ApplicationTestBuilder.suggest(
 suspend fun ApplicationTestBuilder.confirm(
   lookupId: String?,
   match: String? = "0",
+  language: String? = "de",
   website: String? = null,
   headers: Map<String, String> = emptyMap(),
   path: String = "/confirm",
@@ -131,6 +130,7 @@ suspend fun ApplicationTestBuilder.confirm(
   formParameters = parameters {
     lookupId?.let { append("lookup", it) }
     match?.let { append("match", it) }
+    language?.let { append("language", it) }
     website?.let { append("website", it) }
   },
 ) {

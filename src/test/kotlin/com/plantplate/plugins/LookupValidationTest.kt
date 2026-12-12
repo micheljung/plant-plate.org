@@ -26,7 +26,7 @@ class LookupValidationTest {
   @AfterTest
   fun tearDown() = t.close()
 
-  private data class Case(val name: String?, val city: String?, val country: String? = "CH", val language: String? = "de")
+  private data class Case(val name: String?, val city: String?, val country: String? = "CH")
 
   @Test
   fun invalidInputGets400WithoutSearchOrCharge() = testApplication {
@@ -49,11 +49,9 @@ class LookupValidationTest {
       Case("Hiltl", "Zürich", country = null),
       Case("Hiltl", "Zürich", country = "FR"),
       Case("Hiltl", "Zürich", country = "ch"),
-      Case("Hiltl", "Zürich", language = null),
-      Case("Hiltl", "Zürich", language = "fr"),
     )
     for (case in cases) {
-      val response = lookup(case.name, case.city, case.country, case.language)
+      val response = lookup(case.name, case.city, case.country)
       assertEquals(HttpStatusCode.BadRequest, response.status, case.toString())
       val body = response.bodyAsText()
       assertTrue("Invalid input" in body, case.toString())
@@ -82,8 +80,8 @@ class LookupValidationTest {
     install(t)
     val real = lookup().bodyAsBytes()
     t.placeSource.places = listOf(OsmPlace("node/1", "Hiltl", "https://foo.ch", null))
-    for (case in listOf(Case("Hiltl", "Zürich"), Case(null, null, null, null), Case("x\"", "1"))) {
-      val response = lookup(case.name, case.city, case.country, case.language, website = "https://spam.example")
+    for (case in listOf(Case("Hiltl", "Zürich"), Case(null, null, null), Case("x\"", "1"))) {
+      val response = lookup(case.name, case.city, case.country, website = "https://spam.example")
       assertEquals(HttpStatusCode.OK, response.status)
       assertContentEquals(real, response.bodyAsBytes(), case.toString())
     }

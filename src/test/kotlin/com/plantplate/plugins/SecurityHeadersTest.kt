@@ -48,7 +48,7 @@ class SecurityHeadersTest {
       assertPublicHeaders(response)
     }
     t.placeSource.places = listOf(OsmPlace("node/1", "Hiltl", null, "info@restaurant.ch", place = "Zürich"))
-    val matches = lookup(language = "de")
+    val matches = lookup()
     assertEquals(HttpStatusCode.OK, matches.status)
     assertPublicHeaders(matches)
     val confirmed = confirm(assertNotNull(lookupIdIn(matches.bodyAsText())))
@@ -63,7 +63,7 @@ class SecurityHeadersTest {
   fun uploadPagesCarryThePublicHeadersPlusNoStoreAndSameOriginReferrer() = testApplication {
     install(t)
     t.placeSource.places = listOf(OsmPlace("node/1", "Hiltl", null, "info@restaurant.ch", place = "Zürich"))
-    confirm(assertNotNull(lookupIdIn(lookup(language = "de").bodyAsText())))
+    confirm(assertNotNull(lookupIdIn(lookup().bodyAsText())))
     val row = assertNotNull(t.repo.findByAddress("info@restaurant.ch"))
     t.repo.claim(row.id)
     t.repo.markSent(row.id)

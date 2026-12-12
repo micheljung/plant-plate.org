@@ -30,8 +30,9 @@ class Match(
   val address: String,
   val osmId: String,
   val website: String?,
+  val languageHint: String?,
 ) {
-  override fun toString(): String = "Match(name=$name, street=$street, place=$place, websiteHost=$websiteHost)"
+  override fun toString(): String = "Match(name=$name, street=$street, place=$place, websiteHost=$websiteHost, languageHint=$languageHint)"
 }
 
 sealed interface LookupOutcome {
@@ -89,7 +90,7 @@ class NameLookup(
       .distinctBy { it.osmId }
       .sortedBy { rank(foldName(it.name!!), query) }
       .toList()
-    return settle(ranked, ::remaining)
+    return settle(country, ranked, ::remaining)
   }
 
   /**
@@ -107,7 +108,7 @@ class NameLookup(
       is Fetched.Places -> fetched.places
       is Fetched.Failed -> return fetched.outcome
     }
-    return settle(found.map(DiscoveryWorker::sanitize).filter { it.name != null }, ::remaining)
+    return settle(null, found.map(DiscoveryWorker::sanitize).filter { it.name != null }, ::remaining)
   }
 
   private sealed interface Fetched {
@@ -135,8 +136,9 @@ class NameLookup(
    * The address of each [ranked] place (named, sanitised, best first): its OSM e-mail tag as is, else
    * its website scraped, at most three at a time, until the best five usable matches are settled.
    */
-  private suspend fun settle(ranked: List<OsmPlace>, remaining: () -> KotlinDuration): LookupOutcome {
+  private suspend fun settle(searched: Country?, ranked: List<OsmPlace>, remaining: () -> KotlinDuration): LookupOutcome {
     val addresses = arrayOfNulls<String>(ranked.size)
+    val htmlLangs = arrayOfNulls<String>(ranked.size)
     val settled = BooleanArray(ranked.size)
     val toScrape = mutableListOf<Int>()
     ranked.forEachIndexed { i, place ->
@@ -192,6 +194,7 @@ class NameLookup(
             incomplete = true
           } else {
             addresses[i] = result.address?.takeIf { ownDomain(it, ranked[i].website!!) }
+            htmlLangs[i] = result.htmlLang
           }
         }
         coroutineContext.cancelChildren()
@@ -200,7 +203,8 @@ class NameLookup(
 
     val matches = ranked.indices.filter { addresses[it] != null }.take(MAX_MATCHES).map { i ->
       val place = ranked[i]
-      Match(place.name!!, place.street, place.place, place.website?.toHttpUrlOrNull()?.host, addresses[i]!!, place.osmId, place.website)
+      Match(place.name!!, place.street, place.place, place.website?.toHttpUrlOrNull()?.host, addresses[i]!!, place.osmId, place.website,
+        MailLanguage.recommend(searched, place, htmlLangs[i]))
     }
     return if (matches.isNotEmpty()) {
       LookupOutcome.Found(matches)

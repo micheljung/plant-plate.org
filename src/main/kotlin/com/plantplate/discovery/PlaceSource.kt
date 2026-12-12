@@ -4,7 +4,8 @@ import java.time.Duration
 
 /**
  * A place from OSM. [website] and [email] come from the place's own tags; [street] (`addr:street`
- * and `addr:housenumber`) and [place] (`addr:city`) are shown on lookup results only.
+ * and `addr:housenumber`) and [place] (`addr:city`) are shown on lookup results only; [postcode] and [country] (`addr:postcode`, `addr:country`)
+ * only feed the mail language recommendation.
  */
 data class OsmPlace(
   val osmId: String,
@@ -13,6 +14,8 @@ data class OsmPlace(
   val email: String?,
   val street: String? = null,
   val place: String? = null,
+  val postcode: String? = null,
+  val country: String? = null,
 )
 
 /** A discovery failure whose [message] is safe and readable enough to show on the job page. */

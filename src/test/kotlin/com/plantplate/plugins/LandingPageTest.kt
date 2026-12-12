@@ -55,10 +55,8 @@ class LandingPageTest {
     assertFalse("emailAddress" in body, "no e-mail input")
     assertFalse("type=\"email\"" in body, "no e-mail input type")
     tag(body, "select", "country")
-    tag(body, "select", "language")
-    // Endonyms; the UI language (English by default) is preselected.
-    assertTrue("<option value=\"de\">Deutsch</option>" in body, body)
-    assertTrue("<option value=\"en\" selected=\"selected\">English</option>" in body, body)
+    // The mail language is chosen per match on the matches page, not here.
+    assertFalse("name=\"language\"" in body, body)
 
     val honeypot = tag(body, "input", "website")
     assertTrue("tabindex=\"-1\"" in honeypot, honeypot)
@@ -112,10 +110,47 @@ class LandingPageTest {
         Country.entries.forEach { add(prefix + it.iso.lowercase()) }
       }
     }
-    assertTrue("data-vg-suggest" in keys && "data-vg-country-ch" in keys && "data-vg-msg-results" in keys, keys.toString())
+    assertTrue("data-vg-suggest" in keys && "data-vg-country-ch" in keys && "data-vg-msg-results" in keys && "data-vg-msg-error" in keys, keys.toString())
+    val stageKeys = Regex("""stage\.getAttribute\("(data-vg-[a-z-]*[a-z])"\)""").findAll(js).map { it.groupValues[1] }.toSet()
+    assertEquals(setOf("data-vg-pick-timeout-ms"), stageKeys)
     for (path in listOf("/?lang=en", "/?lang=de")) {
-      val form = assertNotNull(Regex("<form\\b[^>]*>").find(client.get(path).bodyAsText())).value
+      val body = client.get(path).bodyAsText()
+      val form = assertNotNull(Regex("<form\\b[^>]*>").find(body)).value
       for (key in keys) assertTrue(Regex("\\s${Regex.escape(key)}=\"[^\"]+\"").containsMatchIn(form), "$path: $key missing on $form")
+      val stage = assertNotNull(Regex("<div\\b[^>]*id=\"vg-pick-stage\"[^>]*>").find(body)).value
+      for (key in stageKeys) assertTrue(Regex("\\s${Regex.escape(key)}=\"[^\"]+\"").containsMatchIn(stage), "$path: $key missing on $stage")
+    }
+  }
+
+  /** The pick stage: hidden, focusable, the client timeout, the progress, its own live region and an empty result. */
+  @Test
+  fun pickStageFollowsTheFormInBothLanguages() = testApplication {
+    install(t)
+    for ((path, label, error) in listOf(
+      Triple("/?lang=en", "Looking up the contact address …", "The search did not work. Please search again."),
+      Triple("/?lang=de", "Wir suchen die Kontaktadresse …", "Die Suche hat nicht geklappt. Bitte erneut suchen."),
+    )) {
+      val body = client.get(path).bodyAsText()
+      val stage = assertNotNull(Regex("<div\\b[^>]*id=\"vg-pick-stage\"[^>]*>").find(body), path).value
+      for (attribute in listOf("class=\"vg-pick-stage vg-narrow", "hidden", "tabindex=\"-1\"")) assertTrue(attribute in stage, "$path: $attribute in $stage")
+      // LOOKUP_TIMEOUT_SECONDS (default 25) plus 5 s.
+      assertEquals(t.config.lookupTimeout.plusSeconds(5).toMillis(), 30_000L)
+      assertTrue("data-vg-pick-timeout-ms=\"30000\"" in stage, stage)
+      assertTrue(body.indexOf("id=\"vg-pick-stage\"") > body.indexOf("</form>"), "the stage is a sibling after the form")
+      val inside = body.substringAfter(stage).substringBefore("<script")
+      assertTrue(Regex("<div\\b[^>]*id=\"vg-pick-progress\"").containsMatchIn(inside), path)
+      assertTrue("<label class=\"form-label\" for=\"vg-pick-bar\">$label</label>" in inside, "$path: $inside")
+      val progress = assertNotNull(Regex("<progress\\b[^>]*>").find(inside), path).value
+      for (attribute in listOf("class=\"vg-progress\"", "id=\"vg-pick-bar\"", "max=\"100\"", "value=\"0\"")) assertTrue(attribute in progress, "$attribute in $progress")
+      assertFalse("style=" in progress, progress)
+      val status = assertNotNull(Regex("<div\\b[^>]*id=\"vg-pick-status\"[^>]*>").find(inside), path).value
+      for (attribute in listOf("visually-hidden", "role=\"status\"", "aria-live=\"polite\"")) assertTrue(attribute in status, "$attribute in $status")
+      assertTrue(Regex("<div\\b[^>]*id=\"vg-pick-result\"[^>]*hidden[^>]*></div>").containsMatchIn(inside), "$path: empty result in $inside")
+      val form = assertNotNull(Regex("<form\\b[^>]*>").find(body)).value
+      assertTrue("data-vg-msg-error=\"$error\"" in form, "$path: $form")
+      for (text in listOf(label, error)) {
+        for (forbidden in listOf("estaurant", "@", "null", "/tips/", "<script", "url(", "@import")) assertFalse(forbidden in text, "$forbidden in $text")
+      }
     }
   }
 
@@ -133,6 +168,7 @@ class LandingPageTest {
           install(module)
           val body = client.get("/").bodyAsText()
           assertFalse("<script" in body, off)
+          assertFalse("vg-pick-stage" in body, "no stage without the script: $off")
           // The form itself does not change shape.
           tag(body, "input", "osm")
           tag(body, "input", "city")
