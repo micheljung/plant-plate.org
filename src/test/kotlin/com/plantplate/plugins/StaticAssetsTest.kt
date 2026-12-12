@@ -44,6 +44,22 @@ class StaticAssetsTest {
     }
   }
 
+  /** Each asset URL carries the file's content hash, so a deploy changes the URL; the versioned URL serves the file. */
+  @Test
+  fun assetUrlsAreVersionedByContentAndServeTheFile() = testApplication {
+    install(t)
+    for (path in listOf("css/bootstrap.min.css", "css/app.css", "js/suggest.js")) {
+      val bytes = resource("static/$path")
+      val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }.take(10)
+      val url = StaticAssets.url(path)
+      assertEquals("/static/$path?v=$hash", url)
+      val response = client.get(url)
+      assertEquals(HttpStatusCode.OK, response.status, url)
+      assertTrue(bytes.contentEquals(response.readRawBytes()), url)
+    }
+    assertEquals("/static/css/none.css", StaticAssets.url("css/none.css"))
+  }
+
   @Test
   fun suggestScriptIsServedAsJavaScriptWithThePublicHeadersAndNoCookie() = testApplication {
     install(t)

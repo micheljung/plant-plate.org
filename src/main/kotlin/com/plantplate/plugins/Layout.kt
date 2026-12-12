@@ -30,8 +30,8 @@ internal fun HTML.page(
     meta(name = "theme-color", content = "#0f7a55")
     refreshSeconds?.let { meta { httpEquiv = "refresh"; this.content = it.toString() } }
     title { +title }
-    link(rel = "stylesheet", href = "/static/css/bootstrap.min.css")
-    link(rel = "stylesheet", href = "/static/css/app.css")
+    link(rel = "stylesheet", href = StaticAssets.url("css/bootstrap.min.css"))
+    link(rel = "stylesheet", href = StaticAssets.url("css/app.css"))
   }
   body {
     a(href = "#main", classes = "vg-skip") { +ui.t(de = "Zum Inhalt springen", en = "Skip to content") }

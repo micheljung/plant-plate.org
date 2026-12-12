@@ -243,7 +243,7 @@ internal fun HTML.landingPage(
       div(classes = "mt-3") { preview(other, ui.lang) }
     }
   }
-  if (suggestionsEnabled) script(src = "/static/js/suggest.js") { defer = true }
+  if (suggestionsEnabled) script(src = StaticAssets.url("js/suggest.js")) { defer = true }
 }
 
 /** Where `suggest.js` shows a pick in place: the progress while it is looked up, then the server's fragment. */
