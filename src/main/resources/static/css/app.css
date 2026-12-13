@@ -731,10 +731,6 @@ body > footer a:hover {
   box-shadow: var(--vg-shadow);
 }
 
-.vg-match .card-title {
-  font-weight: 800;
-}
-
 .vg-pick-step .vg-match {
   border: 1.5px solid var(--vg-line);
   box-shadow: none;
