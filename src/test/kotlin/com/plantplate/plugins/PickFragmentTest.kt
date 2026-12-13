@@ -422,7 +422,9 @@ class PickFragmentTest {
 
   private fun assertOnlyEscaped(body: String, what: String) {
     assertTrue("&lt;img" in body, "$what: escaped name")
-    assertFalse("<img" in body, "$what: raw tag")
+    // The shell's own logo is the one image tag a full page may carry.
+    val withoutLogo = body.replace(Regex("""<img alt="" src="/static/img/logo\.svg\?v=[0-9a-f]{10}" width="34" height="34">"""), "")
+    assertFalse("<img" in withoutLogo, "$what: raw tag")
     assertFalse("<script" in body, "$what: script")
     assertFalse(Regex("""<[^>]*\son[a-z]+\s*=""", RegexOption.IGNORE_CASE).containsMatchIn(body), "$what: an on*= attribute")
     assertFalse(hostile in body, "$what: unescaped")

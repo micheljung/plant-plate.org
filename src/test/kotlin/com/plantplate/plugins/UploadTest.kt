@@ -34,7 +34,7 @@ class UploadTest {
   @AfterTest
   fun tearDown() = t.close()
 
-  private val checkbox = "name=\"vegan_confirmed\""
+  private val checkbox = "name=\"offer_confirmed\""
 
   /** Queues [address] (named unless [named] is false) and returns its upload token. */
   private suspend fun queue(address: String, named: Boolean = true): String {
@@ -68,7 +68,7 @@ class UploadTest {
   ): HttpResponse = client.submitForm(
     url = "/upload/$token$query",
     formParameters = parameters {
-      if (confirmed) append("vegan_confirmed", "yes")
+      if (confirmed) append("offer_confirmed", "yes")
       menuUrl?.let { append("menu_url", it) }
       note?.let { append("note", it) }
       website?.let { append("website", it) }
@@ -95,15 +95,15 @@ class UploadTest {
     assertTrue(checkbox in body && "required" in body)
     assertTrue("name=\"menu_url\"" in body && "name=\"note\"" in body)
     assertTrue("action=\"/upload/$token\"" in body)
-    assertTrue("We offer clearly labelled vegan dishes." in body)
+    assertTrue("We offer clearly labelled plant-based dishes." in body)
     assertFalse("info@zq8.ch" in body || "@" in body)
 
     // The normal language rule: ?lang first, then Accept-Language; ?lang is carried by the form action.
     val de = client.get("/upload/$token?lang=de").bodyAsText()
-    assertTrue("Wir bieten klar gekennzeichnete vegane Gerichte an." in de)
+    assertTrue("Wir bieten klar gekennzeichnete pflanzliche Gerichte an." in de)
     assertTrue("action=\"/upload/$token?lang=de\"" in de)
     val header = client.get("/upload/$token") { header(HttpHeaders.AcceptLanguage, "de-CH") }.bodyAsText()
-    assertTrue("Wir bieten klar gekennzeichnete vegane Gerichte an." in header)
+    assertTrue("Wir bieten klar gekennzeichnete pflanzliche Gerichte an." in header)
 
     // A failed send at or after DATA may have been delivered: uploadable too.
     val postData = queue("postdata@zq8.ch").also { t.repo.claim(idOf("postdata@zq8.ch")); t.repo.markFailed(idOf("postdata@zq8.ch"), TerminalFailure.PostData) }
@@ -281,7 +281,7 @@ class UploadTest {
           assertNotNull(t.repo.findByAddress("info@zq8.ch")).upload_token
         }
         client.submitForm("/upload/$token", parameters { append("website", "bot") })
-        val limited = client.submitForm("/upload/$token", parameters { append("vegan_confirmed", "yes") })
+        val limited = client.submitForm("/upload/$token", parameters { append("offer_confirmed", "yes") })
         assertEquals(HttpStatusCode.TooManyRequests, limited.status)
         assertEquals(HttpStatusCode.OK, client.get("/upload/$token").status, "GET is not rate limited")
       }
@@ -319,6 +319,6 @@ class UploadTest {
     assertNull(Regex("""https://plant-plate\.test/verzeichnis""").find(text))
     val catalogue = client.get(url.removePrefix(t.config.publicBaseUrl))
     assertEquals(HttpStatusCode.OK, catalogue.status)
-    assertTrue("Directory of vegan options" in catalogue.bodyAsText())
+    assertTrue("Directory of plant-based options" in catalogue.bodyAsText())
   }
 }

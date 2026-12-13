@@ -50,20 +50,20 @@ private fun FlowContent.storedData(ui: UiLang, readReceiptEnabled: Boolean, admi
     }
     li {
       +ui.t(
-        de = "Bestätigt ein Betrieb über seinen persönlichen Link vegane Angebote, speichern wir den angegebenen " +
+        de = "Bestätigt ein Betrieb über seinen persönlichen Link pflanzliche Angebote, speichern wir den angegebenen " +
           "Speisekarten-Link, die Notiz, den Prüfstatus und die Zeitpunkte; nichts über die einreichende Person.",
-        en = "When a business confirms vegan options through its personal link, we store the menu link and note it " +
+        en = "When a business confirms plant-based options through its personal link, we store the menu link and note it " +
           "entered, the review status and the times; nothing about the person submitting.",
       )
     }
     li {
       +ui.t(
         de = "Öffentlich gezeigt werden zwei Listen mit Name, Ort und Website von Betrieben: das Verzeichnis der " +
-          "geprüften veganen Angebote (mit Speisekarten-Link) und die Liste der Betriebe, die vor mindestens 30 Tagen " +
+          "geprüften pflanzlichen Angebote (mit Speisekarten-Link) und die Liste der Betriebe, die vor mindestens 30 Tagen " +
           "angeschrieben wurden und keine Rückmeldung gegeben haben. Nie gezeigt werden E-Mail-Adressen und Datumsangaben. " +
           "Betriebe können die Entfernung über das Impressum verlangen.",
         en = "Two lists with the name, city and website of businesses are always public: the directory of reviewed " +
-          "vegan options (with the menu link) and the list of businesses mailed at least 30 days ago that have not " +
+          "plant-based options (with the menu link) and the list of businesses mailed at least 30 days ago that have not " +
           "replied. E-mail addresses and dates are never shown. Businesses can request removal via the legal notice.",
       )
     }

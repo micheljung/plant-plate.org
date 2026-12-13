@@ -433,7 +433,7 @@ class PrivacyLogTest {
         suspend fun upload(confirmed: Boolean, origin: String? = null) = client.submitForm(
           "/upload/$token",
           parameters {
-            if (confirmed) append("vegan_confirmed", "yes")
+            if (confirmed) append("offer_confirmed", "yes")
             append("menu_url", "https://zq8.ch/menu")
             append("note", "Zq8note")
           },

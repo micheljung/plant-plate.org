@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 A Ktor 3 (Kotlin/JVM) web server for plant-plate.org. The site lets visitors search a
 restaurant by name through suggestions only (a picked suggestion is the confirmation); the app looks the address up
 (OSM tag or the restaurant's own website), never shows it, and queues the confirmed one in SQLite and a background worker
-sends that restaurant a templated request to offer a vegan menu. Each address is contacted only
+sends that restaurant a templated request to offer a plant-based menu. Each address is contacted only
 once (unique address, at-most-once sending). Sending is off by default (`SENDING_ENABLED=false`). There is no flag for the lookup: it is
 always on, `LOOKUP_GLOBAL_PER_HOUR=0` pauses it.
 While the visitor types a name, a first-party script asks our server (`POST /suggest`) for
@@ -21,7 +21,7 @@ With Pocket ID OIDC configured, an admin area (`/admin`) discovers restaurants t
 and an admin reviews the candidates before they are queued. DE/EN tips pages live at `/tips/{de,en}`;
 an opt-in first-open pixel exists (`READ_RECEIPT_ENABLED`, off by default).
 A visitor confirm also stores the business (OSM ref, name, city, website). The mail's `{{Upload-URL}}`
-(`PUBLIC_BASE_URL/upload/<token>`, `Upload.kt`) lets that business confirm vegan options with an optional
+(`PUBLIC_BASE_URL/upload/<token>`, `Upload.kt`) lets that business confirm plant-based options (checkbox `offer_confirmed`) with an optional
 menu link or note; an admin approves or rejects it. Two public lists are always on (`Listings.kt`):
 `/catalogue` (approved; the public directory, `{{Verzeichnis-URL}}` = `PUBLIC_BASE_URL/catalogue`) and
 `/no-reaction` (mailed at least 30 days ago, no submission); `/` shows the sent, catalogue and
@@ -100,22 +100,31 @@ reads `AppConfig.fromEnv()` (exits 1 listing all problems), starts embedded Nett
   explicitly, `t(de, en)`, `href()`, switcher targets) and `call.uiLang()`, which resolves per request
   `?lang=de|en`, else `Accept-Language` (q-values, primary subtag, unsupported skipped), else `en`,
   and adds `Vary: Accept-Language` when the header was consulted
-- `plugins/` — `Layout.kt` (`page(title, ui, ...)`: the one shared shell, `<html lang>` from `ui`, a
-  Bootstrap nav with the `plant-plate.org` brand link and the DE | EN switcher, `main.container` and
-  the footer; admin pages pass `navEnd = { adminNav(session, ui) }`), `Routing.kt` (static assets at `/static`), `Templating.kt`
+- `plugins/` — `Layout.kt` (`page(title, ui, ..., admin, wide)`: the one shared shell, `<html lang>` from `ui`, a
+  Bootstrap navbar with the brand `a.vg-brand` (logo `static/img/logo.svg`, "plant-plate", `span.vg-brand-tld` ".org"),
+  on public pages the main nav `ul.vg-mainnav` (How it works `/#how`, Numbers `/#numbers`, Directory `/catalogue`,
+  For businesses `/#businesses`; a list inside the one `<nav>`), the DE | EN switcher, `main.container` (without
+  `.container` when `wide`) and the footer (© line, impressum, privacy); public pages link `bootstrap.min.css`,
+  `app.css` and `fonts.css`; every admin page renders through `adminPage(title, ui, refreshSeconds, navEnd)`, which
+  sets `admin = true` (no `fonts.css`, which the admin CSP would block, no main nav) and passes
+  `navEnd = { adminNav(session, ui) }`), `Routing.kt` (static assets at `/static`), `Templating.kt`
   (kotlinx.html DSL pages: `GET /` landing page with the name-only lookup form (name, hidden `osm`, honeypot), the pick stage `#vg-pick-stage` and the script (both always rendered) and the result pages; no longer holds the shell), `Lookup.kt` (`POST /lookup`, with an `osm` field the resolve of a pick, which queues it at once when `Match.languageHint` is set and otherwise asks only for the mail language (two buttons posting to `/confirm`), whose failures answer 503 "temporarily unavailable" (status page or fragment, the name not echoed); without an `osm` (missing or empty) or with an unparseable one 400 "please pick a suggestion" (`lookup_total{no_pick}` resp. `lookup_resolve_total{invalid}`), nothing searched or stored; `POST /confirm`, which takes the mail `language` and validates it before spending the lookup; `POST /submit` no longer exists; both also answer an HTML fragment for the request header `X-VG-Fragment: 1` through `Fragment.kt` (`respondView`/`respondStatus`): in fragment mode `Sec-Fetch-Site` must be absent or `same-origin`, the response carries `X-VG-Fragment: 1` and `no-store`, and every response adds `Vary: X-VG-Fragment`), `Suggest.kt` (`POST /suggest`: JSON suggestions, `Cache-Control: no-store`, every refusal except 429 (400, 403, 503) answers `{"fallback":true}`; 503 `paused` when `SUGGEST_GLOBAL_PER_HOUR` or `LOOKUP_GLOBAL_PER_HOUR` is 0; 429 is the shared HTML page), `Health.kt` (`/health`), `Legal.kt` (`/impressum`,
   `/privacy` placeholders), `Admin.kt` (`/admin` search form, job and candidate review, approve into the queue; with `READ_RECEIPT_ENABLED` the dashboard shows the opened-mail count, an aggregate only; the pending-submissions card with CSRF approve/reject (409 when not pending); `/admin/listings` with a `?q=` name filter (max 100 chars), name, city, status and recipient domain, and a CSRF delist form per row), `Tips.kt` (`/tips/en` article, `/tips/de` placeholder, the default
   `{{Website-URL}}` target; fixed language, the switcher links to the other tips page), `ReadReceipt.kt` (`/o/<token>.gif` pixel), `Upload.kt` (`GET`/`POST /upload/{token}`: form only for a named, possibly delivered, unused token, else one neutral page; `no-store`, `Referrer-Policy: same-origin`), `Listings.kt` (`/catalogue` and `/no-reaction`, always on, 50 rows per `?page=n`, name, city and website host only, a removal line to `/impressum`), `RateLimiting.kt` (per-IP confirm and upload limits, per-IP and per-network lookup and suggest limits, forwarded headers, error
   pages), `Monitoring.kt` (Micrometer + Prometheus at `/metrics-micrometer`)
 - `src/main/resources/static/` — `css/bootstrap.min.css` (vendored, byte-identical, SHA-384 pinned in
-  `StaticAssetsTest`, exempt from `.editorconfig`), `css/app.css` (green theme set through Bootstrap variables, landing, status, prose and suggestion-list styles)
+  `StaticAssetsTest`, exempt from `.editorconfig`), `css/app.css` (the design tokens `--vg-*` (paper `#F5F3EC`, ink, greens: `#1E6B3E` for buttons, links and small text, `#2F8A52` only for the logo, large text and decoration) mapped onto Bootstrap variables, shell, landing, status, prose and suggestion-list styles),
+  `css/fonts.css` (`@font-face` for the self-hosted variable fonts Inter (text) and Space Grotesk (headings, `.vg-display`, brand), relative `url(../fonts/…)` only; public pages only),
+  `fonts/` (four woff2 files, latin and latin-ext, byte-identical to Google Fonts, SHA-384 pinned in `StaticAssetsTest`, with `LICENSES.txt` (SIL Open Font License) beside them),
+  `img/logo.svg` (the brand mark, no external reference)
   and `js/suggest.js` (the suggestion dropdown and pick stage: vanilla, builds its own nodes with `textContent`, adopts server-rendered fragments via `DOMParser` only from same-origin responses with `Content-Type: text/html` and header `X-VG-Fragment: 1`, never `innerHTML`/`insertAdjacentHTML`/`eval`, no absolute URLs; SHA-384 pin and asset ban in `StaticAssetsTest`;
   its visible strings come from `data-vg-*` attributes rendered with `ui.t`; a failed suggestion request announces `data-vg-msg-unavailable`, a submit without a pick is stopped and announces `data-vg-msg-pick`)
 - `tools/` — `InspectDb.kt` (`inspectDb` task) and `HealthCheck.kt` (Docker `HEALTHCHECK`)
 
 To add a page or endpoint, add a `routing { }` block inside the relevant `configure*`
 function (or create a new plugin module and call it from `Application.kt`). HTML is written
-in Kotlin, not in separate template files: render through `page()` from `plugins/Layout.kt` and style
+in Kotlin, not in separate template files: render through `page()` from `plugins/Layout.kt` (admin pages
+through `adminPage()`, never `page()` directly) and style
 with Bootstrap classes (no inline styles; no scripts except the one first-party `/static/js/suggest.js`
 on the landing form (CSP `script-src 'self'`), never
 in the shell and on no other page; `NoThirdPartyAssetsTest` pins it). The public CSP adds only
@@ -124,10 +133,13 @@ honeypot's inline style would break). The admin CSP has `img-src 'self' data:` s
 Bootstrap's inline `data:` icons (select caret, checkboxes, close button) render there; badges/alerts
 on admin pages only wrap existing text, never add visible strings. Do not reuse a
 Bootstrap class name for app semantics (prefix `vg-`, list it in `StaticAssetsTest`). Shell text
-(nav, footer, head) never contains `/tips/`, `estaurant`, `null`, `@`, `<script`, `url(` or
-`@import`, because tests assert these are absent from whole page bodies (`LandingPageTest`,
+(nav, footer, head) never contains `/tips/`, `estaurant`, `null`, `@`, `<script`, `url(`,
+`@import` or `vegan`, because tests assert these are absent from whole page bodies (`LandingPageTest`,
 `ConfirmTest`, `ConfirmValidationTest`, `DailyCapTest`, `LookupTest`, `LookupValidationTest`); `LayoutTest` checks nav and footer
-(only on the tips pages may the switcher link to `/tips/de|en`).
+(only on the tips pages may the switcher link to `/tips/de|en`), the stylesheet set per page kind (public three, admin
+two) and the brand markup on every page. Public copy never says "vegan" (any case; say "pflanzlich" /
+"plant-based"): `NoVeganOnPublicPagesTest` fetches every public page and state in DE and EN; the admin
+pages and the outreach mail templates are out of its scope, and business names are data, not copy.
 
 UI language: every page is in one language, the request's `call.uiLang()`. Resolve it in the
 handler before `respondHtml` (it may add the `Vary` header) and pass it to `page(title, ui)`. Write

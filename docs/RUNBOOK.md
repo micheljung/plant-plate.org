@@ -88,7 +88,7 @@ default caps and watch the first sends.
 ## Upload page
 
 `{{Upload-URL}}` in each mail is `$PUBLIC_BASE_URL/upload/<token>`. There the business confirms
-that it offers clearly labelled vegan dishes, optionally with a menu link and a short note (no
+that it offers clearly labelled plant-based dishes (checkbox `offer_confirmed`), optionally with a menu link and a short note (no
 files); the submission waits as `pending` for an admin. Only a named recipient (confirmed by a
 visitor) whose mail may have been delivered (`sent`, or `failed` with `post_data`/`interrupted`)
 and that has not submitted yet gets the form; every other link shows one neutral page. One

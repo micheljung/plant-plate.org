@@ -3,7 +3,7 @@
 A web service for the plant-plate.org initiative. Visitors type a restaurant's name and pick it
 from the suggestions; the app looks up its address (never shown) and queues it, and a background
 worker sends that restaurant one
-templated, non-commercial request to offer a vegan menu. Each address is contacted at most once;
+templated, non-commercial request to offer a plant-based menu. Each address is contacted at most once;
 there are no follow-ups.
 
 ## Status
@@ -100,7 +100,7 @@ send per address.
 
 A visitor confirm stores the business with the address (OSM ref, name, city, website; admin-queued
 and older rows have none and are never listed). The mail's `{{Upload-URL}}` opens
-`/upload/<token>`, where the business confirms vegan options (optional menu link or note); an admin
+`/upload/<token>`, where the business confirms plant-based options (optional menu link or note); an admin
 approves or rejects it on `/admin`. Two public lists are always on: `/catalogue` (approved) and
 `/no-reaction` ("No reply received": mailed at least 30 days ago and no submission at all). Both
 show only name, city and website, no address, token or date, and link to `/impressum` for removal

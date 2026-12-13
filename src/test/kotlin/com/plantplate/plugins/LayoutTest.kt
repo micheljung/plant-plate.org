@@ -26,9 +26,10 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * Every page type renders through the shared `page()` shell (`Layout.kt`): the two same-origin
- * stylesheets, the navbar with the brand, the container, the legal footer, the admin nav exactly on
- * the admin pages with a session.
+ * Every page type renders through the shared `page()` shell (`Layout.kt`): the same-origin
+ * stylesheets (public pages three with `fonts.css`, admin pages, through `adminPage`, the first two),
+ * the navbar with the brand mark, the main nav on public pages only, the container, the legal footer,
+ * the admin nav exactly on the admin pages with a session.
  *
  * With `VG_PAGE_DUMP_DIR` set, each body is also written to `<dir>/<page-id>.html` for screenshots.
  */
@@ -49,10 +50,15 @@ class LayoutTest {
 
   private val linkTag = Regex("<link\\b[^>]*>", RegexOption.IGNORE_CASE)
   private val ownStylesheet = Regex("\\bhref=\"(/static/[^\"/][^\"]*)\"")
-  private val brand = Regex("<a\\b[^>]*\\bhref=\"/(\\?lang=(de|en))?\"[^>]*>plant-plate\\.org</a>")
+  private val brand = Regex(
+    "<a\\b[^>]*\\bhref=\"/(\\?lang=(de|en))?\"[^>]*\\bclass=\"[^\"]*\\bvg-brand\\b[^\"]*\"[^>]*>" +
+      "<img\\b(?=[^>]*\\bsrc=\"/static/img/logo\\.svg\\?v=[0-9a-f]{10}\")(?=[^>]*\\balt=\"\")[^>]*>" +
+      "plant-plate<span class=\"vg-brand-tld\">\\.org</span></a>",
+  )
+  private val mainNav = Regex("<ul class=\"vg-mainnav\">(.*?)</ul>", RegexOption.DOT_MATCHES_ALL)
 
-  /** Strings that tests assert are absent from whole pages; the shell must never contain them. */
-  private val neverInShell = listOf("/tips/", "estaurant", "null", "@", "<script", "url(", "@import")
+  /** Strings that tests assert are absent from whole pages; the shell must never contain them (compared in lower case). */
+  private val neverInShell = listOf("/tips/", "estaurant", "null", "@", "<script", "url(", "@import", "vegan")
 
   private enum class Nav { Public, AdminWithNav, AdminWithoutNav }
 
@@ -66,19 +72,31 @@ class LayoutTest {
     val body = response.bodyAsText()
     dump(if (nav == Nav.Public) id else "admin-$id", body)
 
+    val public = nav == Nav.Public
     val links = linkTag.findAll(body).map { it.value }.toList()
-    assertEquals(2, links.size, "$id: $links")
+    assertEquals(if (public) 3 else 2, links.size, "$id: $links")
     val hrefs = links.map { link ->
       assertTrue("rel=\"stylesheet\"" in link, "$id: $link")
       assertFalse("href=\"//" in link || "href=\"http" in link.lowercase(), "$id: $link")
       assertNotNull(ownStylesheet.find(link), "$id: $link").groupValues[1]
     }
-    assertEquals(setOf(StaticAssets.url("css/bootstrap.min.css"), StaticAssets.url("css/app.css")), hrefs.toSet(), id)
+    val stylesheets = listOf("css/bootstrap.min.css", "css/app.css") + if (public) listOf("css/fonts.css") else emptyList()
+    assertEquals(stylesheets.map { StaticAssets.url(it) }.toSet(), hrefs.toSet(), id)
 
     assertTrue("class=\"navbar" in body, id)
     assertTrue("<main class=\"container" in body, id)
     val navSlice = body.substringAfter("<nav").substringBefore("</nav>")
-    assertTrue(brand.containsMatchIn(navSlice), "$id: brand")
+    val brandLink = assertNotNull(brand.find(navSlice), "$id: brand")
+    // The main nav: public pages only, a list inside the one navbar, carrying an explicit language like the brand.
+    assertFalse("<nav" in navSlice, "$id: no nav nested in the navbar")
+    if (public) {
+      val q = brandLink.groupValues[1]
+      val navLinks = Regex("href=\"([^\"]*)\"").findAll(assertNotNull(mainNav.find(navSlice), "$id: main nav").groupValues[1])
+        .map { it.groupValues[1] }.toList()
+      assertEquals(listOf("/$q#how", "/$q#numbers", "/catalogue$q", "/$q#businesses"), navLinks, id)
+    } else {
+      assertFalse("vg-mainnav" in body, "$id: no main nav on admin pages")
+    }
     val footer = body.substringAfter("<footer>", "").substringBefore("</footer>")
     assertTrue(Regex("href=\"/impressum(\\?lang=(de|en))?\"").containsMatchIn(footer) && "href=\"/privacy" in footer, "$id: footer")
     // The language switcher: one link per language, the current one active.
@@ -88,7 +106,7 @@ class LayoutTest {
     // pages, and only there, the switcher links to the other tips page.
     var shell = navSlice.replace(Regex("name=\"csrf\" value=\"[^\"]*\""), "") + footer
     if (id.startsWith("tips-")) shell = shell.replace(Regex("href=\"/tips/(de|en)\""), "")
-    for (text in neverInShell) assertFalse(text in shell, "$id: shell contains $text")
+    for (text in neverInShell) assertFalse(text in shell.lowercase(), "$id: shell contains $text")
 
     val withNav = nav == Nav.AdminWithNav
     assertEquals(withNav, "action=\"/admin/logout\"" in body, "$id: logout form")
@@ -103,6 +121,8 @@ class LayoutTest {
     testApplication {
       install(t)
       check("landing", client.get("/"), HttpStatusCode.OK, Nav.Public)
+      check("landing-de", client.get("/?lang=de"), HttpStatusCode.OK, Nav.Public)
+      check("landing-en", client.get("/?lang=en"), HttpStatusCode.OK, Nav.Public)
       check("lookup-no-pick", lookup(osm = null), HttpStatusCode.BadRequest, Nav.Public)
       check("lookup-invalid", lookup(osm = "x"), HttpStatusCode.BadRequest, Nav.Public)
       check("lookup-forbidden", lookup(osm = "N1", headers = mapOf("Origin" to "https://evil.ch")), HttpStatusCode.Forbidden, Nav.Public)
@@ -130,8 +150,8 @@ class LayoutTest {
       ) { origin?.let { header(HttpHeaders.Origin, it) } }
       check("upload-form", client.get(upload), HttpStatusCode.OK, Nav.Public)
       check("upload-invalid", uploadPost("menu_url" to "javascript:x"), HttpStatusCode.BadRequest, Nav.Public)
-      check("upload-forbidden", uploadPost("vegan_confirmed" to "yes", origin = "null"), HttpStatusCode.Forbidden, Nav.Public)
-      check("upload-thanks", uploadPost("vegan_confirmed" to "yes"), HttpStatusCode.OK, Nav.Public)
+      check("upload-forbidden", uploadPost("offer_confirmed" to "yes", origin = "null"), HttpStatusCode.Forbidden, Nav.Public)
+      check("upload-thanks", uploadPost("offer_confirmed" to "yes"), HttpStatusCode.OK, Nav.Public)
       check("upload-neutral", client.get(upload), HttpStatusCode.OK, Nav.Public)
       // The public lists, each with a row: the submission approved, the second row mailed 30 days ago.
       assertTrue(t.submissions.approve(t.submissions.listPending(1).single().id))

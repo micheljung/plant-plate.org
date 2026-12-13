@@ -68,7 +68,7 @@ class SecurityHeadersTest {
     t.repo.markSent(row.id)
     suspend fun post(vararg headers: Pair<String, String>) = client.submitForm(
       "/upload/${row.upload_token}",
-      parameters { append("vegan_confirmed", "yes") },
+      parameters { append("offer_confirmed", "yes") },
     ) { headers.forEach { (name, value) -> header(name, value) } }
     val responses = listOf(
       client.get("/upload/${row.upload_token}") to HttpStatusCode.OK,

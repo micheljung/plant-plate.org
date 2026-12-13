@@ -237,7 +237,7 @@ class UiLanguageTest {
       install(t)
       val explicit = client.get("/?lang=de").bodyAsText()
       assertTrue("action=\"/lookup?lang=de\"" in explicit)
-      assertTrue("<a href=\"/?lang=de\" class=\"navbar-brand\"" in explicit)
+      assertTrue("<a href=\"/?lang=de\" class=\"navbar-brand vg-brand\"" in explicit)
       assertTrue("href=\"/impressum?lang=de\"" in explicit && "href=\"/privacy?lang=de\"" in explicit)
       assertTrue("Die E-Mail auf Englisch anzeigen" in explicit && "Eine Idee für Ihre Speisekarte" in text(explicit))
 
@@ -252,7 +252,7 @@ class UiLanguageTest {
 
       val header = client.get("/") { header(HttpHeaders.AcceptLanguage, "de") }.bodyAsText()
       assertTrue("<html lang=\"de\">" in header)
-      assertTrue("action=\"/lookup\"" in header && "<a href=\"/\" class=\"navbar-brand\"" in header)
+      assertTrue("action=\"/lookup\"" in header && "<a href=\"/\" class=\"navbar-brand vg-brand\"" in header)
       assertTrue("href=\"/impressum\"" in header && "href=\"/privacy\"" in header)
       t.finds("b@restaurant.ch")
       val headerMatches = lookup(osm = "N1", headers = mapOf(HttpHeaders.AcceptLanguage to "de")).bodyAsText()

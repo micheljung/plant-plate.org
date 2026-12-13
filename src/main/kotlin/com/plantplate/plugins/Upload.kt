@@ -38,7 +38,7 @@ private val UploadHeaders = createRouteScopedPlugin("UploadHeaders") {
 
 /**
  * The page behind a mail's `{{Upload-URL}}` (`/upload/<token>`): the business confirms that it
- * offers clearly labelled vegan options, optionally with a menu URL (rule W) and a short note; an
+ * offers clearly labelled plant-based options, optionally with a menu URL (rule W) and a short note; an
  * admin then approves or rejects the submission. Only a named recipient whose mail may have been
  * delivered and that has not submitted yet gets the form ([SubmissionRepository.findUploadable]);
  * every other token (malformed, unknown, nameless, not sent, used) gets one neutral page. `GET`
@@ -91,7 +91,7 @@ fun Application.configureUpload(config: AppConfig, submissions: SubmissionReposi
           }
           // 4. The fields: on any error the form again, the entered values kept.
           val form = UploadForm(
-            confirmed = !params["vegan_confirmed"].isNullOrEmpty(),
+            confirmed = !params["offer_confirmed"].isNullOrEmpty(),
             menuUrl = params["menu_url"]?.trim().orEmpty(),
             note = cleanNote(params["note"]),
           )
@@ -128,14 +128,14 @@ private fun cleanNote(raw: String?): String =
   raw.orEmpty().replace("\r\n", "\n").filter { it == '\n' || !it.isISOControl() }.trim()
 
 private fun HTML.uploadFormPage(ui: UiLang, token: String, name: String, form: UploadForm) =
-  page(ui.t(de = "Vegane Angebote bestätigen", en = "Confirm vegan options"), ui) {
+  page(ui.t(de = "Pflanzliche Angebote bestätigen", en = "Confirm plant-based options"), ui) {
     section(classes = "vg-narrow") {
       h1(classes = "h3 mb-3") { +name }
       p(classes = "text-body-secondary") {
         +ui.t(
-          de = "Bietet Ihr Betrieb klar gekennzeichnete vegane Gerichte an? Dann können Sie das hier bestätigen. " +
+          de = "Bietet Ihr Betrieb klar gekennzeichnete pflanzliche Gerichte an? Dann können Sie das hier bestätigen. " +
             "Nach unserer Prüfung erscheint Ihr Betrieb im öffentlichen Verzeichnis.",
-          en = "Does your business offer clearly labelled vegan dishes? Then you can confirm it here. " +
+          en = "Does your business offer clearly labelled plant-based dishes? Then you can confirm it here. " +
             "Once we have reviewed it, your business will appear in the public directory.",
         )
       }
@@ -152,17 +152,17 @@ private fun HTML.uploadFormPage(ui: UiLang, token: String, name: String, form: U
           }
         }
         div(classes = "form-check mb-3") {
-          checkBoxInput(name = "vegan_confirmed", classes = "form-check-input") {
-            id = "vegan_confirmed"
+          checkBoxInput(name = "offer_confirmed", classes = "form-check-input") {
+            id = "offer_confirmed"
             value = "yes"
             required = true
             checked = form.confirmed
           }
           label(classes = "form-check-label") {
-            htmlFor = "vegan_confirmed"
+            htmlFor = "offer_confirmed"
             +ui.t(
-              de = "Wir bieten klar gekennzeichnete vegane Gerichte an.",
-              en = "We offer clearly labelled vegan dishes.",
+              de = "Wir bieten klar gekennzeichnete pflanzliche Gerichte an.",
+              en = "We offer clearly labelled plant-based dishes.",
             )
           }
         }

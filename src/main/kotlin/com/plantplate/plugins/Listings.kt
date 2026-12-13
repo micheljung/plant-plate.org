@@ -48,14 +48,14 @@ fun Application.configureListings(repo: RecipientRepository) {
 private fun pageOf(raw: String?): Int = raw?.toIntOrNull()?.takeIf { it in 0..MAX_PAGE } ?: 0
 
 private fun HTML.cataloguePage(ui: UiLang, page: Int, rows: List<Listing>, total: Long) {
-  val title = ui.t(de = "Verzeichnis veganer Angebote", en = "Directory of vegan options")
+  val title = ui.t(de = "Verzeichnis pflanzlicher Angebote", en = "Directory of plant-based options")
   page(title, ui) {
     section(classes = "vg-narrow") {
       h1(classes = "h3 mb-3") { +title }
       p(classes = "text-body-secondary") {
         +ui.t(
-          de = "Diese Betriebe haben bestätigt, dass sie klar gekennzeichnete vegane Gerichte anbieten.",
-          en = "These businesses have confirmed that they offer clearly labelled vegan dishes.",
+          de = "Diese Betriebe haben bestätigt, dass sie klar gekennzeichnete pflanzliche Gerichte anbieten.",
+          en = "These businesses have confirmed that they offer clearly labelled plant-based dishes.",
         )
       }
       listing(ui, rows, withMenu = true)
