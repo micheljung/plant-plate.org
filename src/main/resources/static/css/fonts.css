@@ -42,6 +42,6 @@ body {
   font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
 
-h1, h2, h3, .h1, .h2, .h3, .vg-display, .vg-brand {
+h1, h2, h3, .h1, .h2, .h3, .vg-display, .vg-brand, .vg-stat-value, .vg-step-num {
   font-family: "Space Grotesk", "Inter", system-ui, sans-serif;
 }

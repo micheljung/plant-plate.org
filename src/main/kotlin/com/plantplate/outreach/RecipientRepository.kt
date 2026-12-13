@@ -26,8 +26,18 @@ class Business(val osmRef: String, val name: String, val city: String?, val webs
   override fun toString(): String = "Business"
 }
 
-/** The three landing-page counts; [catalogue] and [noReaction] equal the row totals of their lists. */
-data class LandingCounts(val sent: Long, val catalogue: Long, val noReaction: Long)
+/**
+ * The landing-page counts; [catalogue] and [noReaction] equal the row totals of their lists.
+ *
+ * The bar splits [sent] (`status='sent'`) into three disjoint parts: [replied] (approved submission,
+ * named, not delisted), [noReaction] (mailed 30+ days ago, named, not delisted, no submission) and
+ * [open], every other sent row (younger than 30 days, a pending or rejected submission, delisted, or
+ * unnamed admin-queued and legacy rows of any age). [catalogue] can exceed [replied]: an approved
+ * upload on a `failed post_data` row is listed but was never `sent`.
+ */
+data class LandingCounts(val sent: Long, val catalogue: Long, val noReaction: Long, val replied: Long) {
+  val open: Long get() = sent - replied - noReaction
+}
 
 /** One row of a public list: business fields only ([menuUrl] in the catalogue only). [toString] holds no field. */
 data class Listing(val name: String, val city: String?, val website: String?, val menuUrl: String? = null) {
@@ -145,9 +155,9 @@ class RecipientRepository(
     return io { queries.markOpened(now = clock.millis(), token = token).value == 1L }
   }
 
-  /** Sent, catalogue and non-responder counts in one statement. */
+  /** Sent, catalogue, non-responder and replied counts in one statement. */
   suspend fun landingCounts(): LandingCounts = io {
-    queries.landingCounts(noReactionCutoff()).executeAsOne().let { LandingCounts(it.sent, it.catalogue, it.noReaction) }
+    queries.landingCounts(noReactionCutoff()).executeAsOne().let { LandingCounts(it.sent, it.catalogue, it.noReaction, it.replied) }
   }
 
   /** Page [page] (0-based, [PAGE_SIZE] rows) of the public catalogue, by name. */

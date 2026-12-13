@@ -84,7 +84,12 @@ class LayoutTest {
     assertEquals(stylesheets.map { StaticAssets.url(it) }.toSet(), hrefs.toSet(), id)
 
     assertTrue("class=\"navbar" in body, id)
-    assertTrue("<main class=\"container" in body, id)
+    // The landing page is wide: its sections bring their own containers.
+    if (id.startsWith("landing")) {
+      assertTrue("<main class=\"pb-5\"" in body, id)
+    } else {
+      assertTrue("<main class=\"container" in body, id)
+    }
     val navSlice = body.substringAfter("<nav").substringBefore("</nav>")
     val brandLink = assertNotNull(brand.find(navSlice), "$id: brand")
     // The main nav: public pages only, a list inside the one navbar, carrying an explicit language like the brand.

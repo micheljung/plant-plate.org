@@ -96,42 +96,152 @@ internal fun FlowContent.honeypot(ui: UiLang) {
 }
 
 /**
+ * The landing page, full width ([page] with `wide`), each section bringing its own container, in this
+ * order: the hero `#vg-hero` (headline, the lookup form, the pick stage), the three steps `#how`, the
+ * dark numbers band `#numbers` (three tiles and the bar), the vision `#vg-vision`, the invitation text
+ * `#vg-invitation` and the business band `#businesses`. The main nav links `#how`, `#numbers` and
+ * `#businesses`.
+ *
  * The form posts a picked suggestion's OSM ref (`osm`, set by `suggest.js`) to `/lookup` (with `?lang=`
  * when chosen explicitly, so the result pages stay in that language); the name field only feeds the
  * suggestions. Without a pick the server answers "please pick a suggestion", so the search needs the
- * script. The mail language is asked on the pick result, not here. The mail preview shows the UI
- * language's template; the other one is folded into a `<details>` block. The hero shows the three
- * [counts]; the catalogue and no-reaction counts link to their lists. The pick stage
- * (`#vg-pick-stage`, hidden) follows the form: `suggest.js` posts a pick there and shows the progress,
- * then the server's fragment, in place; it aborts after [lookupTimeout] plus 5 s.
+ * script. The mail language is asked on the pick result, not here. The pick stage (`#vg-pick-stage`,
+ * hidden) follows the form: `suggest.js` posts a pick there and shows the progress, then the server's
+ * fragment, in place; it aborts after [lookupTimeout] plus 5 s.
+ *
+ * The numbers band shows the three [counts] (the catalogue and no-reaction tiles link to their lists)
+ * and a bar that splits the sent count into replied, open and no reaction ([barPercents]); the bar is
+ * decoration (`aria-hidden`), its legend carries the counts. The mail preview shows the UI language's
+ * template; the other one is folded into a `<details>` block.
  */
 internal fun HTML.landingPage(
   ui: UiLang,
   counts: LandingCounts,
   lookupTimeout: Duration,
-) = page("plant-plate.org", ui) {
-  section(classes = "vg-hero vg-narrow") {
-    h1 { +ui.t(de = "Jedes Restaurant mit klar gekennzeichneten pflanzlichen Optionen", en = "Every restaurant with clearly labeled plant-based options") }
-    p(classes = "lead text-body-secondary mt-3") {
-      +ui.t(
-        de = "Das ist unsere Vision, und wir bauen sie Restaurant für Restaurant auf. Kennst du eins, das mitmachen sollte? Nenn uns den Namen, wir laden es herzlich ein.",
-        en = "That's our vision, and we're building it one restaurant at a time. Know one that should join in? Tell us its name and we'll send a warm invitation.",
-      )
-    }
-    // Three stat tiles: the value large, the label below; the list counts link to their lists.
-    div(classes = "vg-stats") {
-      stat(ui, "sent-count", counts.sent, href = null,
-        one = ui.t(de = "Restaurant eingeladen", en = "restaurant invited"),
-        many = ui.t(de = "Restaurants eingeladen", en = "restaurants invited"))
-      stat(ui, "catalogue-count", counts.catalogue, href = "/catalogue",
-        one = ui.t(de = "Betrieb im Verzeichnis", en = "business in the directory"),
-        many = ui.t(de = "Betriebe im Verzeichnis", en = "businesses in the directory"))
-      stat(ui, "no-reaction-count", counts.noReaction, href = "/no-reaction",
-        one = ui.t(de = "Betrieb noch ohne Rückmeldung", en = "business yet to reply"),
-        many = ui.t(de = "Betriebe noch ohne Rückmeldung", en = "businesses yet to reply"))
+) = page("plant-plate.org", ui, wide = true) {
+  section(classes = "vg-hero") {
+    id = "vg-hero"
+    div(classes = "container") {
+      p(classes = "vg-eyebrow") { +ui.t(de = "Einladungen für pflanzliche Menüs", en = "Invitations for plant-based menus") }
+      h1 {
+        +ui.t(de = "Wo gibt's pflanzlich – ", en = "Where's the plant-based food – ")
+        span(classes = "vg-accent") { +ui.t(de = "klar gekennzeichnet?", en = "clearly labelled?") }
+      }
+      p(classes = "vg-lead") {
+        +ui.t(
+          de = "Kennst du ein Restaurant, das pflanzliche Gerichte anbieten und klar kennzeichnen sollte? Wähl es aus, wir laden es mit einer einzigen freundlichen E-Mail ein.",
+          en = "Know a restaurant that should offer and clearly label plant-based dishes? Pick it and we'll invite it with one friendly e-mail.",
+        )
+      }
+      lookupForm(ui)
+      pickStage(ui, lookupTimeout)
     }
   }
-  form(action = ui.href("/lookup"), method = FormMethod.post, encType = FormEncType.applicationXWwwFormUrlEncoded, classes = "vg-form vg-narrow card card-body p-4 mb-5") {
+  section(classes = "vg-how") {
+    id = "how"
+    div(classes = "container") {
+      p(classes = "vg-eyebrow") { +ui.t(de = "So funktioniert's", en = "How it works") }
+      h2 { +ui.t(de = "Drei Schritte von «weiss nicht» zu «steht im Verzeichnis».", en = "Three steps from “don't know” to “listed in the directory”.") }
+      ol(classes = "vg-steps") {
+        role = "list"
+        for ((index, step) in listOf(
+          ui.t(de = "Suchen", en = "Search") to ui.t(
+            de = "Tippe den Namen und wähle den Betrieb aus den Vorschlägen.",
+            en = "Type the name and pick the place from the suggestions.",
+          ),
+          ui.t(de = "Einladen", en = "Invite") to ui.t(
+            de = "Wir finden die Kontaktadresse, ohne sie anzuzeigen, und schreiben genau einmal.",
+            en = "We find the contact address without showing it and write exactly once.",
+          ),
+          ui.t(de = "Der Betrieb antwortet", en = "The business replies") to ui.t(
+            de = "Über den Link in der E-Mail bestätigt er sein Angebot; nach unserer Prüfung erscheint er im Verzeichnis.",
+            en = "Through the link in the e-mail it confirms its offer; once we've checked it, it appears in the directory.",
+          ),
+        ).withIndex()) {
+          li(classes = "vg-step") {
+            div(classes = "vg-step-num") {
+              attributes["aria-hidden"] = "true"
+              +(index + 1).toString()
+            }
+            h3 { +step.first }
+            p { +step.second }
+          }
+        }
+      }
+    }
+  }
+  numbersBand(ui, counts)
+  section(classes = "vg-vision") {
+    id = "vg-vision"
+    div(classes = "container") {
+      div(classes = "vg-vision-card") {
+        h2 { +ui.t(de = "Pflanzlich essen, ganz selbstverständlich", en = "Plant-based, made easy") }
+        p(classes = "vg-lead") {
+          +ui.t(
+            de = "Wir stellen uns eine Welt vor, in der jedes Restaurant pflanzliche Optionen anbietet und klar kennzeichnet. Auf jeder Karte findest du etwas Passendes, ohne Suchen und ohne Nachfragen.",
+            en = "We picture a world where every restaurant offers plant-based options and labels them clearly. You'd find something great on every menu, with no digging and no asking.",
+          )
+        }
+        ul(classes = "vg-points") {
+          for ((head, text) in listOf(
+            ui.t(de = "Für Gäste", en = "For guests") to ui.t(de = "Du siehst sofort, was pflanzlich ist.", en = "See at a glance what's plant-based."),
+            ui.t(de = "Für Restaurants", en = "For restaurants") to ui.t(de = "Neue Gäste und zufriedene Stammgäste.", en = "New guests and happy regulars."),
+            ui.t(de = "Für uns alle", en = "For all of us") to ui.t(de = "Genuss, der Klima und Umwelt schont.", en = "Great food that's kinder to the planet."),
+          )) {
+            li {
+              strong { +head }
+              +text
+            }
+          }
+        }
+        a(href = ui.href("/catalogue"), classes = "btn btn-outline-primary") { +ui.t(de = "Zum Verzeichnis", en = "Browse the directory") }
+      }
+    }
+  }
+  section(classes = "vg-invitation") {
+    id = "vg-invitation"
+    div(classes = "container") {
+      h2 { +ui.t(de = "Unsere Einladung im Wortlaut", en = "Our invitation, word for word") }
+      val (shown, other) = when (ui.lang) {
+        Lang.DE -> GermanTemplate to EnglishTemplate
+        Lang.EN -> EnglishTemplate to GermanTemplate
+      }
+      div(classes = "vg-narrow") {
+        preview(shown, ui.lang)
+        details(classes = "mt-3") {
+          summary { +ui.t(de = "Die E-Mail auf Englisch anzeigen", en = "Show the e-mail in German") }
+          div(classes = "mt-3") { preview(other, ui.lang) }
+        }
+      }
+    }
+  }
+  section(classes = "vg-businesses") {
+    id = "businesses"
+    div(classes = "container") {
+      div(classes = "vg-business-card") {
+        div(classes = "vg-business-text") {
+          p(classes = "vg-eyebrow") { +ui.t(de = "Für Betriebe", en = "For businesses") }
+          h2 { +ui.t(de = "Sie haben unsere Einladung erhalten?", en = "Received our invitation?") }
+          p {
+            +ui.t(
+              de = "Über den persönlichen Link in der E-Mail bestätigen Sie Ihr pflanzliches Angebot, auf Wunsch mit Link zur Speisekarte. Nach unserer Prüfung erscheinen Sie im Verzeichnis. Ohne Anmeldung, ohne Konto.",
+              en = "Use the personal link in the e-mail to confirm your plant-based offer, optionally with a link to your menu. Once we've checked it, you appear in the directory. No sign-up, no account.",
+            )
+          }
+        }
+        div(classes = "vg-business-links") {
+          a(href = ui.href("/catalogue"), classes = "vg-pill vg-pill-dark") { +ui.t(de = "Zum Verzeichnis", en = "Browse the directory") }
+          a(href = ui.href("/impressum"), classes = "vg-pill vg-pill-light") { +ui.t(de = "Kontakt", en = "Contact") }
+        }
+      }
+    }
+  }
+  script(src = StaticAssets.url("js/suggest.js")) { defer = true }
+}
+
+/** The lookup form card: the name field with its suggestion list, the hidden pick, the honeypot. */
+private fun FlowContent.lookupForm(ui: UiLang) {
+  form(action = ui.href("/lookup"), method = FormMethod.post, encType = FormEncType.applicationXWwwFormUrlEncoded, classes = "vg-form vg-narrow card card-body p-4") {
     // Read by static/js/suggest.js: the endpoint and every visible string of the dropdown.
     attributes["data-vg-suggest"] = ui.href("/suggest")
     attributes["data-vg-msg-results"] = ui.t(de = "{n} Vorschläge, Auswahl mit den Pfeiltasten", en = "{n} suggestions, use the arrow keys to choose")
@@ -178,61 +288,85 @@ internal fun HTML.landingPage(
       +ui.t(de = "Ein freundlicher Anstoß: höchstens eine einzige E-Mail pro Restaurant.", en = "One friendly nudge: at most one e-mail per restaurant.")
     }
   }
-  pickStage(ui, lookupTimeout)
-  h2(classes = "h4 text-center mb-3") { +ui.t(de = "So einfach geht's", en = "How it works") }
-  ol(classes = "vg-steps mb-5") {
-    role = "list"
-    for ((head, text) in listOf(
-      ui.t(de = "Restaurant nennen", en = "Name it") to ui.t(de = "Namen eintippen und den Betrieb auswählen.", en = "Type the name and pick the place."),
-      ui.t(de = "Wir übernehmen", en = "We take it from here") to ui.t(de = "Wir finden den Kontakt, ohne ihn anzuzeigen.", en = "We find the contact without showing it."),
-      ui.t(de = "Einladung geht raus", en = "The invitation goes out") to ui.t(de = "Eine freundliche E-Mail, ein einziges Mal.", en = "One friendly e-mail, just once."),
-    )) {
-      li {
-        strong { +head }
-        +text
+}
+
+/** The dark numbers band: the three tiles, then the bar and its legend (the counts as text). */
+private fun FlowContent.numbersBand(ui: UiLang, counts: LandingCounts) {
+  section(classes = "vg-numbers") {
+    id = "numbers"
+    div(classes = "container") {
+      div(classes = "vg-numbers-head") {
+        h2 { +ui.t(de = "Gemeinsam machen wir pflanzliche Gerichte sichtbar.", en = "Together we make plant-based dishes visible.") }
+        p(classes = "vg-numbers-note") { +ui.t(de = "Live-Zähler", en = "Live counts") }
       }
-    }
-  }
-  section(classes = "vg-vision vg-narrow mb-5") {
-    h2(classes = "h3") { +ui.t(de = "Pflanzlich essen, ganz selbstverständlich", en = "Plant-based, made easy") }
-    p(classes = "lead") {
-      +ui.t(
-        de = "Wir stellen uns eine Welt vor, in der jedes Restaurant pflanzliche Optionen anbietet und klar kennzeichnet. Auf jeder Karte findest du etwas Passendes, ohne Suchen und ohne Nachfragen.",
-        en = "We picture a world where every restaurant offers plant-based options and labels them clearly. You'd find something great on every menu, with no digging and no asking.",
+      // Three stat tiles: the value large, the label below; the list counts link to their lists.
+      div(classes = "vg-stats") {
+        stat(ui, "sent-count", counts.sent, href = null,
+          one = ui.t(de = "Restaurant eingeladen", en = "restaurant invited"),
+          many = ui.t(de = "Restaurants eingeladen", en = "restaurants invited"))
+        stat(ui, "catalogue-count", counts.catalogue, href = "/catalogue",
+          one = ui.t(de = "Betrieb im Verzeichnis", en = "business in the directory"),
+          many = ui.t(de = "Betriebe im Verzeichnis", en = "businesses in the directory"))
+        stat(ui, "no-reaction-count", counts.noReaction, href = "/no-reaction",
+          one = ui.t(de = "Betrieb noch ohne Rückmeldung", en = "business yet to reply"),
+          many = ui.t(de = "Betriebe noch ohne Rückmeldung", en = "businesses yet to reply"))
+      }
+      val segments = listOf(
+        Triple("vg-bar-replied", counts.replied, ui.t(de = "im Verzeichnis", en = "in the directory")),
+        Triple("vg-bar-open", counts.open, ui.t(de = "noch offen", en = "still open")),
+        Triple("vg-bar-none", counts.noReaction, ui.t(de = "keine Reaktion (30+ Tage)", en = "no reaction (30+ days)")),
       )
-    }
-    ul(classes = "vg-points") {
-      for ((head, text) in listOf(
-        ui.t(de = "Für Gäste", en = "For guests") to ui.t(de = "Du siehst sofort, was pflanzlich ist.", en = "See at a glance what's plant-based."),
-        ui.t(de = "Für Restaurants", en = "For restaurants") to ui.t(de = "Neue Gäste und zufriedene Stammgäste.", en = "New guests and happy regulars."),
-        ui.t(de = "Für uns alle", en = "For all of us") to ui.t(de = "Genuss, der Klima und Umwelt schont.", en = "Great food that's kinder to the planet."),
-      )) {
-        li {
-          strong { +head }
-          +text
+      val percents = barPercents(counts.replied, counts.open, counts.noReaction)
+      div(classes = "vg-bar-block") {
+        p(classes = "vg-bar-label") { +ui.t(de = "Was aus den Einladungen wurde", en = "What became of the invitations") }
+        div(classes = "vg-bar") {
+          attributes["aria-hidden"] = "true"
+          for ((segment, percent) in segments.zip(percents)) {
+            if (segment.second > 0) span(classes = "vg-bar-seg ${segment.first} vg-pct-$percent") {}
+          }
+        }
+        ul(classes = "vg-bar-legend") {
+          for ((css, count, label) in segments) {
+            li {
+              span(classes = "vg-bar-dot $css") { attributes["aria-hidden"] = "true" }
+              b { +count.toString() }
+              +" $label"
+            }
+          }
         }
       }
     }
-    a(href = ui.href("/catalogue"), classes = "btn btn-outline-primary") { +ui.t(de = "Zum Verzeichnis", en = "Browse the directory") }
   }
-  h2(classes = "h4 text-center mb-3") { +ui.t(de = "Unsere Einladung im Wortlaut", en = "Our invitation, word for word") }
-  val (shown, other) = when (ui.lang) {
-    Lang.DE -> GermanTemplate to EnglishTemplate
-    Lang.EN -> EnglishTemplate to GermanTemplate
+}
+
+/**
+ * The bar's whole percentages for [replied], [open] and [noReaction], summing to 100 by the largest
+ * remainder (ties to the earlier segment). A non-zero count gets at least 1, taken from the largest
+ * segment; all zero gives all 0 (an empty track).
+ */
+internal fun barPercents(replied: Long, open: Long, noReaction: Long): List<Int> {
+  val counts = listOf(replied, open, noReaction)
+  val total = counts.sum()
+  if (total <= 0) return listOf(0, 0, 0)
+  val percents = counts.map { (it * 100 / total).toInt() }.toMutableList()
+  var left = 100 - percents.sum()
+  for (i in counts.indices.sortedByDescending { counts[it] * 100 % total }) {
+    if (left == 0) break
+    percents[i]++
+    left--
   }
-  div(classes = "vg-narrow") {
-    preview(shown, ui.lang)
-    details(classes = "mt-3") {
-      summary { +ui.t(de = "Die E-Mail auf Englisch anzeigen", en = "Show the e-mail in German") }
-      div(classes = "mt-3") { preview(other, ui.lang) }
+  for (i in counts.indices) {
+    if (counts[i] > 0 && percents[i] == 0) {
+      percents[percents.indices.maxBy { percents[it] }]--
+      percents[i] = 1
     }
   }
-  script(src = StaticAssets.url("js/suggest.js")) { defer = true }
+  return percents
 }
 
 /** Where `suggest.js` shows a pick in place: the progress while it is looked up, then the server's fragment. */
 private fun FlowContent.pickStage(ui: UiLang, lookupTimeout: Duration) {
-  div(classes = "vg-pick-stage vg-narrow mb-5") {
+  div(classes = "vg-pick-stage vg-narrow") {
     id = "vg-pick-stage"
     hidden = true
     attributes["tabindex"] = "-1"

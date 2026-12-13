@@ -244,4 +244,97 @@ class LandingPageTest {
       assertEquals(en.getValue(id).first, rows.toLong(), path)
     }
   }
+
+  /** AC 1: the sections in the agreed order, each id once; the main nav anchors land on them. */
+  @Test
+  fun sectionsComeInTheAgreedOrder() = testApplication {
+    install(t)
+    val ids = listOf("vg-hero", "how", "numbers", "vg-vision", "vg-invitation", "businesses")
+    for (path in listOf("/", "/?lang=en", "/?lang=de")) {
+      val body = client.get(path).bodyAsText()
+      val positions = ids.map { id ->
+        assertEquals(1, Regex("\\sid=\"${Regex.escape(id)}\"").findAll(body).count(), "$path: $id")
+        body.indexOf("id=\"$id\"")
+      }
+      assertEquals(positions.sorted(), positions, "$path: order of $ids")
+      assertTrue(body.indexOf("id=\"vg-pick-stage\"") in positions[0]..positions[1], "$path: the pick stage is in the hero")
+      for (anchor in listOf("how", "numbers", "businesses")) assertTrue("#$anchor\"" in body, "$path: nav anchor $anchor")
+    }
+  }
+
+  /** The business band links only to existing pages and offers no login. */
+  @Test
+  fun businessBandLinksOnlyTheDirectoryAndTheImprint() = testApplication {
+    install(t)
+    for ((path, q) in listOf("/" to "", "/?lang=de" to "?lang=de", "/?lang=en" to "?lang=en")) {
+      val band = client.get(path).bodyAsText().substringAfter("id=\"businesses\"").substringBefore("</section>")
+      val hrefs = Regex("href=\"([^\"]*)\"").findAll(band).map { it.groupValues[1] }.toList()
+      assertEquals(listOf("/catalogue$q", "/impressum$q"), hrefs, path)
+      assertFalse("login" in band.lowercase() || "<form" in band, "$path: $band")
+    }
+  }
+
+  @Test
+  fun noInlineStyleButTheHoneypots() = testApplication {
+    install(t)
+    for (path in listOf("/?lang=en", "/?lang=de")) {
+      val body = client.get(path).bodyAsText()
+      val styles = Regex("<[^>]*\\sstyle=").findAll(body).map { it.value }.toList()
+      assertEquals(1, styles.size, "$path: $styles")
+      assertTrue(styles.single().startsWith("<div class=\"hp\""), styles.single())
+    }
+  }
+
+  /** AC 8: the bar's segments and the legend's counts; the segments add up to the sent tile. */
+  @Test
+  fun barSplitsTheSentCount() = testApplication {
+    install(t)
+    val empty = client.get("/").bodyAsText()
+    assertTrue(Regex("<div class=\"vg-bar\" aria-hidden=\"true\">\\s*</div>").containsMatchIn(empty), "no segment without sent rows")
+    assertEquals(listOf(0L, 0L, 0L), legend(empty).map { it.first })
+
+    val approved = t.sentBusiness("a@zq8-approved.ch", "Approved")
+    assertTrue(t.submissions.submit(approved.upload_token, null, null))
+    assertTrue(t.submissions.approve(t.submissions.listPending(1).single().id))
+    t.sentBusiness("b@zq8-silent.ch", "Silent")
+    t.sentBusiness("c@zq8-legacy.ch", name = null)
+    t.clock.advance(Duration.ofDays(30))
+    t.sentBusiness("d@zq8-young.ch", "Young")
+
+    val en = client.get("/").bodyAsText()
+    assertEquals(
+      listOf(1L to "in the directory", 2L to "still open", 1L to "no reaction (30+ days)"),
+      legend(en),
+    )
+    val sent = assertNotNull(Regex("id=\"sent-count\">(\\d+)<").find(en)).groupValues[1].toLong()
+    assertEquals(sent, legend(en).sumOf { it.first })
+    val segments = Regex("<span class=\"vg-bar-seg (vg-bar-[a-z]+) vg-pct-(\\d+)\"></span>").findAll(en)
+      .map { it.groupValues[1] to it.groupValues[2].toInt() }.toList()
+    assertEquals(listOf("vg-bar-replied" to 25, "vg-bar-open" to 50, "vg-bar-none" to 25), segments)
+    val de = client.get("/?lang=de").bodyAsText()
+    assertEquals(listOf(1L to "im Verzeichnis", 2L to "noch offen", 1L to "keine Reaktion (30+ Tage)"), legend(de))
+  }
+
+  /** The legend of [body]: each count and its label. */
+  private fun legend(body: String): List<Pair<Long, String>> {
+    val list = assertNotNull(Regex("<ul class=\"vg-bar-legend\">(.*?)</ul>", RegexOption.DOT_MATCHES_ALL).find(body)).groupValues[1]
+    return Regex("<li>\\s*<span class=\"vg-bar-dot [a-z-]+\" aria-hidden=\"true\"></span>\\s*<b>(\\d+)</b>\\s*([^<]*?)\\s*</li>").findAll(list)
+      .map { it.groupValues[1].toLong() to it.groupValues[2] }.toList()
+  }
+
+  /** The script's messages and the band's labels never carry strings other tests ban from page bodies. */
+  @Test
+  fun landingTextsAvoidTheBannedSubstrings() = testApplication {
+    install(t)
+    for (path in listOf("/?lang=en", "/?lang=de")) {
+      val body = client.get(path).bodyAsText()
+      val texts = Regex("\\sdata-vg-msg-[a-z]+=\"([^\"]*)\"").findAll(body).map { it.groupValues[1] }.toList() +
+        legend(body).map { it.second } +
+        counters(body).values.filter { it.third != null }.map { it.second }
+      assertTrue(texts.size >= 10, "$path: $texts")
+      for (text in texts) {
+        for (forbidden in listOf("estaurant", "@", "null", "/tips/")) assertFalse(forbidden in text, "$path: $forbidden in $text")
+      }
+    }
+  }
 }
