@@ -121,6 +121,18 @@ never listed, and their upload link shows the neutral page.
 - Both lists are always on (no flag), 50 rows per `?page=n`, sorted by name, without any address,
   token or date, and carry a removal-request line linking `/impressum`. `/` shows three counts: sent
   (all `sent` rows), catalogue and no-reaction (the list totals).
+- **The bar** in the numbers band on `/` splits the sent count into three disjoint segments (one
+  `landingCounts` statement, counts only):
+  - *im Verzeichnis / in the directory* (`replied`): `status='sent'`, approved submission, named, not
+    delisted;
+  - *keine Reaktion (30+ Tage) / no reaction (30+ days)*: the rows of `/no-reaction` (`status='sent'`,
+    mailed at least 30 days ago, named, not delisted, no submission);
+  - *noch offen / still open* (`open`): every other `sent` row, i.e. mailed less than 30 days ago, a
+    pending or rejected submission, delisted, or unnamed admin-queued and legacy rows of any age.
+
+  `replied + open + no reaction = sent`. The catalogue tile can exceed `replied`: an approved upload on
+  a `failed` `post_data` row is listed but was never `sent`. Widths are whole percent by largest
+  remainder; a non-zero segment is at least 1 %.
 - **Review**: `/admin` lists pending submissions (name, city, website, menu URL, note, sent date) with
   Approve and Reject. Without OIDC nothing can be approved, so the catalogue stays empty.
 - **Delisting**: `/admin/listings` shows named, not delisted businesses (name, city, status, recipient

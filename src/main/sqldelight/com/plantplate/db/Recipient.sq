@@ -114,8 +114,9 @@ markOpened:
 UPDATE recipient SET opened_at = :now
 WHERE pixel_token = :token AND opened_at IS NULL;
 
--- Landing page: sent mails, catalogue entries and non-responders in one statement. The last two
--- equal the row totals of listCatalogue and listNoReaction.
+-- Landing page: sent mails, catalogue entries, non-responders and replied rows in one statement.
+-- catalogue and noReaction equal the row totals of listCatalogue and listNoReaction; replied is the
+-- part of the catalogue that is also sent (a failed post_data row can be approved, too).
 landingCounts:
 SELECT
   (SELECT count(*) FROM recipient WHERE status = 'sent') AS sent,
@@ -124,7 +125,10 @@ SELECT
   (SELECT count(*) FROM recipient r
     WHERE r.business_name IS NOT NULL AND r.delisted_at IS NULL
       AND r.status = 'sent' AND r.sent_at <= :cutoff
-      AND NOT EXISTS (SELECT 1 FROM submission s WHERE s.recipient_id = r.id)) AS noReaction;
+      AND NOT EXISTS (SELECT 1 FROM submission s WHERE s.recipient_id = r.id)) AS noReaction,
+  (SELECT count(*) FROM recipient r JOIN submission s ON s.recipient_id = r.id
+    WHERE r.status = 'sent' AND s.status = 'approved' AND r.business_name IS NOT NULL
+      AND r.delisted_at IS NULL) AS replied;
 
 -- Public catalogue: approved, named, not delisted. Business fields and the submitted menu URL only.
 listCatalogue:

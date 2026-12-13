@@ -398,40 +398,58 @@ class RecipientRepositoryTest {
     assertEquals(listOf(null, null, null, null, null), listOf(row.osm_ref, row.business_name, row.business_city, row.business_website, row.delisted_at))
   }
 
+  /**
+   * The bar segments split the sent rows: replied (approved, named, not delisted), no reaction (the
+   * no-reaction list) and open (every other sent row). An approved `failed post_data` row is in the
+   * catalogue but in no segment; a queued row counts nowhere.
+   */
   @Test
   fun landingCountsAndListsFollowTheListingRules() = runBlocking<Unit> {
     val db = openDb()
     val repo = repo(db)
     val submissions = SubmissionRepository(db, clock)
-    repo.sent("silent@a.ch", "Silent")
-    repo.sent("listed@b.ch", "Listed")
-    repo.sent("nameless@c.ch", null)
-    repo.sent("delisted@d.ch", "Delisted")
-    repo.sent("rejected@e.ch", "Rejected")
-    repo.sent("pending@f.ch", "Pending")
+    repo.sent("silent@a.ch", "Silent") // no reaction after 30 days
+    repo.sent("listed@b.ch", "Listed") // replied
+    repo.sent("nameless@c.ch", null) // open at any age
+    repo.sent("delisted@d.ch", "Delisted") // approved but delisted: open
+    repo.sent("rejected@e.ch", "Rejected") // open
+    repo.sent("pending@f.ch", "Pending") // open
     repo.submit("failed@g.ch", "de", business = Business("node/7", "Failed", null, null))
     repo.claim(repo.idOf("failed@g.ch"))
-    repo.markFailed(repo.idOf("failed@g.ch"), TerminalFailure.PostData)
-    repo.submit("queued@h.ch", "de", business = Business("node/8", "Queued", null, null))
-    for (address in listOf("listed@b.ch", "rejected@e.ch", "pending@f.ch", "delisted@d.ch")) {
+    repo.markFailed(repo.idOf("failed@g.ch"), TerminalFailure.PostData) // approved: catalogue only
+    repo.submit("queued@h.ch", "de", business = Business("node/8", "Queued", null, null)) // nowhere
+    for (address in listOf("listed@b.ch", "rejected@e.ch", "pending@f.ch", "delisted@d.ch", "failed@g.ch")) {
       assertTrue(submissions.submit(repo.tokenOf(address), "https://menu.ch/", null), address)
     }
     val pending = submissions.listPending(50).associateBy { it.name }
     assertTrue(submissions.approve(assertNotNull(pending["Listed"]).id))
     assertTrue(submissions.approve(assertNotNull(pending["Delisted"]).id))
+    assertTrue(submissions.approve(assertNotNull(pending["Failed"]).id))
     assertTrue(submissions.reject(assertNotNull(pending["Rejected"]).id))
     assertTrue(repo.delist(repo.idOf("delisted@d.ch")))
     // A delisted non-responder, so delisting is checked on both lists.
     repo.sent("silentdelisted@i.ch", "Silent Delisted")
     assertTrue(repo.delist(repo.idOf("silentdelisted@i.ch")))
 
-    assertEquals(LandingCounts(sent = 7, catalogue = 1, noReaction = 0), repo.landingCounts())
-    assertEquals(listOf(Listing("Listed", "Zürich", "https://listed.ch/", "https://menu.ch/")), repo.catalogue(0))
-    assertEquals(1L, repo.countCatalogue())
+    val fresh = repo.landingCounts()
+    assertEquals(LandingCounts(sent = 7, catalogue = 2, noReaction = 0, replied = 1), fresh)
+    assertEquals(6L, fresh.open)
+    assertEquals(
+      listOf(Listing("Failed", null, null, "https://menu.ch/"), Listing("Listed", "Zürich", "https://listed.ch/", "https://menu.ch/")),
+      repo.catalogue(0),
+    )
+    assertEquals(2L, repo.countCatalogue())
     assertEquals(emptyList(), repo.noReaction(0))
 
-    clock.advance(Duration.ofDays(30))
-    assertEquals(LandingCounts(sent = 7, catalogue = 1, noReaction = 1), repo.landingCounts())
+    // Mailed 25 days later: still open once the others are 30 days old.
+    clock.advance(Duration.ofDays(25))
+    repo.sent("young@j.ch", "Young")
+    clock.advance(Duration.ofDays(5))
+    val counts = repo.landingCounts()
+    assertEquals(LandingCounts(sent = 8, catalogue = 2, noReaction = 1, replied = 1), counts)
+    // Young, nameless, delisted, rejected, pending, silent delisted.
+    assertEquals(6L, counts.open)
+    assertEquals(counts.sent, counts.replied + counts.open + counts.noReaction)
     assertEquals(listOf(Listing("Silent", "Zürich", "https://silent.ch/")), repo.noReaction(0))
     assertEquals(1L, repo.countNoReaction())
   }
