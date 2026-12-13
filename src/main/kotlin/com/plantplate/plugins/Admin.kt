@@ -361,7 +361,7 @@ private fun HTML.dashboardPage(
   opened: Long?,
   pending: List<PendingSubmission>,
 ) =
-  page("Admin", ui, navEnd = { adminNav(session, ui) }) {
+  adminPage("Admin", ui, navEnd = { adminNav(session, ui) }) {
     h1(classes = "h2 mb-3") { +"Admin" }
     roomLine(ui, room)
     div(classes = "row g-3 mb-4") {
@@ -540,7 +540,7 @@ private fun listableStatusText(ui: UiLang, status: String): String = when (statu
 
 /** [q] is the applied filter (null: none); rows carry the recipient domain only. */
 private fun HTML.listingsPage(ui: UiLang, session: AdminSession, q: String?, rows: List<Listable>) =
-  page(ui.t(de = "Einträge", en = "Listings"), ui, navEnd = { adminNav(session, ui) }) {
+  adminPage(ui.t(de = "Einträge", en = "Listings"), ui, navEnd = { adminNav(session, ui) }) {
     backToDashboard(ui)
     h1(classes = "h2 mb-3") { +ui.t(de = "Einträge", en = "Listings") }
     p(classes = "text-body-secondary") {
@@ -572,7 +572,7 @@ private fun HTML.listingsPage(ui: UiLang, session: AdminSession, q: String?, row
     }
     if (rows.isEmpty()) {
       div(classes = "card card-body text-center text-body-secondary") { +ui.t(de = "Keine Einträge.", en = "No listings.") }
-      return@page
+      return@adminPage
     }
     div(classes = "table-responsive") {
       table(classes = "table table-sm table-striped table-hover align-middle") {
@@ -606,14 +606,14 @@ private fun HTML.listingsPage(ui: UiLang, session: AdminSession, q: String?, row
   }
 
 private fun HTML.submissionNotPendingPage(ui: UiLang, session: AdminSession) =
-  page(ui.t(de = "Bereits entschieden", en = "Already decided"), ui, navEnd = { adminNav(session, ui) }) {
+  adminPage(ui.t(de = "Bereits entschieden", en = "Already decided"), ui, navEnd = { adminNav(session, ui) }) {
     h1 { +ui.t(de = "Bereits entschieden", en = "Already decided") }
     p(classes = "alert alert-warning") { +ui.t(de = "Diese Einreichung ist nicht mehr offen.", en = "This submission is no longer pending.") }
     backToDashboard(ui)
   }
 
 private fun HTML.jobPage(ui: UiLang, session: AdminSession, room: Room, job: Search_job, candidates: List<ListByJob>) =
-  page(
+  adminPage(
     ui.t(de = "Suche #${job.id}", en = "Search #${job.id}"),
     ui,
     refreshSeconds = if (isActive(job)) REFRESH_SECONDS else null,
@@ -778,7 +778,7 @@ private fun FlowContent.candidateActions(ui: UiLang, session: AdminSession, c: L
 }
 
 private fun HTML.approveResultPage(ui: UiLang, session: AdminSession, room: Room, candidate: Candidate, result: SubmitResult?) =
-  page(ui.t(de = "Freigabe", en = "Approval"), ui, navEnd = { adminNav(session, ui) }) {
+  adminPage(ui.t(de = "Freigabe", en = "Approval"), ui, navEnd = { adminNav(session, ui) }) {
     h1 { +ui.t(de = "Freigabe", en = "Approval") }
     p(classes = "alert alert-secondary") {
       +(candidate.name ?: "–")
@@ -798,7 +798,7 @@ private fun HTML.approveResultPage(ui: UiLang, session: AdminSession, room: Room
   }
 
 private fun HTML.bulkResultPage(ui: UiLang, session: AdminSession, room: Room, job: Search_job, counts: BulkCounts) =
-  page(ui.t(de = "Freigabe", en = "Approval"), ui, navEnd = { adminNav(session, ui) }) {
+  adminPage(ui.t(de = "Freigabe", en = "Approval"), ui, navEnd = { adminNav(session, ui) }) {
     h1 { +ui.t(de = "Alle sicheren freigeben", en = "Approve all safe") }
     ul(classes = "list-group mb-3") {
       id = "bulk-result"
@@ -814,7 +814,7 @@ private fun HTML.bulkResultPage(ui: UiLang, session: AdminSession, room: Room, j
   }
 
 private fun HTML.invalidSearchPage(ui: UiLang, session: AdminSession, field: String) =
-  page(ui.t(de = "Ungültige Suche", en = "Invalid search"), ui, navEnd = { adminNav(session, ui) }) {
+  adminPage(ui.t(de = "Ungültige Suche", en = "Invalid search"), ui, navEnd = { adminNav(session, ui) }) {
     h1 { +ui.t(de = "Ungültige Suche", en = "Invalid search") }
     div(classes = "alert alert-danger") {
       p { +"${ui.t(de = "Ungültiges Feld", en = "Invalid field")}: $field" }
@@ -829,7 +829,7 @@ private fun HTML.invalidSearchPage(ui: UiLang, session: AdminSession, field: Str
   }
 
 private fun HTML.noAddressPage(ui: UiLang, session: AdminSession, jobId: Long) =
-  page(ui.t(de = "Keine Adresse", en = "No address"), ui, navEnd = { adminNav(session, ui) }) {
+  adminPage(ui.t(de = "Keine Adresse", en = "No address"), ui, navEnd = { adminNav(session, ui) }) {
     h1 { +ui.t(de = "Keine Adresse", en = "No address") }
     p(classes = "alert alert-warning") {
       +ui.t(
@@ -841,7 +841,7 @@ private fun HTML.noAddressPage(ui: UiLang, session: AdminSession, jobId: Long) =
   }
 
 private fun HTML.invalidEditPage(ui: UiLang, session: AdminSession, jobId: Long) =
-  page(ui.t(de = "Ungültige Eingabe", en = "Invalid input"), ui, navEnd = { adminNav(session, ui) }) {
+  adminPage(ui.t(de = "Ungültige Eingabe", en = "Invalid input"), ui, navEnd = { adminNav(session, ui) }) {
     h1 { +ui.t(de = "Ungültige Eingabe", en = "Invalid input") }
     p(classes = "alert alert-danger") {
       +ui.t(
@@ -853,14 +853,14 @@ private fun HTML.invalidEditPage(ui: UiLang, session: AdminSession, jobId: Long)
   }
 
 private fun HTML.notPendingPage(ui: UiLang, session: AdminSession, jobId: Long) =
-  page(ui.t(de = "Bereits entschieden", en = "Already decided"), ui, navEnd = { adminNav(session, ui) }) {
+  adminPage(ui.t(de = "Bereits entschieden", en = "Already decided"), ui, navEnd = { adminNav(session, ui) }) {
     h1 { +ui.t(de = "Bereits entschieden", en = "Already decided") }
     p(classes = "alert alert-warning") { +ui.t(de = "Dieser Kandidat ist nicht mehr offen.", en = "This candidate is no longer pending.") }
     backToJob(ui, jobId)
   }
 
 private fun HTML.notFoundPage(ui: UiLang, session: AdminSession) =
-  page(ui.t(de = "Nicht gefunden", en = "Not found"), ui, navEnd = { adminNav(session, ui) }) {
+  adminPage(ui.t(de = "Nicht gefunden", en = "Not found"), ui, navEnd = { adminNav(session, ui) }) {
     h1 { +ui.t(de = "Nicht gefunden", en = "Not found") }
     backToDashboard(ui)
   }

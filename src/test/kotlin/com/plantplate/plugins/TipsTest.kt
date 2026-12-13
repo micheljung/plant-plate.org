@@ -37,7 +37,9 @@ class TipsTest {
       val nav = body.substringAfter("<nav").substringBefore("</nav>")
       assertTrue(Regex("<a href=\"/tips/$other\"[^>]*hreflang=\"$other\"").containsMatchIn(nav), "$language: $nav")
       assertTrue(Regex("<a href=\"/tips/$language\"[^>]*active").containsMatchIn(nav), "$language: $nav")
-      assertFalse("?lang=" in nav.substringAfter("navbar-brand"), "$language: the switcher does not use ?lang on tips pages")
+      val switcher = Regex("<a\\b[^>]*\\bhreflang=\"(de|en)\"[^>]*>").findAll(nav).map { it.value }.toList()
+      assertEquals(2, switcher.size, "$language: $nav")
+      for (link in switcher) assertFalse("?lang=" in link, "$language: the switcher does not use ?lang on tips pages")
       for (external in listOf("<script", "src=\"http")) assertFalse(external in body, "$language: $external")
       // Only the app's own /static/ stylesheets may be linked.
       for (link in Regex("<link\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(body).map { it.value }) {
@@ -51,9 +53,9 @@ class TipsTest {
   fun englishTipsPageCarriesTheArticle() = testApplication {
     install(t)
     val body = client.get("/tips/en").bodyAsText()
-    assertTrue("<title>7 Essential Tips for Adding Vegan and Vegetarian Options to Your Menu</title>" in body)
-    assertTrue(Regex("<h1\\b[^>]*>7 Essential Tips for Adding Vegan and Vegetarian Options to Your Menu</h1>").containsMatchIn(body))
-    assertTrue("The Benefits of Adding Vegan Dishes to Your Menu" in body)
+    assertTrue("<title>7 Essential Tips for Adding Plant-Based and Vegetarian Options to Your Menu</title>" in body)
+    assertTrue(Regex("<h1\\b[^>]*>7 Essential Tips for Adding Plant-Based and Vegetarian Options to Your Menu</h1>").containsMatchIn(body))
+    assertTrue("The Benefits of Adding Plant-Based Dishes to Your Menu" in body)
     val tips = Regex(">#(\\d): [^<]+</h2>").findAll(body).map { it.groupValues[1] }.toList()
     assertEquals((1..7).map { it.toString() }, tips)
     assertFalse("<a href=\"http" in body, "no external links")

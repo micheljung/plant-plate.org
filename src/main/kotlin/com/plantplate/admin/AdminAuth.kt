@@ -3,7 +3,7 @@ package com.plantplate.admin
 import com.plantplate.config.AppConfig
 import com.plantplate.i18n.UiLang
 import com.plantplate.i18n.uiLang
-import com.plantplate.plugins.page
+import com.plantplate.plugins.adminPage
 import com.plantplate.plugins.sameOrigin
 import io.ktor.http.*
 import io.ktor.server.application.*
@@ -247,7 +247,7 @@ fun FlowContent.adminPostForm(action: String, session: AdminSession, content: FO
 }
 
 /**
- * The admin end of the navbar (`page(ui, navEnd = { adminNav(session, ui) })`): the dashboard link
+ * The admin end of the navbar (`adminPage(title, ui, navEnd = { adminNav(session, ui) })`): the dashboard link
  * and the logout button after the language switcher, then a full-width small row with who is logged
  * in, so the nav stays compact on narrow screens.
  */
@@ -264,17 +264,17 @@ fun FlowContent.adminNav(session: AdminSession, ui: UiLang) {
   }
 }
 
-private fun HTML.loggedOutPage(ui: UiLang) = page(ui.t(de = "Abgemeldet", en = "Logged out"), ui) {
+private fun HTML.loggedOutPage(ui: UiLang) = adminPage(ui.t(de = "Abgemeldet", en = "Logged out"), ui) {
   h1 { +ui.t(de = "Abgemeldet", en = "Logged out") }
   p { a(href = ui.href("/admin/login"), classes = "btn btn-primary") { +ui.t(de = "Wieder anmelden", en = "Log in again") } }
 }
 
-private fun HTML.loginFailedPage(ui: UiLang) = page(ui.t(de = "Anmeldung fehlgeschlagen", en = "Login failed"), ui) {
+private fun HTML.loginFailedPage(ui: UiLang) = adminPage(ui.t(de = "Anmeldung fehlgeschlagen", en = "Login failed"), ui) {
   h1 { +ui.t(de = "Anmeldung fehlgeschlagen", en = "Login failed") }
   p { a(href = ui.href("/admin/login"), classes = "btn btn-primary") { +ui.t(de = "Erneut versuchen", en = "Try again") } }
 }
 
-private fun HTML.notInGroupPage(ui: UiLang) = page(ui.t(de = "Kein Zugriff", en = "No access"), ui) {
+private fun HTML.notInGroupPage(ui: UiLang) = adminPage(ui.t(de = "Kein Zugriff", en = "No access"), ui) {
   h1 { +ui.t(de = "Kein Zugriff", en = "No access") }
   p(classes = "alert alert-danger") {
     +ui.t(de = "Dieses Konto gehört nicht zur Admin-Gruppe.", en = "This account is not in the admin group.")
@@ -282,12 +282,12 @@ private fun HTML.notInGroupPage(ui: UiLang) = page(ui.t(de = "Kein Zugriff", en 
 }
 
 private fun HTML.providerUnavailablePage(ui: UiLang) =
-  page(ui.t(de = "Anmeldedienst nicht erreichbar", en = "Login provider unavailable"), ui) {
+  adminPage(ui.t(de = "Anmeldedienst nicht erreichbar", en = "Login provider unavailable"), ui) {
     h1 { +ui.t(de = "Anmeldedienst nicht erreichbar", en = "Login provider unavailable") }
     p(classes = "alert alert-warning") { +ui.t(de = "Bitte später erneut versuchen.", en = "Please try again later.") }
   }
 
-private fun HTML.adminForbiddenPage(ui: UiLang) = page(ui.t(de = "Nicht erlaubt", en = "Forbidden"), ui) {
+private fun HTML.adminForbiddenPage(ui: UiLang) = adminPage(ui.t(de = "Nicht erlaubt", en = "Forbidden"), ui) {
   h1 { +ui.t(de = "Nicht erlaubt", en = "Forbidden") }
   p {
     a(href = ui.href("/admin"), classes = "btn btn-outline-secondary") {

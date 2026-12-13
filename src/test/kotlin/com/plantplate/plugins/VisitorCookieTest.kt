@@ -121,7 +121,7 @@ class VisitorCookieTest {
   ): HttpResponse = client.submitForm(
     url = "/upload/$token",
     formParameters = parameters {
-      if (confirmed) append("vegan_confirmed", "yes")
+      if (confirmed) append("offer_confirmed", "yes")
       website?.let { append("website", it) }
     },
   ) {

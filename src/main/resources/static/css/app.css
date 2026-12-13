@@ -1,32 +1,57 @@
 /* App styles on top of the vendored Bootstrap. App class names never match a Bootstrap selector
-   (StaticAssetsTest); new ones use the vg- prefix. Theme "Fresh": crisp white and mint, an emerald
-   hero card with a lime accent, pill buttons and soft, layered shadows. Set through Bootstrap's own
-   variables so the admin pages follow along. */
+   (StaticAssetsTest); new ones use the vg- prefix. Identity: warm paper background, dark ink, a
+   forest green (#1E6B3E for buttons, links and small text; #2F8A52 only for the logo, large text
+   and decoration), pill buttons and large radii. Set through Bootstrap's own variables so the admin
+   pages follow along; the fonts come from fonts.css, which only public pages link. */
 
 :root {
-  --vg-green: #0f7a55;
-  --vg-green-dark: #0a5c40;
-  --vg-green-deep: #083d2c;
-  --vg-green-soft: #e7f6ef;
+  --vg-bg: #F5F3EC;
+  --vg-ink: #17251C;
+  --vg-green: #2F8A52;
+  --vg-green-dark: #1E6B3E;
+  --vg-green-deep: #134A2A;
+  --vg-line: #DEDACF;
+  --vg-muted: #4A5A4F;
+  --vg-muted-2: #5A6A5F;
+  --vg-band: #17251C;
+  --vg-tile: #213328;
+  --vg-tile-label: #C6D3C8;
+  --vg-mint: #E3F1E7;
+  --vg-mint-ink: #17502D;
+  --vg-bar-replied: #3FA866;
+  --vg-bar-open: #E8A33D;
+  --vg-bar-none: #8C939B;
+  --vg-green-soft: var(--vg-mint);
   --vg-lime: #c8f169;
-  --vg-ink: #0f1f19;
-  --vg-line: #e3ebe7;
-  --vg-shadow: 0 1px 2px rgba(15, 31, 25, 0.04), 0 0.5rem 1.5rem rgba(15, 31, 25, 0.07);
-  --vg-shadow-lg: 0 1px 2px rgba(15, 31, 25, 0.05), 0 1.5rem 3rem -0.5rem rgba(15, 31, 25, 0.16);
-  --bs-primary: var(--vg-green);
-  --bs-primary-rgb: 15, 122, 85;
-  --bs-success: var(--vg-green);
-  --bs-success-rgb: 15, 122, 85;
-  --bs-link-color: var(--vg-green);
-  --bs-link-color-rgb: 15, 122, 85;
-  --bs-link-hover-color: var(--vg-green-dark);
-  --bs-link-hover-color-rgb: 10, 92, 64;
+  --vg-radius: 20px;
+  --vg-radius-lg: 24px;
+  --vg-radius-xl: 28px;
+  --vg-shadow: 0 1px 2px rgba(23, 37, 28, 0.04), 0 0.5rem 1.5rem rgba(23, 37, 28, 0.07);
+  --vg-shadow-lg: 0 10px 30px rgba(23, 37, 28, 0.10);
+  --bs-primary: var(--vg-green-dark);
+  --bs-primary-rgb: 30, 107, 62;
+  --bs-success: var(--vg-green-dark);
+  --bs-success-rgb: 30, 107, 62;
+  --bs-link-color: var(--vg-green-dark);
+  --bs-link-color-rgb: 30, 107, 62;
+  --bs-link-hover-color: var(--vg-green-deep);
+  --bs-link-hover-color-rgb: 19, 74, 42;
   --bs-body-color: var(--vg-ink);
-  --bs-body-bg: #f7faf8;
+  --bs-body-bg: var(--vg-bg);
+  --bs-secondary-color: var(--vg-muted);
   --bs-border-color: var(--vg-line);
   --bs-border-radius: 0.75rem;
-  --bs-border-radius-lg: 1.25rem;
-  --bs-focus-ring-color: rgba(15, 122, 85, 0.25);
+  --bs-border-radius-lg: var(--vg-radius);
+  --bs-border-radius-xl: var(--vg-radius-lg);
+  --bs-border-radius-xxl: var(--vg-radius-xl);
+  --bs-focus-ring-color: rgba(30, 107, 62, 0.25);
+}
+
+/* The design's page width. */
+@media (min-width: 1200px) {
+  .container {
+    max-width: 1200px;
+  }
 }
 
 html {
@@ -49,49 +74,50 @@ main:focus {
 }
 
 h1, h2, h3, h4, .h1, .h2, .h3, .h4 {
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: -0.025em;
   text-wrap: balance;
 }
 
 .btn-primary {
-  --bs-btn-bg: var(--vg-green);
-  --bs-btn-border-color: var(--vg-green);
-  --bs-btn-hover-bg: var(--vg-green-dark);
-  --bs-btn-hover-border-color: var(--vg-green-dark);
+  --bs-btn-bg: var(--vg-green-dark);
+  --bs-btn-border-color: var(--vg-green-dark);
+  --bs-btn-hover-bg: var(--vg-green-deep);
+  --bs-btn-hover-border-color: var(--vg-green-deep);
   --bs-btn-active-bg: var(--vg-green-deep);
   --bs-btn-active-border-color: var(--vg-green-deep);
-  --bs-btn-disabled-bg: var(--vg-green);
-  --bs-btn-disabled-border-color: var(--vg-green);
-  --bs-btn-focus-shadow-rgb: 15, 122, 85;
+  --bs-btn-disabled-bg: var(--vg-green-dark);
+  --bs-btn-disabled-border-color: var(--vg-green-dark);
+  --bs-btn-focus-shadow-rgb: 30, 107, 62;
   --bs-btn-border-radius: 999px;
-  font-weight: 700;
-  box-shadow: 0 0.5rem 1.25rem -0.5rem rgba(15, 122, 85, 0.6);
+  font-weight: 600;
+  box-shadow: 0 0.5rem 1.25rem -0.5rem rgba(30, 107, 62, 0.55);
   transition: transform 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
 }
 
 .btn-primary:hover {
   transform: translateY(-1px);
-  box-shadow: 0 0.75rem 1.5rem -0.5rem rgba(15, 122, 85, 0.7);
+  box-shadow: 0 0.75rem 1.5rem -0.5rem rgba(30, 107, 62, 0.65);
 }
 
 .btn-outline-primary {
-  --bs-btn-color: var(--vg-green);
-  --bs-btn-border-color: var(--vg-green);
-  --bs-btn-hover-bg: var(--vg-green);
-  --bs-btn-hover-border-color: var(--vg-green);
-  --bs-btn-active-bg: var(--vg-green-dark);
-  --bs-btn-active-border-color: var(--vg-green-dark);
+  --bs-btn-color: var(--vg-green-dark);
+  --bs-btn-border-color: var(--vg-green-dark);
+  --bs-btn-hover-bg: var(--vg-green-dark);
+  --bs-btn-hover-border-color: var(--vg-green-dark);
+  --bs-btn-active-bg: var(--vg-green-deep);
+  --bs-btn-active-border-color: var(--vg-green-deep);
   --bs-btn-border-radius: 999px;
+  font-weight: 600;
 }
 
 .btn-secondary {
-  --bs-btn-bg: var(--vg-green);
-  --bs-btn-border-color: var(--vg-green);
-  --bs-btn-hover-bg: var(--vg-green-dark);
-  --bs-btn-hover-border-color: var(--vg-green-dark);
-  --bs-btn-active-bg: var(--vg-green);
-  --bs-btn-active-border-color: var(--vg-green);
+  --bs-btn-bg: var(--vg-ink);
+  --bs-btn-border-color: var(--vg-ink);
+  --bs-btn-hover-bg: var(--vg-green-deep);
+  --bs-btn-hover-border-color: var(--vg-green-deep);
+  --bs-btn-active-bg: var(--vg-ink);
+  --bs-btn-active-border-color: var(--vg-ink);
 }
 
 .btn-outline-secondary {
@@ -99,7 +125,7 @@ h1, h2, h3, h4, .h1, .h2, .h3, .h4 {
   --bs-btn-border-color: var(--vg-line);
   --bs-btn-hover-bg: var(--vg-green-soft);
   --bs-btn-hover-color: var(--vg-green-dark);
-  --bs-btn-hover-border-color: #bfe0d1;
+  --bs-btn-hover-border-color: #B9D3BF;
   --bs-btn-active-bg: var(--vg-green-soft);
   --bs-btn-active-color: var(--vg-green-dark);
   background: #fff;
@@ -108,7 +134,8 @@ h1, h2, h3, h4, .h1, .h2, .h3, .h4 {
 /* The DE | EN switcher as a segmented pill. */
 .vg-nav .btn-group {
   padding: 0.2rem;
-  background: var(--vg-green-soft);
+  background: #fff;
+  border: 1px solid var(--vg-line);
   border-radius: 999px;
 }
 
@@ -130,7 +157,7 @@ h1, h2, h3, h4, .h1, .h2, .h3, .h4 {
 
 .form-control:focus,
 .form-select:focus {
-  border-color: var(--vg-green);
+  border-color: var(--vg-green-dark);
   box-shadow: 0 0 0 0.25rem var(--bs-focus-ring-color);
 }
 
@@ -146,7 +173,7 @@ h1, h2, h3, h4, .h1, .h2, .h3, .h4 {
   top: -4rem;
   z-index: 1030;
   padding: 0.5rem 1rem;
-  background: var(--vg-green);
+  background: var(--vg-green-dark);
   color: #fff;
   border-radius: 999px;
 }
@@ -156,36 +183,84 @@ h1, h2, h3, h4, .h1, .h2, .h3, .h4 {
   color: #fff;
 }
 
-/* Navbar: frosted white, leaf badge before the brand. */
+/* Navbar: the paper background, a hairline below; brand mark, main nav (public pages), switcher. */
 .vg-nav {
   position: sticky;
   top: 0;
   z-index: 1020;
-  padding-block: 0.75rem;
-  background: rgba(255, 255, 255, 0.85);
-  backdrop-filter: saturate(1.6) blur(12px);
+  margin-bottom: 1.5rem;
+  padding-block: 0.9rem;
+  background: rgba(245, 243, 236, 0.92);
+  backdrop-filter: saturate(1.4) blur(10px);
   border-bottom: 1px solid var(--vg-line);
 }
 
-.vg-nav .navbar-brand {
+.vg-nav > .container {
+  gap: 0.75rem 1.5rem;
+}
+
+.vg-brand {
   display: inline-flex;
   align-items: center;
-  font-weight: 800;
+  gap: 0.6rem;
+  margin-right: 0;
+  font-size: 1.25rem;
+  font-weight: 700;
   letter-spacing: -0.02em;
   color: var(--vg-ink);
 }
 
-.vg-nav .navbar-brand::before {
-  content: "\1F331" / "";
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 2rem;
-  height: 2rem;
-  margin-right: 0.55rem;
-  font-size: 1rem;
-  border-radius: 0.6rem;
-  background: var(--vg-green-soft);
+.vg-brand:hover,
+.vg-brand:focus {
+  color: var(--vg-ink);
+}
+
+.vg-brand img {
+  flex: none;
+}
+
+.vg-brand-tld {
+  color: var(--vg-green);
+}
+
+.vg-mainnav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.5rem;
+  margin: 0 0 0 auto;
+  padding: 0;
+  list-style: none;
+  font-size: 0.95rem;
+  font-weight: 500;
+}
+
+.vg-mainnav a {
+  color: var(--vg-ink);
+  text-decoration: none;
+}
+
+.vg-mainnav a:hover,
+.vg-mainnav a:focus-visible {
+  color: var(--vg-green-dark);
+  text-decoration: underline;
+  text-underline-offset: 0.3em;
+}
+
+.vg-mainnav + .btn-group {
+  margin-left: 0 !important;
+}
+
+/* Phones: the main nav wraps below the brand, no collapse (that would need a script). */
+@media (max-width: 767.98px) {
+  .vg-mainnav {
+    order: 3;
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .vg-mainnav + .btn-group {
+    margin-left: auto !important;
+  }
 }
 
 /* Footer */
@@ -193,16 +268,29 @@ body > footer {
   flex-shrink: 0;
   margin-top: 3rem;
   border-top: 1px solid var(--vg-line);
-  background: #fff;
+}
+
+.vg-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  justify-content: space-between;
+  padding-block: 1.75rem;
+  font-size: 0.875rem;
+  color: var(--vg-muted-2);
+}
+
+.vg-footer-links {
+  display: flex;
+  gap: 1.25rem;
 }
 
 body > footer a {
-  color: inherit;
-  text-decoration: none;
+  color: var(--vg-green-dark);
 }
 
 body > footer a:hover {
-  color: var(--vg-green);
+  color: var(--vg-green-deep);
 }
 
 /* Reading width for text pages (tips, legal). */
@@ -442,7 +530,7 @@ body > footer a:hover {
 }
 
 .vg-suggest-active {
-  outline: 2px solid var(--vg-green);
+  outline: 2px solid var(--vg-green-dark);
   outline-offset: -2px;
 }
 
@@ -584,7 +672,7 @@ body > footer a:hover {
 
 details > summary {
   cursor: pointer;
-  color: var(--vg-green);
+  color: var(--vg-green-dark);
   font-weight: 700;
 }
 

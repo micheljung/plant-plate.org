@@ -28,7 +28,7 @@ import kotlin.test.assertTrue
  * AC 9: no page loads anything from another origin: no script (except the one pinned first-party
  * suggestion script on the landing form, `/` only), no inline handler, no stylesheet link except the app's own
  * `/static/` stylesheets (`rel="stylesheet"`, relative `/static/` href), no CSS import or `url(`, no
- * absolute `src`. Absolute links are allowed only as plain navigation: the OSM copyright
+ * absolute `src` (relative ones, like the shell's `/static/img/logo.svg`, are fine). Absolute links are allowed only as plain navigation: the OSM copyright
  * page, outgoing candidate and submission websites (marked `nofollow`, admin pages only), the restaurant websites on the
  * lookup's not-found page (`rel="noopener noreferrer"`) and the business websites and menu links on
  * `/catalogue` and `/no-reaction` (`rel="nofollow noopener noreferrer"`).
@@ -123,8 +123,8 @@ class NoThirdPartyAssetsTest {
     bodies["upload-form"] = client.get("/upload/${row.upload_token}").bodyAsText()
     bodies["upload-invalid"] = client.submitForm("/upload/${row.upload_token}", parameters { append("menu_url", "javascript:x") }).bodyAsText()
     bodies["upload-neutral"] = client.get("/upload/bogus").bodyAsText()
-    bodies["upload-thanks"] = client.submitForm("/upload/${row.upload_token}", parameters { append("vegan_confirmed", "yes") }).bodyAsText()
-    assertTrue("name=\"vegan_confirmed\"" in bodies.getValue("upload-form"))
+    bodies["upload-thanks"] = client.submitForm("/upload/${row.upload_token}", parameters { append("offer_confirmed", "yes") }).bodyAsText()
+    assertTrue("name=\"offer_confirmed\"" in bodies.getValue("upload-form"))
     assertTrue("alert-danger" in bodies.getValue("upload-invalid"))
     // The public lists, with outgoing website and menu links.
     assertTrue(t.submissions.approve(t.submissions.listPending(1).single().id))
