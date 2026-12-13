@@ -10,7 +10,7 @@ import com.plantplate.support.install
 import com.plantplate.support.postWith
 import com.plantplate.support.confirm
 import com.plantplate.support.lookup
-import com.plantplate.support.lookupIdIn
+import com.plantplate.support.pickForLanguage
 import io.ktor.client.request.*
 import io.ktor.client.request.forms.*
 import io.ktor.client.statement.*
@@ -98,29 +98,27 @@ class LayoutTest {
   @Test
   fun publicPagesUseTheSharedLayout() {
     val t = module("DAILY_QUEUE_CAP" to "2", "RATE_LIMIT_PER_HOUR" to "100", "LOOKUP_RATE_LIMIT_PER_HOUR" to "100")
-    t.placeSource.places = listOf(
-      OsmPlace("node/1", "Hiltl", null, "a@restaurant.ch"),
-      OsmPlace("node/2", "Hiltl Zwei", null, "b@restaurant.ch"),
-    )
+    t.seedPick("N1", address = "a@restaurant.ch")
+    t.seedPick("N2", address = "b@restaurant.ch", name = "Hiltl Zwei")
     testApplication {
       install(t)
       check("landing", client.get("/"), HttpStatusCode.OK, Nav.Public)
-      check("lookup-invalid", lookup(name = ""), HttpStatusCode.BadRequest, Nav.Public)
-      check("lookup-forbidden", lookup(headers = mapOf("Origin" to "https://evil.ch")), HttpStatusCode.Forbidden, Nav.Public)
-      check("lookup-not-found", lookup(name = "Nirgendwo"), HttpStatusCode.OK, Nav.Public)
-      val first = lookup()
-      val firstId = assertNotNull(lookupIdIn(first.bodyAsText()))
-      check("lookup-matches", lookup(), HttpStatusCode.OK, Nav.Public)
-      val second = assertNotNull(lookupIdIn(lookup().bodyAsText()))
-      val third = assertNotNull(lookupIdIn(lookup().bodyAsText()))
+      check("lookup-no-pick", lookup(osm = null), HttpStatusCode.BadRequest, Nav.Public)
+      check("lookup-invalid", lookup(osm = "x"), HttpStatusCode.BadRequest, Nav.Public)
+      check("lookup-forbidden", lookup(osm = "N1", headers = mapOf("Origin" to "https://evil.ch")), HttpStatusCode.Forbidden, Nav.Public)
+      check("lookup-not-found", lookup(osm = "N9"), HttpStatusCode.OK, Nav.Public)
+      val firstId = pickForLanguage("N1")
+      check("lookup-language", lookup(osm = "N1"), HttpStatusCode.OK, Nav.Public)
+      val second = pickForLanguage("N1")
+      val third = pickForLanguage("N2")
       check("confirm-expired", confirm("nope"), HttpStatusCode.BadRequest, Nav.Public)
       check("confirm-forbidden", confirm(firstId, headers = mapOf("Origin" to "https://evil.ch")), HttpStatusCode.Forbidden, Nav.Public)
-      check("queued", confirm(firstId, "0"), HttpStatusCode.OK, Nav.Public)
-      check("already-contacted", confirm(second, "0"), HttpStatusCode.OK, Nav.Public)
-      confirm(third, "1")
-      check("lookup-queue-full", lookup(), HttpStatusCode.ServiceUnavailable, Nav.Public)
+      check("queued", confirm(firstId), HttpStatusCode.OK, Nav.Public)
+      check("already-contacted", confirm(second), HttpStatusCode.OK, Nav.Public)
+      confirm(third)
+      check("lookup-queue-full", lookup(osm = "N1"), HttpStatusCode.ServiceUnavailable, Nav.Public)
       t.placeSource.lockHeld = true
-      check("lookup-unavailable", lookup(), HttpStatusCode.ServiceUnavailable, Nav.Public)
+      check("lookup-unavailable", lookup(osm = "N1"), HttpStatusCode.ServiceUnavailable, Nav.Public)
       // The upload pages (the first confirmed row, mailed): form, invalid form, thanks, neutral, forbidden.
       val row = assertNotNull(t.repo.findByAddress("a@restaurant.ch"))
       t.repo.claim(row.id)

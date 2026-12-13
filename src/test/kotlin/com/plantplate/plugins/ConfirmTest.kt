@@ -11,6 +11,7 @@ import com.plantplate.support.confirm
 import com.plantplate.support.install
 import com.plantplate.support.lookup
 import com.plantplate.support.lookupIdIn
+import com.plantplate.support.pickForLanguage
 import io.ktor.client.statement.*
 import io.ktor.http.*
 import io.ktor.server.testing.*
@@ -25,7 +26,7 @@ import kotlin.test.assertTrue
 /**
  * The queueing result pages behind `POST /confirm` (plan AC 3, 6, 11): what a confirmed address looks
  * like to the visitor and to the repository. Routes, spent ids and the byte-identical honeypot are in
- * [LookupTest]; input validation of the search is in [LookupValidationTest].
+ * [LookupTest]; a lookup without a usable pick is in [LookupValidationTest].
  */
 class ConfirmTest {
   private val t = TestModule(
@@ -37,12 +38,10 @@ class ConfirmTest {
   @AfterTest
   fun tearDown() = t.close()
 
-  /** One lookup that finds [address] on an OSM tag; returns the lookup id. */
+  /** One pick that finds [address] on an OSM tag and asks for the language; returns the lookup id. */
   private suspend fun ApplicationTestBuilder.found(address: String): String {
-    t.placeSource.places = listOf(OsmPlace("node/1", "Hiltl", null, address, place = "Zürich"))
-    val response = lookup()
-    assertEquals(HttpStatusCode.OK, response.status)
-    return assertNotNull(lookupIdIn(response.bodyAsText()))
+    t.seedPick(address = address)
+    return pickForLanguage()
   }
 
   @Test
@@ -146,15 +145,15 @@ class ConfirmTest {
   private fun business(row: Recipient?): List<String?> =
     assertNotNull(row).let { listOf(it.osm_ref, it.business_name, it.business_city, it.business_website) }
 
-  /** A name-path lookup of [place] (typed city [city]) and the confirm of its one match. */
-  private suspend fun ApplicationTestBuilder.confirmPlace(place: OsmPlace, city: String = "Zürich"): String {
-    t.placeSource.places = listOf(place)
-    val id = assertNotNull(lookupIdIn(lookup(name = place.name, city = city).bodyAsText()), place.website.toString())
+  /** A pick of [place] (no language signal) and the confirm of the language question. */
+  private suspend fun ApplicationTestBuilder.confirmPlace(place: OsmPlace): String {
+    t.placeSource.byId[OsmRef.parse("N1")!!] = place
+    val id = assertNotNull(lookupIdIn(lookup(osm = "N1", name = place.name).bodyAsText()), place.website.toString())
     return confirm(id).bodyAsText()
   }
 
   @Test
-  fun theNamePathStoresTheBusiness() = testApplication {
+  fun aPickStoresTheBusiness() = testApplication {
     install(t)
     assertTrue(QUEUED_TEXT in confirmPlace(OsmPlace("node/1", "Hiltl", "https://hiltl.ch/", "info@hiltl.ch", place = "Zürich")))
     val row = t.repo.findByAddress("info@hiltl.ch")
@@ -163,23 +162,16 @@ class ConfirmTest {
   }
 
   @Test
-  fun theTypedCityIsTheFallbackForAMissingAddrCity() = testApplication {
-    install(t)
-    assertTrue(QUEUED_TEXT in confirmPlace(OsmPlace("way/2", "Tibits", null, "info@tibits.ch"), city = " Bern "))
-    assertEquals(listOf("way/2", "Tibits", "Bern", null), business(t.repo.findByAddress("info@tibits.ch")))
-  }
-
-  @Test
-  fun theResolvePathStoresTheBusinessWithoutATypedCity() = testApplication {
+  fun withoutAnAddrCityTheBusinessIsStoredWithoutACity() = testApplication {
     install(t)
     t.placeSource.byId[OsmRef.parse("N1")!!] = OsmPlace("node/1", "Hiltl", "https://hiltl.ch/", "info@hiltl.ch")
-    val response = lookup(city = null, country = null, osm = "N1")
+    val response = lookup(osm = "N1")
     assertEquals(HttpStatusCode.OK, response.status)
     assertTrue(QUEUED_TEXT in confirm(assertNotNull(lookupIdIn(response.bodyAsText()))).bodyAsText())
     assertEquals(listOf("node/1", "Hiltl", null, "https://hiltl.ch/"), business(t.repo.findByAddress("info@hiltl.ch")))
 
     t.placeSource.byId[OsmRef.parse("N2")!!] = OsmPlace("node/2", "Tibits", null, "info@tibits.ch", place = "Basel")
-    confirm(assertNotNull(lookupIdIn(lookup(city = null, country = null, osm = "N2").bodyAsText())))
+    confirm(assertNotNull(lookupIdIn(lookup(osm = "N2").bodyAsText())))
     assertEquals(listOf("node/2", "Tibits", "Basel", null), business(t.repo.findByAddress("info@tibits.ch")))
   }
 
@@ -197,7 +189,7 @@ class ConfirmTest {
     // Not http(s), too long or unparsable: the business is stored without a website.
     for ((i, junk) in listOf("javascript:alert(1)", "ftp://hiltl.ch/", tooLong, "not a url").withIndex()) {
       assertTrue(QUEUED_TEXT in confirmPlace(OsmPlace("node/1$i", "Junk", junk, "junk$i@hiltl.ch")), junk)
-      assertEquals(listOf("node/1$i", "Junk", "Zürich", null), business(t.repo.findByAddress("junk$i@hiltl.ch")), junk)
+      assertEquals(listOf("node/1$i", "Junk", null, null), business(t.repo.findByAddress("junk$i@hiltl.ch")), junk)
     }
   }
 

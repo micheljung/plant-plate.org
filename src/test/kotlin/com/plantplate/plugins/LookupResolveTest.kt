@@ -8,7 +8,6 @@ import com.plantplate.discovery.ScrapeResult
 import com.plantplate.outreach.SubmitResult
 import com.plantplate.support.ALREADY_CONTACTED_TEXT
 import com.plantplate.support.QUEUED_TEXT
-import com.plantplate.support.SUGGEST_SCRIPT_TAG
 import com.plantplate.support.TestModule
 import com.plantplate.support.confirm
 import com.plantplate.support.install
@@ -26,7 +25,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** `POST /lookup` with `osm` (a picked suggestion): resolve, confirm, not-found and the landing-form fallback. */
+/** `POST /lookup` with `osm` (a picked suggestion): resolve, confirm, not-found and the 503 status page. */
 class LookupResolveTest {
   private val modules = mutableListOf<TestModule>()
 
@@ -51,16 +50,13 @@ class LookupResolveTest {
 
   private val sameSite = mapOf(HttpHeaders.Origin to "https://plant-plate.test")
 
-  /** A resolve as the script posts it: `osm`, the picked name, our own Origin; no city or country. */
+  /** A resolve as the script posts it: `osm`, the picked name, our own Origin. */
   private suspend fun ApplicationTestBuilder.resolve(
     osm: String = "N1",
     name: String? = "Hiltl",
     path: String = "/lookup",
     headers: Map<String, String> = sameSite,
-  ) = lookup(name = name, city = null, country = null, osm = osm, path = path, headers = headers)
-
-  private fun inputTag(body: String, name: String): String =
-    assertNotNull(Regex("""<input[^>]*name="$name"[^>]*>""").find(body), name).value
+  ) = lookup(osm = osm, name = name, path = path, headers = headers)
 
   @Test
   fun aPickWithoutALanguageSignalAsksOnlyForTheLanguageAndConfirmQueuesItOnce() = testApplication {
@@ -80,7 +76,6 @@ class LookupResolveTest {
     assertTrue("Hiltl" in body && "Sihlstrasse 28, Zürich" in body, body)
     for (secret in listOf("zq7tag", "@")) assertFalse(secret in body, secret)
     assertEquals(1, t.placeSource.findByIdCalls.get())
-    assertEquals(0, t.placeSource.findByNameCalls.get())
     assertEquals(0, t.rowCount(), "nothing is queued before the language is chosen")
     val id = assertNotNull(lookupIdIn(body))
     assertTrue(QUEUED_TEXT in confirm(id, language = "en").bodyAsText())
@@ -226,24 +221,24 @@ class LookupResolveTest {
     for (osm in listOf("N0", "node/1", "n1", "N1<b>")) {
       val response = resolve(osm = osm)
       assertEquals(HttpStatusCode.BadRequest, response.status, osm)
-      assertTrue("Invalid input" in response.bodyAsText())
+      assertTrue("Please pick a suggestion" in response.bodyAsText())
     }
     assertEquals(0, t.placeSource.findByIdCalls.get())
     assertTrue("lookup_resolve_total{outcome=\"invalid\"} 4.0" in metrics(), metrics())
   }
 
   @Test
-  fun anEmptyOsmFieldIsTheNameLookupAndStillNeedsACity() = testApplication {
+  fun anEmptyOsmFieldIsNoPickAndSearchesNothing() = testApplication {
     val t = module()
     install(t)
-    assertEquals(HttpStatusCode.BadRequest, lookup(city = null, osm = "").status)
-    assertEquals(HttpStatusCode.OK, lookup(osm = "").status)
+    val response = resolve(osm = "")
+    assertEquals(HttpStatusCode.BadRequest, response.status)
+    assertTrue("Please pick a suggestion" in response.bodyAsText())
     assertEquals(0, t.placeSource.findByIdCalls.get())
-    assertEquals(1, t.placeSource.findByNameCalls.get())
   }
 
   @Test
-  fun everyResolveFailureFallsBackToTheLandingFormWithTheNameKept() {
+  fun everyResolveFailureIsA503StatusPageWithoutTheForm() {
     val cases = listOf(
       Triple("lock_busy", emptyArray<Pair<String, String>>()) { t: TestModule -> t.placeSource.lockHeld = true },
       Triple("global_limited", emptyArray()) { t: TestModule -> t.placeSource.byIdBehaviour = { throw GlobalBudgetExhausted() } },
@@ -255,70 +250,36 @@ class LookupResolveTest {
       testApplication {
         install(t)
         arrange(t)
-        val response = resolve(path = "/lookup?lang=en")
+        val response = resolve(name = "Zq7Picked", path = "/lookup?lang=en")
         assertEquals(HttpStatusCode.ServiceUnavailable, response.status, label)
         assertEquals("no-store", response.headers[HttpHeaders.CacheControl])
         val body = response.bodyAsText()
-        assertTrue("We couldn't look up this place just now. Please enter the town and search again." in body, body)
-        assertTrue("value=\"Hiltl\"" in inputTag(body, "name"), label)
-        val city = inputTag(body, "city")
-        assertTrue("required" in city && "value=" !in city, city)
-        assertTrue("name=\"country\"" in body && "<option value=\"CH\" selected=\"selected\">" in body, label)
-        val placeFields = assertNotNull(Regex("""<div[^>]*id="vg-place-fields"[^>]*>""").find(body), label).value
-        assertTrue("data-vg-reveal" in placeFields, placeFields)
-        // The form keeps the explicit language and posts to the lookup again.
-        assertTrue("action=\"/lookup?lang=en\"" in body, body)
-        assertFalse("Temporarily unavailable" in body, "not the dead-end page")
-        // A failed pick is never carried over; the suggestion script stays with the landing form,
-        // except when LOOKUP_GLOBAL_PER_HOUR=0 (paused) switches suggestions off.
-        val osm = inputTag(body, "osm")
-        assertTrue("type=\"hidden\"" in osm && "value=" !in osm, osm)
-        if (label == "paused") {
-          assertFalse("<script" in body, label)
-        } else {
-          assertEquals(1, body.split(SUGGEST_SCRIPT_TAG).size - 1, label)
-          assertEquals(1, Regex("<script\\b").findAll(body).count(), label)
-        }
+        assertTrue("Temporarily unavailable" in body, body)
+        assertTrue("We couldn't look up this place just now. Please try again in a few minutes." in body, body)
+        // A status page: Back to the landing page, no form, no script, the name not echoed.
+        assertTrue("href=\"/?lang=en\"" in body, body)
+        assertFalse("action=\"/lookup" in body || "name=\"osm\"" in body || "name=\"name\"" in body, body)
+        assertFalse("<script" in body, label)
+        assertFalse("Zq7Picked" in body, label)
         for (secret in listOf("zq7tag", "@")) assertFalse(secret in body, secret)
-        assertTrue("lookup_resolve_total{outcome=\"$label\"}" in metrics(), label)
+        // As a fragment: the same message with the retry button.
+        val fragment = resolve(path = "/lookup?lang=en", headers = sameSite + ("X-VG-Fragment" to "1"))
+        assertEquals(HttpStatusCode.ServiceUnavailable, fragment.status, label)
+        val part = fragment.bodyAsText()
+        assertTrue("We couldn't look up this place just now." in part && "data-vg-retry" in part, part)
+        assertTrue("lookup_resolve_total{outcome=\"$label\"} 2.0" in metrics(), label)
         assertEquals(0, t.rowCount())
       }
     }
   }
 
   @Test
-  fun theFallbackHasNoScriptWhenSuggestionsAreOff() = testApplication {
-    val t = module("SUGGEST_GLOBAL_PER_HOUR" to "0")
-    install(t)
-    t.placeSource.lockHeld = true
-    val response = resolve()
-    assertEquals(HttpStatusCode.ServiceUnavailable, response.status)
-    val body = response.bodyAsText()
-    assertTrue("data-vg-reveal" in body, body)
-    assertFalse("<script" in body, body)
-  }
-
-  @Test
-  fun theFallbackEscapesTheNameAndDropsAnInvalidOne() = testApplication {
-    val t = module()
-    install(t)
-    t.placeSource.lockHeld = true
-    val escaped = resolve(name = "Tom & Jerry").bodyAsText()
-    assertTrue("value=\"Tom &amp; Jerry\"" in inputTag(escaped, "name"), escaped)
-    val invalid = resolve(name = "<b>Hiltl</b>").bodyAsText()
-    assertFalse("value=" in inputTag(invalid, "name"), invalid)
-    assertFalse("<b>Hiltl" in invalid)
-    val missing = resolve(name = null).bodyAsText()
-    assertFalse("value=" in inputTag(missing, "name"), missing)
-  }
-
-  @Test
-  fun theLandingPageItselfHasNoFallbackMarkers() = testApplication {
+  fun theLandingPageHasNoFallbackMarkers() = testApplication {
     install(module())
     val body = client.get("/").bodyAsText()
     assertFalse("data-vg-reveal" in body)
     assertFalse("We couldn't look up this place" in body)
-    assertTrue(Regex("""<div[^>]*id="vg-place-fields"""").containsMatchIn(body))
+    assertFalse("vg-place-fields" in body || "name=\"city\"" in body || "name=\"country\"" in body)
   }
 
   @Test
@@ -348,23 +309,23 @@ class LookupResolveTest {
   fun theHoneypotAndTheOriginCheckComeFirst() = testApplication {
     val t = module()
     install(t)
-    val bot = lookup(city = null, country = null, osm = "N1", website = "bot")
+    val bot = lookup(osm = "N1", website = "bot")
     assertEquals(HttpStatusCode.OK, bot.status)
     assertTrue("Nothing found" in bot.bodyAsText())
-    val foreign = lookup(city = null, country = null, osm = "N1", headers = mapOf(HttpHeaders.Origin to "https://evil.example"))
+    val foreign = lookup(osm = "N1", headers = mapOf(HttpHeaders.Origin to "https://evil.example"))
     assertEquals(HttpStatusCode.Forbidden, foreign.status)
     assertEquals(0, t.placeSource.findByIdCalls.get())
   }
 
   @Test
-  fun resolvesAndNameLookupsShareThePerClientBucket() = testApplication {
+  fun resolvesAndSubmitsWithoutAPickShareThePerClientBucket() = testApplication {
     val t = module(limits = emptyArray())
     install(t)
     val n = t.config.lookupRateLimitPerHour
-    repeat(n - 1) { assertEquals(HttpStatusCode.OK, lookup().status) }
+    repeat(n - 1) { assertEquals(HttpStatusCode.BadRequest, lookup(osm = null).status) }
     assertEquals(HttpStatusCode.OK, resolve().status)
     assertEquals(HttpStatusCode.TooManyRequests, resolve().status)
-    assertEquals(HttpStatusCode.TooManyRequests, lookup().status)
+    assertEquals(HttpStatusCode.TooManyRequests, lookup(osm = null).status)
     assertEquals(1, t.placeSource.findByIdCalls.get())
   }
 }

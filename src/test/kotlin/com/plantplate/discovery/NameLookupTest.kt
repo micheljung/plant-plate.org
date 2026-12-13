@@ -15,120 +15,97 @@ import kotlin.test.assertIs
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
+/** [NameLookup.resolve]: one picked object through [FakePlaceSource.findById], then its address. */
 class NameLookupTest {
   private val clock = MutableClock(Instant.parse("2026-12-08T10:00:00Z"))
   private val places = FakePlaceSource()
   private val scraper = FakeScraper()
+  private val n1 = OsmRef.parse("N1")!!
 
   private fun lookup(
     vararg overrides: Pair<String, String>,
     budget: GlobalBudget = GlobalBudget(120, clock),
   ): NameLookup = NameLookup(places, scraper, testConfig(*overrides), budget)
 
-  private fun NameLookup.run(name: String, timeout: Duration = Duration.ofSeconds(10)): LookupOutcome =
-    runBlocking { lookup(Country.CH, "Zürich", name, timeout) }
+  private fun NameLookup.run(timeout: Duration = Duration.ofSeconds(10)): LookupOutcome =
+    runBlocking { resolve(n1, timeout) }
 
-  private fun place(n: Int, name: String, email: String? = null, website: String? = null, street: String? = null) =
-    OsmPlace("node/$n", name, website, email, street = street, place = "Zürich")
+  /** Seeds `N1` as [place]. */
+  private fun pick(place: OsmPlace) {
+    places.byId[n1] = place
+  }
 
-  private fun found(outcome: LookupOutcome): List<Match> = assertIs<LookupOutcome.Found>(outcome).matches
+  private fun place(name: String = "Hiltl", email: String? = null, website: String? = null, street: String? = null) =
+    OsmPlace("node/1", name, website, email, street = street, place = "Zürich")
+
+  private fun found(outcome: LookupOutcome): Match = assertIs<LookupOutcome.Found>(outcome).matches.single()
 
   @Test
-  fun matchesAreFilteredByTheFoldedNameAndRankedExactPrefixSubstring() {
-    places.places = listOf(
-      place(1, "Haus Hiltl", email = "haus@hiltl.ch"),
-      place(2, "Tibits", email = "info@tibits.ch"),
-      place(3, "Hiltl Dachterrasse", email = "dach@hiltl.ch"),
-      place(4, "HILTL", email = "info@hiltl.ch", street = "Sihlstrasse 28"),
-    )
-    val matches = found(lookup().run("Hiltl"))
-    assertEquals(listOf("HILTL", "Hiltl Dachterrasse", "Haus Hiltl"), matches.map { it.name })
-    assertEquals(listOf("info@hiltl.ch", "dach@hiltl.ch", "haus@hiltl.ch"), matches.map { it.address })
-    assertEquals("Sihlstrasse 28", matches.first().street)
-    assertEquals("Zürich", matches.first().place)
-    assertEquals(listOf(FakePlaceSource.Search(Country.CH, "Zürich", null, "Hiltl")), places.searches)
+  fun anOsmAddressNeedsNoScrape() {
+    pick(place(email = "info@hiltl.ch", street = "Sihlstrasse 28"))
+    val match = found(lookup().run())
+    assertEquals("Hiltl" to "info@hiltl.ch", match.name to match.address)
+    assertEquals("Sihlstrasse 28", match.street)
+    assertEquals("Zürich", match.place)
+    assertEquals(1, places.findByIdCalls.get())
     assertTrue(scraper.calls.isEmpty(), "OSM addresses need no scrape")
   }
 
   @Test
   fun languageHintComesFromTheTagsOfATagOnlyPlace() {
-    places.places = listOf(
-      OsmPlace("node/1", "Hiltl", null, "info@hiltl.ch", postcode = "10115"),
-      OsmPlace("node/2", "Hiltl Zwei", null, "info@hiltl2.ch", postcode = "8001"),
-    )
-    assertEquals(listOf("de", null), found(lookup().run("Hiltl")).map { it.languageHint })
+    pick(OsmPlace("node/1", "Hiltl", null, "info@hiltl.ch", postcode = "10115"))
+    assertEquals("de", found(lookup().run()).languageHint)
+    pick(OsmPlace("node/1", "Hiltl", null, "info@hiltl.ch", postcode = "8001"))
+    assertEquals(null, found(lookup().run()).languageHint)
   }
 
   @Test
   fun languageHintComesFromTheScrapedHtmlLang() {
-    places.places = listOf(place(1, "Hiltl", website = "https://hiltl.ch"))
+    pick(place(website = "https://hiltl.ch"))
     scraper.results["https://hiltl.ch/"] = ScrapeResult("info@hiltl.ch", "en-GB")
-    assertEquals(listOf("en"), found(lookup().run("Hiltl")).map { it.languageHint })
+    assertEquals("en", found(lookup().run()).languageHint)
     // An unsupported page language is no hint: the visitor is asked.
     scraper.results["https://hiltl.ch/"] = ScrapeResult("info@hiltl.ch", "fr-CH")
-    assertEquals(listOf(null), found(lookup().run("Hiltl")).map { it.languageHint })
-  }
-
-  @Test
-  fun accentsAndSharpSAreFoldedInTheSecondFilter() {
-    places.places = listOf(place(1, "Café Zähringer", email = "a@zaehringer.ch"), place(2, "Gasthaus Straße", email = "b@strasse.ch"))
-    assertEquals(listOf("Café Zähringer"), found(lookup().run("Cafe Zahringer")).map { it.name })
-    assertEquals(listOf("Gasthaus Straße"), found(lookup().run("Strasse")).map { it.name })
-  }
-
-  @Test
-  fun atMostFiveMatchesAndNoScrapeBeyondThem() {
-    places.places = (1..7).map { place(it, "Hiltl $it", email = "info@hiltl$it.ch") } +
-      place(8, "Hiltl 8", website = "https://hiltl8.ch")
-    val matches = found(lookup().run("Hiltl"))
-    assertEquals((1..5).map { "Hiltl $it" }, matches.map { it.name })
-    assertTrue(scraper.calls.isEmpty(), "the best five were settled without scraping")
+    assertEquals(null, found(lookup().run()).languageHint)
   }
 
   @Test
   fun aScrapedAddressCountsOnlyOnTheOsmWebsitesOwnDomain() {
-    places.places = listOf(
-      place(1, "Hiltl Own", website = "https://www.own.ch"),
-      place(2, "Hiltl Agency", website = "https://agency-client.ch"),
-      place(3, "Hiltl Moved", website = "https://old.ch"),
-      place(4, "Hiltl Mail", email = "hiltl.mail@gmail.com"),
-    )
+    pick(place(website = "https://www.own.ch"))
     scraper.results["https://www.own.ch/"] = ScrapeResult("zq7kontakt@own.ch", "de")
+    val match = found(lookup().run())
+    assertEquals("zq7kontakt@own.ch", match.address)
+    assertEquals("www.own.ch", match.websiteHost)
+    // An agency address, or the address of the domain a site redirected to, is no match.
+    pick(place(website = "https://agency-client.ch"))
     scraper.results["https://agency-client.ch/"] = ScrapeResult("info@webagency.ch", "de")
-    // The site redirects to another domain; the scraper reports the address found there.
+    assertEquals(LookupOutcome.NotFound(listOf("https://agency-client.ch/"), false), lookup().run())
+    pick(place(website = "https://old.ch"))
     scraper.results["https://old.ch/"] = ScrapeResult("info@new.ch", "de")
-    val matches = found(lookup().run("Hiltl"))
-    assertEquals(listOf("Hiltl Own" to "zq7kontakt@own.ch", "Hiltl Mail" to "hiltl.mail@gmail.com"), matches.map { it.name to it.address })
-    assertEquals("www.own.ch", matches.first().websiteHost)
-    assertEquals(null, matches.last().websiteHost)
-    assertEquals(setOf("https://www.own.ch/", "https://agency-client.ch/", "https://old.ch/"), scraper.calls.toSet())
+    assertEquals(LookupOutcome.NotFound(listOf("https://old.ch/"), false), lookup().run())
+    // Without a website the tag stands unchecked.
+    pick(place(email = "hiltl.mail@gmail.com"))
+    val mail = found(lookup().run())
+    assertEquals("hiltl.mail@gmail.com", mail.address)
+    assertEquals(null, mail.websiteHost)
   }
 
   @Test
   fun anOsmTagNextToAWebsiteCountsOnlyOnThatWebsitesDomain() {
-    places.places = listOf(
-      place(1, "Hiltl Own Tag", email = "info@own.ch", website = "https://www.own.ch"),
-      place(2, "Hiltl Foreign Tag", email = "victim@target.ch", website = "https://foreign.ch"),
-      place(3, "Hiltl Foreign Fallback", email = "victim@target.ch", website = "https://fallback.ch"),
-      place(4, "Hiltl Foreign Dropped", email = "victim@target.ch", website = "https://dropped.ch"),
-      place(5, "Hiltl No Website", email = "hiltl.mail@gmail.com"),
-    )
+    pick(place(email = "info@own.ch", website = "https://www.own.ch"))
+    assertEquals("info@own.ch", found(lookup().run()).address)
+    assertTrue(scraper.calls.isEmpty(), "the matching tag needed no scrape")
     // A foreign tag is ignored and the website is scraped instead: its own-domain address is used,
     // anything else (or nothing) drops the place.
+    pick(place(email = "victim@target.ch", website = "https://foreign.ch"))
     scraper.results["https://foreign.ch/"] = ScrapeResult("kontakt@foreign.ch", "de")
+    assertEquals("kontakt@foreign.ch", found(lookup().run()).address)
+    pick(place(email = "victim@target.ch", website = "https://fallback.ch"))
     scraper.results["https://fallback.ch/"] = ScrapeResult("victim@target.ch", "de")
-    val matches = found(lookup().run("Hiltl"))
-    assertEquals(
-      setOf(
-        "Hiltl Own Tag" to "info@own.ch",
-        "Hiltl Foreign Tag" to "kontakt@foreign.ch",
-        "Hiltl No Website" to "hiltl.mail@gmail.com",
-      ),
-      matches.map { it.name to it.address }.toSet(),
-    )
-    assertEquals("www.own.ch", matches.first { it.name == "Hiltl Own Tag" }.websiteHost)
-    // The matching tag needed no scrape; the three places with a foreign tag were scraped.
-    assertEquals(setOf("https://foreign.ch/", "https://fallback.ch/", "https://dropped.ch/"), scraper.calls.toSet())
+    assertIs<LookupOutcome.NotFound>(lookup().run())
+    pick(place(email = "victim@target.ch", website = "https://dropped.ch"))
+    assertIs<LookupOutcome.NotFound>(lookup().run())
+    assertEquals(listOf("https://foreign.ch/", "https://fallback.ch/", "https://dropped.ch/"), scraper.calls.toList())
   }
 
   @Test
@@ -139,48 +116,41 @@ class NameLookupTest {
   }
 
   @Test
-  fun withoutUsableMatchesUpToThreeWebsitesAreHinted() {
-    places.places = (1..5).map { place(it, "Hiltl $it", website = "https://hiltl$it.ch") } + place(6, "Hiltl 6")
-    val outcome = assertIs<LookupOutcome.NotFound>(lookup().run("Hiltl"))
-    assertEquals(listOf("https://hiltl1.ch/", "https://hiltl2.ch/", "https://hiltl3.ch/"), outcome.websites)
+  fun withoutAnAddressTheWebsiteIsHintedAndAnUnknownObjectIsNotFound() {
+    pick(place(website = "https://hiltl.ch"))
+    val outcome = assertIs<LookupOutcome.NotFound>(lookup().run())
+    assertEquals(listOf("https://hiltl.ch/"), outcome.websites)
     assertFalse(outcome.incomplete)
-    places.places = emptyList()
-    assertEquals(LookupOutcome.NotFound(emptyList(), false), lookup().run("Hiltl"))
+    places.byId.clear()
+    assertEquals(LookupOutcome.NotFound(emptyList(), false), lookup().run())
   }
 
   @Test
-  fun scrapesThatOutliveTheBudgetAreDroppedAndMarkTheResultIncomplete() {
-    places.places = listOf(place(1, "Hiltl", website = "https://hiltl.ch"), place(2, "Hiltl 2", website = "https://hiltl2.ch"))
+  fun aScrapeThatOutlivesTheBudgetIsDroppedAndMarksTheResultIncomplete() {
+    pick(place(website = "https://hiltl.ch"))
     scraper.behaviour = { awaitCancellation() }
     val started = System.nanoTime()
-    val outcome = assertIs<LookupOutcome.NotFound>(lookup().run("Hiltl", timeout = Duration.ofMillis(500)))
+    val outcome = assertIs<LookupOutcome.NotFound>(lookup().run(timeout = Duration.ofMillis(500)))
     assertTrue((System.nanoTime() - started) / 1_000_000 < 5_000)
     assertTrue(outcome.incomplete)
-    assertEquals(listOf("https://hiltl.ch/", "https://hiltl2.ch/"), outcome.websites)
+    assertEquals(listOf("https://hiltl.ch/"), outcome.websites)
   }
 
   @Test
-  fun aSlowScrapeDropsOnlyItsCandidate() {
-    places.places = listOf(place(1, "Hiltl", website = "https://slow.ch"), place(2, "Hiltl 2", website = "https://fast.ch"))
-    scraper.behaviour = { url -> if ("slow" in url) awaitCancellation() else ScrapeResult("info@fast.ch", null) }
-    val matches = found(lookup().run("Hiltl", timeout = Duration.ofMillis(500)))
-    assertEquals(listOf("info@fast.ch"), matches.map { it.address })
-  }
-
-  @Test
-  fun aFailingScrapeDropsOnlyItsCandidate() {
-    places.places = listOf(place(1, "Hiltl", website = "https://broken.ch"), place(2, "Hiltl 2", website = "https://fast.ch"))
-    scraper.behaviour = { url -> if ("broken" in url) error("boom") else ScrapeResult("info@fast.ch", null) }
-    assertEquals(listOf("info@fast.ch"), found(lookup().run("Hiltl")).map { it.address })
+  fun aFailingScrapeMarksTheResultIncomplete() {
+    pick(place(website = "https://broken.ch"))
+    scraper.behaviour = { error("boom") }
+    val outcome = assertIs<LookupOutcome.NotFound>(lookup().run())
+    assertTrue(outcome.incomplete)
   }
 
   @Test
   fun overpassFailuresAndTimeoutsAreUnavailable() {
-    places.then { throw DiscoveryException("Overpass returned HTTP 500") }
-    assertSame(LookupOutcome.Unavailable, lookup().run("Hiltl"))
-    places.then { awaitCancellation() }
+    places.byIdBehaviour = { throw DiscoveryException("Overpass returned HTTP 500") }
+    assertSame(LookupOutcome.Unavailable, lookup().run())
+    places.byIdBehaviour = { awaitCancellation() }
     val started = System.nanoTime()
-    assertSame(LookupOutcome.Unavailable, lookup().run("Hiltl", timeout = Duration.ofMillis(300)))
+    assertSame(LookupOutcome.Unavailable, lookup().run(timeout = Duration.ofMillis(300)))
     assertTrue((System.nanoTime() - started) / 1_000_000 < 5_000)
   }
 
@@ -188,38 +158,37 @@ class NameLookupTest {
   fun aBusyLockAnswersLockBusyAndLeavesTheBudgetUntouched() {
     val budget = GlobalBudget(5, clock)
     places.lockHeld = true
-    places.places = listOf(place(1, "Hiltl", email = "info@hiltl.ch"))
-    assertSame(LookupOutcome.LockBusy, lookup(budget = budget).run("Hiltl"))
+    pick(place(email = "info@hiltl.ch"))
+    assertSame(LookupOutcome.LockBusy, lookup(budget = budget).run())
     assertEquals(5, budget.remaining())
-    assertTrue(places.searches.isEmpty())
   }
 
   @Test
-  fun anExhaustedBudgetAnswersGlobalLimitedWithoutAnOverpassRequest() {
+  fun anExhaustedBudgetAnswersGlobalLimited() {
     val budget = GlobalBudget(1, clock)
     assertTrue(budget.tryCharge())
-    places.places = listOf(place(1, "Hiltl", email = "info@hiltl.ch"))
-    assertSame(LookupOutcome.GlobalLimited, lookup(budget = budget).run("Hiltl"))
-    assertTrue(places.searches.isEmpty())
-    assertEquals(1, places.findByNameCalls.get())
+    pick(place(email = "info@hiltl.ch"))
+    assertSame(LookupOutcome.GlobalLimited, lookup(budget = budget).run())
+    assertEquals(1, places.findByIdCalls.get())
   }
 
   @Test
   fun theBudgetIsChargedExactlyOncePerOverpassRequest() {
     val budget = GlobalBudget(5, clock)
-    places.places = listOf(place(1, "Hiltl", website = "https://hiltl.ch"), place(2, "Hiltl 2", website = "https://hiltl2.ch"))
+    pick(place(website = "https://hiltl.ch"))
     scraper.results["https://hiltl.ch/"] = ScrapeResult("info@hiltl.ch", null)
-    found(lookup(budget = budget).run("Hiltl"))
+    found(lookup(budget = budget).run())
     assertEquals(4, budget.remaining())
-    lookup(budget = budget).run("Nothing")
+    places.byId.clear()
+    lookup(budget = budget).run()
     assertEquals(3, budget.remaining())
   }
 
   @Test
   fun aZeroGlobalBudgetPausesWithoutAnyCall() {
-    places.places = listOf(place(1, "Hiltl", website = "https://hiltl.ch"))
-    assertSame(LookupOutcome.Paused, lookup("LOOKUP_GLOBAL_PER_HOUR" to "0", budget = GlobalBudget(0, clock)).run("Hiltl"))
-    assertEquals(0, places.findByNameCalls.get())
+    pick(place(website = "https://hiltl.ch"))
+    assertSame(LookupOutcome.Paused, lookup("LOOKUP_GLOBAL_PER_HOUR" to "0", budget = GlobalBudget(0, clock)).run())
+    assertEquals(0, places.findByIdCalls.get())
     assertTrue(scraper.calls.isEmpty())
   }
 

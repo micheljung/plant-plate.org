@@ -1,6 +1,5 @@
 package com.plantplate.plugins
 
-import com.plantplate.discovery.OsmPlace
 import com.plantplate.support.ALREADY_CONTACTED_TEXT
 import com.plantplate.support.QUEUED_TEXT
 import com.plantplate.support.TestModule
@@ -20,7 +19,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
-/** AC 12: concurrent lookup + confirm pairs for one address through the web layer yield one row and one mail. */
+/** AC 12: concurrent pick + confirm pairs for one address through the web layer yield one row and one mail. */
 class ConcurrencyTest {
   // Every client comes from its own /24 (10.$i.0.1), so neither the per-IP nor the per-network limits trip.
   private val t = TestModule("TRUST_FORWARDED_HEADERS" to "true")
@@ -33,14 +32,13 @@ class ConcurrencyTest {
     install(t)
     startApplication()
     val bases = listOf("info@restaurant.ch", "Info@Restaurant.CH", " INFO@restaurant.ch", "info@RESTAURANT.ch ", "\tinfo@restaurant.ch")
-    repeat(50) { i ->
-      t.placeSource.then { listOf(OsmPlace("node/1", "Hiltl", null, bases[i % bases.size], place = "Zürich")) }
-    }
+    // One picked object per client, each tagged with a variant of the same address.
+    for (i in 1..50) t.seedPick(ref = "N$i", address = bases[i % bases.size])
     val responses = coroutineScope {
       (1..50).map { i ->
         async {
           val headers = mapOf("X-Forwarded-For" to "10.$i.0.1")
-          val found = lookup(headers = headers)
+          val found = lookup(osm = "N$i", headers = headers)
           val id = lookupIdIn(found.bodyAsText())
           val response = confirm(id, headers = headers)
           found.status to (response.status to response.bodyAsText())

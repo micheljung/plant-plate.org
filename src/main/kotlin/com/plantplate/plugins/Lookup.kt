@@ -1,15 +1,12 @@
 package com.plantplate.plugins
 
 import com.plantplate.config.AppConfig
-import com.plantplate.discovery.Country
 import com.plantplate.discovery.LookupOutcome
 import com.plantplate.discovery.Match
 import com.plantplate.discovery.NameLookup
 import com.plantplate.discovery.OsmRef
 import com.plantplate.discovery.PendingLookups
 import com.plantplate.discovery.PendingMatch
-import com.plantplate.discovery.PlaceName
-import com.plantplate.discovery.RestaurantName
 import com.plantplate.discovery.storableUrl
 import com.plantplate.i18n.UiLang
 import com.plantplate.i18n.uiLang
@@ -35,25 +32,22 @@ private val mailLanguages = listOf("de", "en")
 private val languages = mailLanguages.toSet()
 
 /**
- * The public intake: `POST /lookup` searches a restaurant by name, city and country ([NameLookup])
- * and shows up to five matches without their addresses; the found addresses wait in [PendingLookups]
- * under a random id that each match's form posts to `POST /confirm`, which queues the chosen one
- * through [RecipientRepository.submit]. One confirm per lookup: the id is spent by the first one.
- *
- * With a non-empty `osm` field (a picked suggestion, e.g. `N123`) the lookup resolves that one object
- * instead ([NameLookup.resolve]); city and country are ignored, and the posted name only refills the
- * landing form, which a failed resolve shows again (503) so the visitor can search by name and city.
+ * The public intake: `POST /lookup` resolves a picked suggestion, the `osm` field (e.g. `N123`), through
+ * [NameLookup.resolve]; the posted name is ignored. Without a pick (`osm` missing or empty, e.g. a
+ * submit without the script) or with an unparseable ref it answers 400 "please pick a suggestion" and
+ * stores nothing; a failed resolve answers 503 "temporarily unavailable". There is no search by name.
  * The pick is the visitor's confirmation: with a language hint ([Match.languageHint]) the found
- * address is queued at once; without one the only question left is the mail language, whose buttons
- * post the pending lookup to `/confirm`.
+ * address is queued at once through [RecipientRepository.submit]; without one the only question left
+ * is the mail language, whose buttons post the pending lookup ([PendingLookups], a random id spent by
+ * the first confirm) to `POST /confirm`.
  *
  * With the `X-VG-Fragment` request header (the script's pick) `/lookup`, `/confirm` and their error pages
  * answer an HTML fragment (no shell, `Vary: X-VG-Fragment`) instead of the full page. `/confirm` requires
  * a `language` (`de` or `en`), checked before the lookup is spent, so an invalid one counts as `invalid`
  * and the visitor can retry.
  *
- * Metrics carry outcome labels only: `lookup_total{outcome}`, `lookup_resolve_total{outcome}` and
- * `lookup_confirm_total{outcome}`. Nothing about the query, the places or the addresses is logged.
+ * Metrics carry outcome labels only: `lookup_total{outcome}` (only `no_pick`), `lookup_resolve_total{outcome}`
+ * and `lookup_confirm_total{outcome}`. Nothing about the query, the places or the addresses is logged.
  */
 fun Application.configureLookup(
   config: AppConfig,
@@ -111,95 +105,56 @@ fun Application.configureLookup(
           ) {
             return@post call.respondStatus(HttpStatusCode.Forbidden, ui, forbiddenView(ui))
           }
-          val queueFull = suspend { repo.countCreatedSince(RecipientRepository.utcDayStart(clock.millis())) >= config.dailyQueueCap }
-          // A picked suggestion: resolve that one object.
-          if (!params["osm"].isNullOrEmpty()) {
-            val ref = OsmRef.parse(params["osm"])
-            if (ref == null) {
-              resolveCounted("invalid")
-              return@post call.respondStatus(HttpStatusCode.BadRequest, ui, lookupInvalidView(ui))
-            }
-            if (queueFull()) {
-              resolveCounted("queue_full")
-              return@post call.respondStatus(HttpStatusCode.ServiceUnavailable, ui, queueFullView(ui))
-            }
-            when (val outcome = lookup.resolve(ref)) {
-              is LookupOutcome.Found -> {
-                resolveCounted("found")
-                // The pick was the visitor's confirmation: one object, so one match.
-                val match = outcome.matches.first()
-                val pendingMatch = match.pending(city = match.place)
-                // Queued at once only with positive same-origin evidence (`sameOrigin` lets a request
-                // without Origin and Referer through; here no lookup id guards the write) and within
-                // the client's queue budget; otherwise the language question, through `/confirm`.
-                val language = match.languageHint?.takeIf { it in languages && call.provenSameOrigin() }
-                if (language != null) {
-                  if (!pickQueueBudget.tryCharge(call.request.origin.remoteAddress)) {
-                    confirmCounted("pick_rate_limited")
-                    return@post call.respondStatus(HttpStatusCode.TooManyRequests, ui, tooManyRequestsView(ui))
-                  }
-                  val (status, view) = call.queue(pendingMatch, language, pick = true)
-                  return@post call.respondStatus(status, ui, view)
-                }
-                // No language signal: the one question left, answered through `/confirm`.
-                val id = pending.put(listOf(pendingMatch))
-                call.respondView(
-                  full = { languagePage(ui, match, id) },
-                  fragment = {
-                    languageBody(ui, match, id)
-                    retryButton(ui, primary = false)
-                  },
-                )
-              }
-              is LookupOutcome.NotFound -> {
-                resolveCounted(if (outcome.websites.isEmpty()) "not_found" else "not_found_website")
-                call.respondStatus(ui = ui, view = notFoundView(ui, outcome.websites, outcome.incomplete))
-              }
-              LookupOutcome.Unavailable, LookupOutcome.LockBusy, LookupOutcome.GlobalLimited, LookupOutcome.Paused -> {
-                resolveCounted(failureLabel(outcome))
-                // Never a dead end: the landing form again, name kept, city and country shown; in the
-                // pick flow the notice with the retry, which restores that form in place.
-                val fallback = LandingFallback(name = RestaurantName.normalize(params["name"]))
-                val counts = repo.landingCounts()
-                call.respondView(
-                  HttpStatusCode.ServiceUnavailable,
-                  full = { landingPage(ui, counts, fallback, suggestionsEnabled = config.suggestionsEnabled, lookupTimeout = config.lookupTimeout) },
-                  fragment = { statusBody(ui, resolveFailedView(ui), back = false) },
-                )
-              }
-            }
-            return@post
+          // 3. No pick (a typed name only, e.g. without the script): nothing is searched or stored.
+          if (params["osm"].isNullOrEmpty()) {
+            counted("no_pick")
+            return@post call.respondStatus(HttpStatusCode.BadRequest, ui, pickSuggestionView(ui))
           }
-          // 3. Validation; the input is never echoed.
-          val name = RestaurantName.normalize(params["name"])
-          val city = PlaceName.normalize(params["city"])
-          val country = Country.fromIso(params["country"])
-          if (name == null || city == null || country == null) {
-            counted("invalid")
-            return@post call.respondStatus(HttpStatusCode.BadRequest, ui, lookupInvalidView(ui))
+          // 4. The picked suggestion: resolve that one object.
+          val ref = OsmRef.parse(params["osm"])
+          if (ref == null) {
+            resolveCounted("invalid")
+            return@post call.respondStatus(HttpStatusCode.BadRequest, ui, pickSuggestionView(ui))
           }
-          // 4. Nothing can be queued today: no Overpass request either.
-          if (queueFull()) {
-            counted("queue_full")
+          if (repo.countCreatedSince(RecipientRepository.utcDayStart(clock.millis())) >= config.dailyQueueCap) {
+            resolveCounted("queue_full")
             return@post call.respondStatus(HttpStatusCode.ServiceUnavailable, ui, queueFullView(ui))
           }
-          // 5. The search.
-          when (val outcome = lookup.lookup(country, city, name)) {
+          when (val outcome = lookup.resolve(ref)) {
             is LookupOutcome.Found -> {
-              val id = pending.put(outcome.matches.map { it.pending(city = it.place ?: city) })
-              counted("found")
-              call.respondView(full = { matchesPage(ui, outcome.matches, id) }, fragment = {
-                matchesBody(ui, outcome.matches, id)
-                retryButton(ui)
-              })
+              resolveCounted("found")
+              // The pick was the visitor's confirmation: one object, so one match.
+              val match = outcome.matches.first()
+              val pendingMatch = match.pending()
+              // Queued at once only with positive same-origin evidence (`sameOrigin` lets a request
+              // without Origin and Referer through; here no lookup id guards the write) and within
+              // the client's queue budget; otherwise the language question, through `/confirm`.
+              val language = match.languageHint?.takeIf { it in languages && call.provenSameOrigin() }
+              if (language != null) {
+                if (!pickQueueBudget.tryCharge(call.request.origin.remoteAddress)) {
+                  confirmCounted("pick_rate_limited")
+                  return@post call.respondStatus(HttpStatusCode.TooManyRequests, ui, tooManyRequestsView(ui))
+                }
+                val (status, view) = call.queue(pendingMatch, language, pick = true)
+                return@post call.respondStatus(status, ui, view)
+              }
+              // No language signal: the one question left, answered through `/confirm`.
+              val id = pending.put(listOf(pendingMatch))
+              call.respondView(
+                full = { languagePage(ui, match, id) },
+                fragment = {
+                  languageBody(ui, match, id)
+                  retryButton(ui, primary = false)
+                },
+              )
             }
             is LookupOutcome.NotFound -> {
-              counted("not_found")
+              resolveCounted(if (outcome.websites.isEmpty()) "not_found" else "not_found_website")
               call.respondStatus(ui = ui, view = notFoundView(ui, outcome.websites, outcome.incomplete))
             }
             LookupOutcome.Unavailable, LookupOutcome.LockBusy, LookupOutcome.GlobalLimited, LookupOutcome.Paused -> {
-              counted(failureLabel(outcome))
-              call.respondStatus(HttpStatusCode.ServiceUnavailable, ui, unavailableView(ui))
+              resolveCounted(failureLabel(outcome))
+              call.respondStatus(HttpStatusCode.ServiceUnavailable, ui, resolveFailedView(ui))
             }
           }
         }
@@ -247,8 +202,8 @@ private fun ApplicationCall.provenSameOrigin(): Boolean =
   request.headers[HttpHeaders.Origin] != null || request.headers[HttpHeaders.Referrer] != null ||
     request.headers["Sec-Fetch-Site"] == "same-origin"
 
-/** The match as it waits for its confirm: the [city] given (OSM `addr:city`, else the typed one), the website by rule W. */
-private fun Match.pending(city: String?) = PendingMatch(address, osmId, name, city, storableUrl(website))
+/** The match as it waits for its confirm: the city from OSM (`addr:city`, else none), the website by rule W. */
+private fun Match.pending() = PendingMatch(address, osmId, name, place, storableUrl(website))
 
 private fun failureLabel(outcome: LookupOutcome): String = when (outcome) {
   LookupOutcome.LockBusy -> "lock_busy"
@@ -257,83 +212,12 @@ private fun failureLabel(outcome: LookupOutcome): String = when (outcome) {
   else -> "unavailable"
 }
 
-/** The confirm button of every match card. */
-private fun confirmLabel(ui: UiLang) = ui.t(de = "Anfrage senden", en = "Send request")
-
-/** The classic search's matches: one card per match, each with its own confirm form. */
-private fun HTML.matchesPage(ui: UiLang, matches: List<Match>, id: String) =
-  page(ui.t(de = "Treffer", en = "Matches"), ui) {
-    section(classes = "vg-narrow") {
-      matchesBody(ui, matches, id)
-      newSearchLink(ui)
-    }
-  }
-
 private fun FlowContent.newSearchLink(ui: UiLang) {
   p { a(href = ui.href("/"), classes = "btn btn-outline-secondary") { +ui.t(de = "Neue Suche", en = "New search") } }
 }
 
-/** The heading, the note that the address stays hidden, and one [matchCard] per match. */
-private fun FlowContent.matchesBody(ui: UiLang, matches: List<Match>, id: String) {
-  h1(classes = "h3 mb-3") { +ui.t(de = "Welchen Betrieb meinst du?", en = "Which place do you mean?") }
-  p(classes = "text-body-secondary") {
-    +ui.t(
-      de = "Pro Suche kannst du einen Treffer wählen. Die gefundenen E-Mail-Adressen zeigen wir nicht an.",
-      en = "You can choose one match per search. We do not show the e-mail addresses we found.",
-    )
-  }
-  matches.forEachIndexed { index, match -> matchCard(ui, match, index, id) }
-}
-
 /** The endonym of a mail language, whatever the UI language. */
 private fun endonym(code: String) = if (code == "de") "Deutsch" else "English"
-
-/**
- * One match as a card: name, street and town, the website host as text, and its own confirm form.
- * With a language hint the language travels as a hidden field and a short line names it; without
- * one a select, preset to the UI language, asks for it.
- */
-internal fun FlowContent.matchCard(ui: UiLang, match: Match, index: Int, lookupId: String) {
-  div(classes = "card vg-match mb-3") {
-    div(classes = "card-body") {
-      h2(classes = "h5 card-title mb-1") { +match.name }
-      val where = listOfNotNull(match.street, match.place).joinToString(", ")
-      if (where.isNotEmpty()) p(classes = "card-text mb-0") { +where }
-      match.websiteHost?.let { p(classes = "card-text small text-body-secondary mb-0") { +it } }
-      form(action = ui.href("/confirm"), method = FormMethod.post, encType = FormEncType.applicationXWwwFormUrlEncoded, classes = "mt-3") {
-        hiddenInput(name = "lookup") { value = lookupId }
-        hiddenInput(name = "match") { value = index.toString() }
-        val hint = match.languageHint?.takeIf { it in languages }
-        // Language and button side by side from `sm` up, stacked on phones.
-        div(classes = "row g-2 align-items-end") {
-          div(classes = "col-sm") {
-            if (hint != null) {
-              hiddenInput(name = "language") { value = hint }
-              p(classes = "small text-body-secondary mb-0") {
-                +ui.t(de = "E-Mail auf ", en = "E-mail in ")
-                +(if (hint == "de") ui.t(de = "Deutsch", en = "German") else ui.t(de = "Englisch", en = "English"))
-              }
-            } else {
-              label(classes = "form-label") {
-                htmlFor = "language-$index"
-                +ui.t(de = "Sprache der E-Mail", en = "Language of the e-mail")
-              }
-              select(classes = "form-select") {
-                id = "language-$index"
-                name = "language"
-                for (code in mailLanguages) option { value = code; selected = ui.lang.code == code; +endonym(code) }
-              }
-            }
-          }
-          div(classes = "col-sm-auto") {
-            button(type = ButtonType.submit, classes = "btn btn-primary w-100 vg-match-submit") { +confirmLabel(ui) }
-          }
-        }
-        honeypot(ui)
-      }
-    }
-  }
-}
 
 /** A picked place without a language signal, as a full page (the pick posted without the script's stage). */
 private fun HTML.languagePage(ui: UiLang, match: Match, id: String) =
@@ -408,14 +292,13 @@ internal fun notFoundView(ui: UiLang, websites: List<String>, incomplete: Boolea
   }
 }
 
-private fun lookupInvalidView(ui: UiLang) = StatusView(
-  Status.Error,
-  title = ui.t(de = "Ungültige Eingabe", en = "Invalid input"),
+/** `POST /lookup` without a usable pick: the search works only through the suggestion list. */
+private fun pickSuggestionView(ui: UiLang) = StatusView(
+  Status.Warn,
+  title = ui.t(de = "Bitte wähle einen Vorschlag", en = "Please pick a suggestion"),
   message = ui.t(
-    de = "Bitte gib einen Namen (bis 100 Zeichen: Buchstaben, Ziffern, Leerzeichen und & ' . , / ( ) + -) und einen Ort " +
-      "(nur Buchstaben) ein und wähle ein Land.",
-    en = "Please enter a name (up to 100 characters: letters, digits, spaces and & ' . , / ( ) + -) and a town " +
-      "(letters only), and choose a country.",
+    de = "Tippe den Namen und wähle den Betrieb aus der Vorschlagsliste. Die Suche braucht JavaScript.",
+    en = "Type the name and choose the place from the suggestion list. The search needs JavaScript.",
   ),
 )
 
@@ -441,5 +324,8 @@ private fun expiredView(ui: UiLang) = StatusView(
 private fun resolveFailedView(ui: UiLang) = StatusView(
   Status.Warn,
   title = ui.t(de = "Vorübergehend nicht verfügbar", en = "Temporarily unavailable"),
-  message = fallbackNotice(ui),
+  message = ui.t(
+    de = "Dieser Eintrag lässt sich gerade nicht abrufen. Bitte versuche es in einigen Minuten erneut.",
+    en = "We couldn't look up this place just now. Please try again in a few minutes.",
+  ),
 )

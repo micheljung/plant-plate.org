@@ -3,6 +3,7 @@ package com.plantplate
 import com.plantplate.admin.NimbusOidcClient
 import com.plantplate.discovery.Country
 import com.plantplate.discovery.DisabledPlaceSource
+import com.plantplate.discovery.OsmRef
 import com.plantplate.discovery.DisabledScraper
 import com.plantplate.discovery.HttpWebsiteScraper
 import com.plantplate.discovery.OverpassPlaceSource
@@ -67,7 +68,7 @@ class NoNetworkTest {
     runBlocking {
       assertFailsWith<IllegalStateException> { DisabledPlaceSource.find(Country.CH, "Bern", null) }
       assertFailsWith<IllegalStateException> {
-        DisabledPlaceSource.findByName(Country.CH, "Bern", "Hiltl", Duration.ofSeconds(1)) { true }
+        DisabledPlaceSource.findById(OsmRef.parse("N1")!!, Duration.ofSeconds(1)) { true }
       }
       assertFailsWith<IllegalStateException> { DisabledScraper.scrape("https://roessli.ch") }
     }

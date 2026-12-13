@@ -6,7 +6,6 @@ import com.plantplate.outreach.TerminalFailure
 import com.plantplate.support.SUGGEST_SCRIPT_TAG
 import com.plantplate.support.TestModule
 import com.plantplate.support.install
-import com.plantplate.support.lookup
 import io.ktor.client.request.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
@@ -30,7 +29,7 @@ class LandingPageTest {
     assertNotNull(Regex("<$name\\b[^>]*name=\"$nameAttr\"[^>]*>").find(body), "<$name name=$nameAttr>").value
 
   @Test
-  fun formHasNameCityCountryLanguageAndHoneypot() = formFields(t)
+  fun formHasNameOsmAndHoneypot() = formFields(t)
 
   @Test
   fun formIsTheSameWithAdminConfigured() {
@@ -49,13 +48,15 @@ class LandingPageTest {
     val body = response.bodyAsText()
 
     tag(body, "input", "name")
-    tag(body, "input", "city")
-    assertTrue("<option value=\"CH\" selected=\"selected\">" in body, body)
-    assertTrue("<option value=\"DE\">" in body, body)
+    val osm = tag(body, "input", "osm")
+    assertTrue("type=\"hidden\"" in osm, osm)
+    // Name only: no town, no country, no fallback fields.
+    assertFalse("name=\"city\"" in body || "id=\"city\"" in body, body)
+    assertFalse("name=\"country\"" in body || "id=\"country\"" in body || "<select" in body, body)
+    assertFalse("vg-place-fields" in body || "data-vg-reveal" in body || "data-vg-msg-fallback" in body, body)
     assertFalse("emailAddress" in body, "no e-mail input")
     assertFalse("type=\"email\"" in body, "no e-mail input type")
-    tag(body, "select", "country")
-    // The mail language is chosen per match on the matches page, not here.
+    // The mail language is asked after a pick, not here.
     assertFalse("name=\"language\"" in body, body)
 
     val honeypot = tag(body, "input", "website")
@@ -88,9 +89,11 @@ class LandingPageTest {
     val german = client.get("/?lang=de").bodyAsText()
     assertTrue("data-vg-suggest=\"/suggest?lang=de\"" in german, german)
     assertTrue("data-vg-country-ch=\"Schweiz\"" in german, german)
-    // Without the script the old form is complete: town still required, no data-vg-reveal.
-    assertTrue("required" in tag(body, "input", "city"))
-    assertFalse("data-vg-reveal" in body, "reveal only in the resolve fallback")
+    // The messages for a submit without a pick and for failed suggestions, in the UI language.
+    assertTrue("data-vg-msg-pick=\"Type the name and choose the place from the suggestion list.\"" in body, body)
+    assertTrue("data-vg-msg-unavailable=\"Suggestions are unavailable right now. Please try again later.\"" in body, body)
+    assertTrue("data-vg-msg-pick=\"Tippe den Namen und wähle den Betrieb aus der Vorschlagsliste.\"" in german, german)
+    assertFalse("JavaScript" in body || "JavaScript" in german, "only the no-script page says it")
   }
 
   /**
@@ -155,23 +158,16 @@ class LandingPageTest {
   }
 
   @Test
-  fun scriptOnlyWhenSuggestionsAreEnabled() {
-    testApplication {
-      install(t)
-      val body = client.get("/").bodyAsText()
-      assertEquals(1, Regex("<script\\b").findAll(body).count(), body)
-      assertTrue(SUGGEST_SCRIPT_TAG in body, body)
-    }
-    for (off in listOf("SUGGEST_GLOBAL_PER_HOUR", "LOOKUP_GLOBAL_PER_HOUR")) {
-      TestModule(off to "0").use { module ->
+  fun scriptAndStageAreAlwaysThere() {
+    for (env in listOf(emptyArray(), arrayOf("SUGGEST_GLOBAL_PER_HOUR" to "0"), arrayOf("LOOKUP_GLOBAL_PER_HOUR" to "0"))) {
+      TestModule(*env).use { module ->
         testApplication {
           install(module)
           val body = client.get("/").bodyAsText()
-          assertFalse("<script" in body, off)
-          assertFalse("vg-pick-stage" in body, "no stage without the script: $off")
-          // The form itself does not change shape.
+          assertEquals(1, Regex("<script\\b").findAll(body).count(), env.toList().toString())
+          assertTrue(SUGGEST_SCRIPT_TAG in body, body)
+          assertTrue("id=\"vg-pick-stage\"" in body, env.toList().toString())
           tag(body, "input", "osm")
-          tag(body, "input", "city")
         }
       }
     }
@@ -247,18 +243,5 @@ class LandingPageTest {
       val rows = Regex("<li class=\"list-group-item\">").findAll(client.get(path).bodyAsText()).count()
       assertEquals(en.getValue(id).first, rows.toLong(), path)
     }
-  }
-
-  @Test
-  fun resolveFallbackShowsTheSameCounters() = testApplication {
-    install(t)
-    t.sentBusiness("b@zq8-silent.ch", "Silent")
-    t.clock.advance(Duration.ofDays(30))
-    t.placeSource.lockHeld = true
-    val fallback = lookup(city = null, country = null, osm = "N1")
-    assertEquals(HttpStatusCode.ServiceUnavailable, fallback.status)
-    val shown = counters(fallback.bodyAsText())
-    assertEquals(listOf(1L, 0L, 1L), shown.values.map { it.first })
-    assertEquals(counters(client.get("/").bodyAsText()), shown)
   }
 }

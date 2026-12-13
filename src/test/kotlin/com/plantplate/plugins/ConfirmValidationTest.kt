@@ -1,11 +1,11 @@
 package com.plantplate.plugins
 
-import com.plantplate.discovery.OsmPlace
 import com.plantplate.support.TestModule
 import com.plantplate.support.confirm
 import com.plantplate.support.install
 import com.plantplate.support.lookup
 import com.plantplate.support.lookupIdIn
+import com.plantplate.support.pickForLanguage
 import io.ktor.client.statement.*
 import io.ktor.http.*
 import io.ktor.server.testing.*
@@ -17,7 +17,7 @@ import kotlin.test.assertTrue
 
 /**
  * AC 2 for the confirm step: a bad or spent confirm gets a 400 page, no row, no mail, and nothing
- * the visitor sent is echoed. Search input validation is in [LookupValidationTest].
+ * the visitor sent is echoed. A lookup without a usable pick is in [LookupValidationTest].
  */
 class ConfirmValidationTest {
   private val t = TestModule(
@@ -30,9 +30,10 @@ class ConfirmValidationTest {
   @AfterTest
   fun tearDown() = t.close()
 
-  private suspend fun ApplicationTestBuilder.found(vararg addresses: String): String {
-    t.placeSource.places = addresses.mapIndexed { i, a -> OsmPlace("node/$i", "Hiltl", null, a, place = "Zürich") }
-    return assertNotNull(lookupIdIn(lookup().bodyAsText()))
+  /** A pick of a place tagged with [address], without a language signal; returns the lookup id. */
+  private suspend fun ApplicationTestBuilder.found(address: String): String {
+    t.seedPick(address = address)
+    return pickForLanguage()
   }
 
   @Test
@@ -83,23 +84,22 @@ class ConfirmValidationTest {
     assertEquals(0, t.rowCount())
     assertTrue(t.mailer.attempts.isEmpty())
     // The same lookup id still works with a valid language, with no second search.
-    assertEquals(1, t.placeSource.findByNameCalls.get())
+    assertEquals(1, t.placeSource.findByIdCalls.get())
     assertEquals(HttpStatusCode.OK, confirm(id, language = "en").status)
     assertEquals("en", assertNotNull(t.repo.findByAddress("info@restaurant.ch")).language)
     assertEquals(1, t.rowCount())
-    assertEquals(1, t.placeSource.findByNameCalls.get())
+    assertEquals(1, t.placeSource.findByIdCalls.get())
   }
 
   @Test
   fun junkAndExampleAddressesFromThePlaceSourceAreNeverOffered() = testApplication {
     install(t)
-    t.placeSource.places = listOf(
-      OsmPlace("node/1", "Hiltl", null, "info@example.com", place = "Zürich"),
-      OsmPlace("node/2", "Hiltl", null, "info@wegwerf.ch", place = "Zürich"),
-      OsmPlace("node/3", "Hiltl", null, "info+promo@restaurant.ch", place = "Zürich"),
-    )
-    val response = lookup()
-    assertTrue(lookupIdIn(response.bodyAsText()) == null, "no match carries a confirm form")
+    for (junk in listOf("info@example.com", "info@wegwerf.ch", "info+promo@restaurant.ch")) {
+      t.seedPick(address = junk)
+      val response = lookup(osm = "N1")
+      assertTrue(lookupIdIn(response.bodyAsText()) == null, junk)
+      assertTrue("Nothing found" in response.bodyAsText(), junk)
+    }
     assertEquals(0, t.rowCount())
   }
 

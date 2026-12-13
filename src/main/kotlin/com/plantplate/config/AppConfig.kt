@@ -98,19 +98,13 @@ data class AppConfig(
   val suggestRateLimitPerHour: Int,
   /** `SUGGEST_NET_RATE_LIMIT_PER_HOUR`: suggestion requests per IPv4 /24 or IPv6 /48 per hour. */
   val suggestNetRateLimitPerHour: Int,
-  /** `SUGGEST_GLOBAL_PER_HOUR`: Photon requests per hour, process-wide; 0 switches suggestions off. */
+  /** `SUGGEST_GLOBAL_PER_HOUR`: Photon requests per hour, process-wide; 0 blocks suggestions (`/suggest` answers 503). */
   val suggestGlobalPerHour: Int,
   /** `SUGGEST_TIMEOUT_SECONDS`: time budget of one suggestion request. */
   val suggestTimeout: Duration,
   /** `SUGGEST_MAX_ROWS`: suggestion rows returned to the browser. */
   val suggestMaxRows: Int,
 ) {
-  /**
-   * Suggestions need both budgets: without the lookup budget a pick could never be resolved, so the
-   * dropdown would only lead to fallbacks. Computed here once; routes and pages read only this.
-   */
-  val suggestionsEnabled: Boolean get() = suggestGlobalPerHour > 0 && lookupGlobalPerHour > 0
-
   companion object {
     private val localHosts = setOf("localhost", "127.0.0.1", "::1", "[::1]")
 

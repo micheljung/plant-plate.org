@@ -1,13 +1,14 @@
 # plant-plate.org
 
-A web service for the plant-plate.org initiative. Visitors submit a restaurant's e-mail address
-and a language. The app queues the address, and a background worker sends that restaurant one
+A web service for the plant-plate.org initiative. Visitors type a restaurant's name and pick it
+from the suggestions; the app looks up its address (never shown) and queues it, and a background
+worker sends that restaurant one
 templated, non-commercial request to offer a vegan menu. Each address is contacted at most once;
 there are no follow-ups.
 
 ## Status
 
-- Built: submit form, queue and sending worker, admin discovery through OSM/Overpass with manual
+- Built: name search through suggestions (pick only), queue and sending worker, admin discovery through OSM/Overpass with manual
   review, DE/EN outreach template, health and Prometheus metrics, Docker image.
 - Built: the upload page behind `{{Upload-URL}}` (`/upload/<token>`, a confirmation with an optional
   menu link or note, reviewed by an admin), the public catalogue behind `{{Verzeichnis-URL}}`
@@ -21,15 +22,22 @@ there are no follow-ups.
 
 ## How it works
 
-**Visitor flow.** `GET /` shows the landing page; `POST /submit` runs these checks in order
-(`plugins/Templating.kt`):
+**Visitor flow.** `GET /` shows the landing page with one field, the restaurant name. While the
+visitor types, `suggest.js` asks `POST /suggest` (our server asks Photon); a picked suggestion posts
+its OSM id to `POST /lookup` (`plugins/Lookup.kt`), which runs these checks in order:
 
-1. Per-IP rate limit.
-2. Honeypot field `website`: a bot gets the "queued" page and nothing happens.
+1. Per-IP and per-network rate limits.
+2. Honeypot field `website`: a bot gets an empty "nothing found" page and nothing happens.
 3. The host of `Origin` (else `Referer`) must equal the `PUBLIC_BASE_URL` host (otherwise 403); a request with neither header is allowed.
-4. Validation with `EmailAddress.normalize` and the language (otherwise 400).
-5. `repo.submit` inserts the row: dedupe on the address and the daily queue cap are one SQL
-   statement.
+4. A pick is required: without one (no JavaScript, or the list was ignored) or with an invalid id
+   the answer is 400 "please pick a suggestion", and nothing is searched or stored.
+5. The daily queue cap, then one Overpass query for the picked object and its address (OSM tag or
+   own website).
+6. With a known mail language the pick is queued at once; otherwise the visitor chooses the
+   language and `POST /confirm` queues it. `repo.submit` inserts the row: dedupe on the address and
+   the daily queue cap are one SQL statement.
+
+Without JavaScript, or while Photon is down, there is no search.
 
 **Admin flow.** Pocket ID login (`/admin/login`, `/admin/callback`, group check), then a search
 by country, city and region. `DiscoveryWorker` queries Overpass and scrapes the websites through
@@ -39,7 +47,7 @@ are set.
 
 ```mermaid
 flowchart LR
-  V[Visitor] -->|POST /submit| S[Checks]
+  V[Visitor] -->|pick: POST /lookup| S[Checks]
   S --> Q[(SQLite recipient queue)]
   A[Admin] -->|search| D[DiscoveryWorker]
   D --> C[Candidates]

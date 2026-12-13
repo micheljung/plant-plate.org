@@ -115,7 +115,7 @@ class StaticAssetsTest {
   @Test
   fun appClassNamesAreNotBootstrapSelectors() {
     val bootstrap = String(resource("static/css/bootstrap.min.css"), Charsets.UTF_8)
-    for (name in listOf("vg-placeholder", "vg-actions", "vg-progress", "vg-nav", "vg-hero", "vg-form", "vg-steps", "vg-vision", "vg-points", "vg-status", "vg-prose", "vg-narrow", "vg-skip", "vg-stats", "vg-stat", "vg-stat-value", "vg-stat-label", "vg-stat-link", "vg-listing", "vg-note", "vg-status-icon", "vg-status-ok", "vg-status-warn", "vg-status-error", "vg-suggest", "vg-suggest-list", "vg-suggest-item", "vg-suggest-active", "vg-suggest-name", "vg-suggest-meta", "vg-pick-stage", "vg-pick-step", "vg-match", "vg-match-submit", "vg-empty", "hp", "token", "mail-preview")) {
+    for (name in listOf("vg-placeholder", "vg-actions", "vg-progress", "vg-nav", "vg-hero", "vg-form", "vg-steps", "vg-vision", "vg-points", "vg-status", "vg-prose", "vg-narrow", "vg-skip", "vg-stats", "vg-stat", "vg-stat-value", "vg-stat-label", "vg-stat-link", "vg-listing", "vg-note", "vg-status-icon", "vg-status-ok", "vg-status-warn", "vg-status-error", "vg-suggest", "vg-suggest-list", "vg-suggest-item", "vg-suggest-active", "vg-suggest-name", "vg-suggest-meta", "vg-pick-stage", "vg-pick-step", "vg-match", "vg-empty", "hp", "token", "mail-preview")) {
       assertFalse(Regex("""\.${Regex.escape(name)}(?![\w-])""").containsMatchIn(bootstrap), name)
     }
   }
@@ -123,7 +123,7 @@ class StaticAssetsTest {
   private companion object {
 
     /** Bootstrap 5.3.9 `dist/css/bootstrap.min.css`, the SRI hash published on getbootstrap.com. */
-    const val SUGGEST_JS_SHA384 = "sha384-id7xXB0BNjqEIDHODT9SMa6AheXD55/HccJpdYuLfWU7VBdOjcoDpz6PRr/g7+zU"
+    const val SUGGEST_JS_SHA384 = "sha384-rmEFCWLFvOjGzVLhD2W/LdNKXlUeR3a6HSWVe4rdM3EQ3tDNkMaIOpW+g4br7t5b"
 
     const val SUGGEST_JS_CONTENT_TYPE = "text/javascript; charset=UTF-8"
 

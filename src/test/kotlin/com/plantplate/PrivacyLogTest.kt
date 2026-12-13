@@ -231,10 +231,11 @@ class PrivacyLogTest {
   }
 
   /**
-   * The name lookup with fakes: a place with an OSM e-mail tag, one whose website yields
-   * `zq7kontakt@foo.ch` and one whose scrape fails. Lookup, confirm, a second confirm, a malformed
-   * confirm, a lookup timeout, a busy Overpass lock and a paused lookup: no address, local part, query,
-   * candidate name, website, host or lookup id appears in any log event or in `/metrics-micrometer`.
+   * The lookup with fakes: a pick of a place whose website yields `zq7kontakt@foo.ch` (the language
+   * question), its confirm, a second confirm, malformed confirms, a pick whose scrape fails, submits
+   * without a pick or with an invalid ref, a resolve timeout, a busy Overpass lock and a paused lookup.
+   * Every request posts the sentinel name: it appears in no response body, and no address, local part,
+   * name, website, host, OSM ref or lookup id appears in any log event or in `/metrics-micrometer`.
    */
   @Test
   fun noLookupDataInAnyLogEventOrMetric() {
@@ -245,48 +246,58 @@ class PrivacyLogTest {
       "LOOKUP_TIMEOUT_SECONDS" to "2",
       "LOOKUP_LOCK_WAIT_SECONDS" to "1",
     )
-    val secrets = mutableListOf(
-      "zq7kontakt@foo.ch", "zq7kontakt", "zq7tag@hiltl-tag.ch", "zq7tag", "Hiltl", "Zürich",
-      "Hiltl Tag", "Hiltl Bar", "https://foo.ch", "foo.ch", "https://bar.ch", "bar.ch", "hiltl-tag.ch",
-    )
+    val sentinel = "Sentinel-Zq7"
+    val refs = listOf("N7751", "N7752")
+    val secrets = (
+      listOf(sentinel, "zq7kontakt@foo.ch", "zq7kontakt", "Hiltl", "Zürich", "Hiltl Bar", "https://foo.ch", "foo.ch", "https://bar.ch", "bar.ch") + refs
+    ).toMutableList()
+    val bodies = mutableListOf<String>()
     val metrics = StringBuilder()
     TestModule(*roomy).use { m ->
-      m.placeSource.places = listOf(
-        OsmPlace("node/1", "Hiltl", "https://foo.ch", null, street = "Sihlstrasse 28", place = "Zürich"),
-        OsmPlace("node/2", "Hiltl Tag", null, "zq7tag@hiltl-tag.ch", place = "Zürich"),
-        OsmPlace("node/3", "Hiltl Bar", "https://bar.ch", null, place = "Zürich"),
-      )
+      m.placeSource.byId[OsmRef.parse(refs[0])!!] = OsmPlace("node/7751", "Hiltl", "https://foo.ch", null, street = "Sihlstrasse 28", place = "Zürich")
+      m.placeSource.byId[OsmRef.parse(refs[1])!!] = OsmPlace("node/7752", "Hiltl Bar", "https://bar.ch", null, place = "Zürich")
       m.scraper.behaviour = { url ->
         if ("bar.ch" in url) throw IOException("scrape of $url failed")
         m.scraper.results[url] ?: ScrapeResult(null, null)
       }
-      m.scraper.results["https://foo.ch/"] = ScrapeResult("zq7kontakt@foo.ch", "de")
+      m.scraper.results["https://foo.ch/"] = ScrapeResult("zq7kontakt@foo.ch", null)
       testApplication {
         install(m)
-        val found = lookup()
-        assertEquals(HttpStatusCode.OK, found.status)
-        val id = assertNotNull(lookupIdIn(found.bodyAsText()))
+        suspend fun pick(osm: String?, status: HttpStatusCode): String {
+          val response = lookup(osm = osm, name = sentinel)
+          assertEquals(status, response.status, osm.toString())
+          return response.bodyAsText().also { bodies += it }
+        }
+        val id = assertNotNull(lookupIdIn(pick(refs[0], HttpStatusCode.OK)))
         secrets += id
-        assertEquals(HttpStatusCode.OK, confirm(id, "0").status)
-        assertEquals(HttpStatusCode.BadRequest, confirm(id, "0").status)
+        assertEquals(HttpStatusCode.OK, confirm(id).status)
+        assertEquals(HttpStatusCode.BadRequest, confirm(id).status)
         assertEquals(HttpStatusCode.BadRequest, confirm("malformed-id").status)
         assertEquals(HttpStatusCode.BadRequest, confirm(id.take(5), "x").status)
-        m.placeSource.then { awaitCancellation() }
-        assertEquals(HttpStatusCode.ServiceUnavailable, lookup().status) // timeout
+        pick(refs[1], HttpStatusCode.OK) // not found, the scrape failed
+        pick(null, HttpStatusCode.BadRequest) // no pick
+        pick("", HttpStatusCode.BadRequest) // no pick, the field empty
+        pick("x", HttpStatusCode.BadRequest) // invalid ref
+        m.placeSource.byIdBehaviour = { awaitCancellation() }
+        pick(refs[0], HttpStatusCode.ServiceUnavailable) // timeout
+        m.placeSource.byIdBehaviour = null
         m.placeSource.lockHeld = true
-        assertEquals(HttpStatusCode.ServiceUnavailable, lookup().status) // lock busy
+        pick(refs[0], HttpStatusCode.ServiceUnavailable) // lock busy
         metrics.append(client.get("/metrics-micrometer").bodyAsText())
       }
     }
     TestModule(*roomy, "LOOKUP_GLOBAL_PER_HOUR" to "0").use { m ->
       testApplication {
         install(m)
-        assertEquals(HttpStatusCode.ServiceUnavailable, lookup().status) // paused
+        val paused = lookup(osm = refs[0], name = sentinel)
+        assertEquals(HttpStatusCode.ServiceUnavailable, paused.status)
+        bodies += paused.bodyAsText()
         metrics.append(client.get("/metrics-micrometer").bodyAsText())
       }
     }
-    assertTrue("lookup_total" in metrics, "outcome counters exist")
+    assertTrue("lookup_total" in metrics && "lookup_resolve_total" in metrics, "outcome counters exist")
     for (secret in secrets) assertTrue(secret !in metrics, "metrics leak a secret")
+    for (body in bodies) assertTrue(sentinel !in body, "the typed name is never echoed")
     assertTrue(logs.list.any { "lookup unavailable" in it.formattedMessage }, "timeout logged")
     assertNoneLogged(secrets)
   }
@@ -327,10 +338,10 @@ class PrivacyLogTest {
         assertEquals(HttpStatusCode.OK, suggest(q = fragment).status)
         assertEquals(HttpStatusCode.TooManyRequests, suggest(q = fragment).status)
 
-        assertEquals(HttpStatusCode.OK, lookup(name = "Zq7Name", city = null, country = null, osm = refs[0]).status) // found
-        assertEquals(HttpStatusCode.OK, lookup(name = "Zq7Name", city = null, country = null, osm = refs[1]).status) // not found
+        assertEquals(HttpStatusCode.OK, lookup(osm = refs[0], name = "Zq7Name").status) // found
+        assertEquals(HttpStatusCode.OK, lookup(osm = refs[1], name = "Zq7Name").status) // not found
         m.placeSource.lockHeld = true
-        assertEquals(HttpStatusCode.ServiceUnavailable, lookup(name = "Zq7Name", city = null, country = null, osm = refs[0]).status) // lock busy
+        assertEquals(HttpStatusCode.ServiceUnavailable, lookup(osm = refs[0], name = "Zq7Name").status) // lock busy
         metrics.append(client.get("/metrics-micrometer").bodyAsText())
       }
     }
@@ -361,17 +372,17 @@ class PrivacyLogTest {
         OsmPlace("node/7741", "Zq7FragName", null, "zq7frag@fragpick.ch", street = "Zq7fragstrasse 9", place = "Zq7fragstadt")
       testApplication {
         install(m)
-        val found = lookup(name = "Zq7FragName", city = null, country = null, osm = refs[0], headers = fragment)
+        val found = lookup(osm = refs[0], name = "Zq7FragName", headers = fragment)
         assertEquals(HttpStatusCode.OK, found.status)
         val id = assertNotNull(lookupIdIn(found.bodyAsText()))
         secrets += id
         assertEquals(HttpStatusCode.BadRequest, confirm(id, language = "fr", headers = fragment).status) // invalid language
         assertEquals(HttpStatusCode.OK, confirm(id, language = "de", headers = fragment).status) // queued
-        assertEquals(HttpStatusCode.OK, lookup(name = "Zq7FragName", city = null, country = null, osm = refs[1], headers = fragment).status) // not found
+        assertEquals(HttpStatusCode.OK, lookup(osm = refs[1], name = "Zq7FragName", headers = fragment).status) // not found
         m.placeSource.lockHeld = true
         assertEquals(
           HttpStatusCode.ServiceUnavailable,
-          lookup(name = "Zq7FragName", city = null, country = null, osm = refs[0], headers = fragment).status,
+          lookup(osm = refs[0], name = "Zq7FragName", headers = fragment).status,
         ) // lock busy
         metrics.append(client.get("/metrics-micrometer").bodyAsText())
       }
@@ -381,7 +392,7 @@ class PrivacyLogTest {
   }
 
   /**
-   * A visitor confirm that stores a business (typed city as fallback), its mail, the upload page
+   * A visitor confirm that stores a business (city from OSM), its mail, the upload page
    * (GET, an invalid POST, a submit, a resubmit, an `Origin: null` POST, a bogus token), both public
    * lists, an admin approve, the admin Listings section with `?q=` and two delists: no business name,
    * city, website, OSM ref, upload token, menu URL, note or `?q=` value appears in any log event or in
@@ -406,8 +417,8 @@ class PrivacyLogTest {
         val client = createClient { followRedirects = false }
 
         // Visitor confirm: the business is stored, then mailed.
-        m.placeSource.places = listOf(OsmPlace("node/880011", "Zq8Name", "https://zq8.ch/", "zq8info@zq8.ch"))
-        val id = assertNotNull(lookupIdIn(lookup(name = "Zq8Name", city = "Zqachtstadt").bodyAsText()))
+        m.placeSource.byId[OsmRef.parse("N880011")!!] = OsmPlace("node/880011", "Zq8Name", "https://zq8.ch/", "zq8info@zq8.ch", place = "Zqachtstadt")
+        val id = assertNotNull(lookupIdIn(lookup(osm = "N880011", name = "Zq8Name").bodyAsText()))
         assertEquals(HttpStatusCode.OK, confirm(id).status)
         val row = assertNotNull(m.repo.findByAddress("zq8info@zq8.ch"))
         assertEquals(listOf("node/880011", "Zq8Name", "Zqachtstadt", "https://zq8.ch/"), listOf(row.osm_ref, row.business_name, row.business_city, row.business_website))

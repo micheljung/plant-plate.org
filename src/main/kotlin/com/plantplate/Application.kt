@@ -132,7 +132,7 @@ fun Application.module(
   if (interruptedJobs > 0) log.warn("marked {} interrupted search job(s) as failed", interruptedJobs)
   configureRateLimiting(config)
   configureRouting()
-  configureTemplating(repo, config.suggestionsEnabled, config.lookupTimeout)
+  configureTemplating(repo, config.lookupTimeout)
   // The public name lookup, in every configuration; it shares placeSource (and its Overpass lock) with admin discovery.
   val pendingLookups = PendingLookups(clock)
   Gauge.builder("lookup.pending", pendingLookups) { it.size.toDouble() }.register(registry)
@@ -143,7 +143,7 @@ fun Application.module(
   configureListings(repo)
   configureSuggest(config, suggestionSource, clock, registry)
   configureHealth(repo)
-  configureLegal(config.readReceiptEnabled, adminEnabled = config.admin != null, suggestionsEnabled = config.suggestionsEnabled)
+  configureLegal(config.readReceiptEnabled, adminEnabled = config.admin != null)
   configureTips()
   configureReadReceipt(config, repo)
   val discoveryWorker = config.admin?.let { DiscoveryWorker(discoveryRepo, placeSource, scraper, config) }

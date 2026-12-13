@@ -33,7 +33,7 @@ class RateLimitTest {
 
   /** A honeypot lookup: always 200 when not limited, and it never searches. */
   private suspend fun ApplicationTestBuilder.lookupHit(xff: String? = null): HttpStatusCode =
-    lookup(website = "bot", headers = forwarded(xff)).status
+    lookup(osm = "N1", website = "bot", headers = forwarded(xff)).status
 
   @Test
   fun clientKeyVectors() {
@@ -94,7 +94,7 @@ class RateLimitTest {
     install(module("TRUST_FORWARDED_HEADERS" to "true"))
     assertEquals(HttpStatusCode.OK, lookupHit("198.51.100.1"))
     assertEquals(HttpStatusCode.OK, lookupHit("198.51.100.1"))
-    val limited = lookup(website = "bot", headers = mapOf("X-Forwarded-For" to "198.51.100.1"))
+    val limited = lookup(osm = "N1", website = "bot", headers = mapOf("X-Forwarded-For" to "198.51.100.1"))
     assertEquals(HttpStatusCode.TooManyRequests, limited.status)
     val body = limited.bodyAsText()
     assertTrue("Too many requests" in body)

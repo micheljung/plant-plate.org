@@ -26,7 +26,7 @@ import kotlin.test.assertTrue
 
 /**
  * AC 9: no page loads anything from another origin: no script (except the one pinned first-party
- * suggestion script on the landing form, `/` and its resolve fallback), no inline handler, no stylesheet link except the app's own
+ * suggestion script on the landing form, `/` only), no inline handler, no stylesheet link except the app's own
  * `/static/` stylesheets (`rel="stylesheet"`, relative `/static/` href), no CSS import or `url(`, no
  * absolute `src`. Absolute links are allowed only as plain navigation: the OSM copyright
  * page, outgoing candidate and submission websites (marked `nofollow`, admin pages only), the restaurant websites on the
@@ -98,23 +98,24 @@ class NoThirdPartyAssetsTest {
     }
 
     // The lookup and confirm pages, every outcome that renders a body.
-    t.placeSource.places = listOf(
-      OsmPlace("node/1", "Hiltl", null, "zq7tag@hiltl.ch", street = "Sihlstrasse 28", place = "Zürich"),
-      OsmPlace("node/2", "Linked Place", "https://restaurant.example/", null, place = "Zürich"),
-    )
+    t.placeSource.byId[OsmRef.parse("N1")!!] = OsmPlace("node/1", "Hiltl", null, "zq7tag@hiltl.ch", street = "Sihlstrasse 28", place = "Zürich")
+    t.placeSource.byId[OsmRef.parse("N2")!!] = OsmPlace("node/2", "Linked Place", "https://restaurant.example/", null, place = "Zürich")
     val bodies = linkedMapOf<String, String>()
-    bodies["matches"] = lookup(name = "Hiltl").bodyAsText()
-    bodies["not-found-with-website"] = lookup(name = "Linked Place").bodyAsText()
-    bodies["not-found"] = lookup(name = "Nirgendwo").bodyAsText()
-    bodies["invalid"] = lookup(name = "").bodyAsText()
-    bodies["forbidden"] = lookup(headers = mapOf("Origin" to "https://evil.ch")).bodyAsText()
-    bodies["queued"] = confirm(assertNotNull(lookupIdIn(bodies.getValue("matches"))), "0").bodyAsText()
+    bodies["language"] = lookup(osm = "N1").bodyAsText()
+    bodies["not-found-with-website"] = lookup(osm = "N2").bodyAsText()
+    bodies["not-found"] = lookup(osm = "N9").bodyAsText()
+    bodies["no-pick"] = lookup(osm = null).bodyAsText()
+    bodies["invalid"] = lookup(osm = "x").bodyAsText()
+    bodies["forbidden"] = lookup(osm = "N1", headers = mapOf("Origin" to "https://evil.ch")).bodyAsText()
+    bodies["queued"] = confirm(assertNotNull(lookupIdIn(bodies.getValue("language")))).bodyAsText()
     bodies["expired"] = confirm("nope").bodyAsText()
-    // A picked suggestion that cannot be resolved re-renders the landing form (503), script included.
+    // A picked suggestion that cannot be resolved: a 503 status page, no script.
     t.placeSource.lockHeld = true
-    val fallback = lookup(city = null, country = null, osm = "N1")
+    val resolveFailed = lookup(osm = "N1")
     t.placeSource.lockHeld = false
-    assertEquals(HttpStatusCode.ServiceUnavailable, fallback.status)
+    assertEquals(HttpStatusCode.ServiceUnavailable, resolveFailed.status)
+    assertFalse("<script" in resolveFailed.bodyAsText())
+    bodies["resolve-failed"] = resolveFailed.bodyAsText()
     // The upload pages: form, invalid form (400), neutral, thanks.
     val row = assertNotNull(t.repo.findByAddress("zq7tag@hiltl.ch"))
     t.repo.claim(row.id)
@@ -140,11 +141,11 @@ class NoThirdPartyAssetsTest {
     val fragment = mapOf("X-VG-Fragment" to "1")
     t.placeSource.byId[OsmRef.parse("N1")!!] =
       OsmPlace("node/1", "Hiltl", "https://hiltl.ch/", "zq7tag@hiltl.ch", street = "Sihlstrasse 28", place = "Zürich")
-    val pickFound = lookup(name = "Hiltl", city = null, country = null, osm = "N1", headers = fragment).bodyAsText()
+    val pickFound = lookup(osm = "N1", headers = fragment).bodyAsText()
     bodies["fragment-found"] = pickFound
-    bodies["fragment-not-found"] = lookup(name = "Hiltl", city = null, country = null, osm = "N2", headers = fragment).bodyAsText()
+    bodies["fragment-not-found"] = lookup(osm = "N2", headers = fragment).bodyAsText()
     t.placeSource.lockHeld = true
-    bodies["fragment-503"] = lookup(name = "Hiltl", city = null, country = null, osm = "N1", headers = fragment).bodyAsText()
+    bodies["fragment-503"] = lookup(osm = "N1", headers = fragment).bodyAsText()
     t.placeSource.lockHeld = false
     val pickId = assertNotNull(lookupIdIn(pickFound))
     bodies["fragment-confirm-invalid-language"] = confirm(pickId, language = "fr", headers = fragment).bodyAsText()
@@ -152,7 +153,6 @@ class NoThirdPartyAssetsTest {
     bodies["fragment-confirm-expired"] = confirm("nope", headers = fragment).bodyAsText()
     for (name in bodies.keys.filter { it.startsWith("fragment-") }) assertTrue("vg-pick-step" in bodies.getValue(name), name)
     for ((name, body) in bodies) assertSelfContained("lookup page $name", body, admin = false)
-    assertSelfContained("lookup page resolve-fallback", fallback.bodyAsText(), admin = false, allowSuggestScript = true)
     assertTrue("href=\"https://restaurant.example/\"" in bodies.getValue("not-found-with-website"))
 
     val jar = CookieJar()

@@ -66,7 +66,6 @@ class AppConfigTest {
     assertEquals(1800, config.suggestGlobalPerHour)
     assertEquals(Duration.ofSeconds(3), config.suggestTimeout)
     assertEquals(6, config.suggestMaxRows)
-    assertTrue(config.suggestionsEnabled)
   }
 
   @Test
@@ -126,15 +125,10 @@ class AppConfigTest {
   }
 
   @Test
-  fun suggestionsNeedBothBudgets() {
-    for ((suggest, lookup, enabled) in listOf(
-      Triple("1", "1", true),
-      Triple("0", "1", false),
-      Triple("1", "0", false),
-      Triple("0", "0", false),
-    )) {
+  fun bothBudgetsAcceptZero() {
+    for ((suggest, lookup) in listOf("1" to "1", "0" to "1", "1" to "0", "0" to "0")) {
       val config = AppConfig.fromEnv(validEnv + mapOf("SUGGEST_GLOBAL_PER_HOUR" to suggest, "LOOKUP_GLOBAL_PER_HOUR" to lookup))
-      assertEquals(enabled, config.suggestionsEnabled, "$suggest/$lookup")
+      assertEquals(suggest.toInt() to lookup.toInt(), config.suggestGlobalPerHour to config.lookupGlobalPerHour, "$suggest/$lookup")
     }
   }
 
