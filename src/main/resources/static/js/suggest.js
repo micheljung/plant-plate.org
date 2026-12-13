@@ -1,7 +1,8 @@
-/* Name suggestions for the landing form (progressive enhancement; the form works without it).
-   Asks our own server (POST, form field q), never a third party. Builds the list with
-   textContent only. All visible text comes from data-* attributes rendered by the server.
-   Any failure reveals the town and country fields, so the old name + town lookup stays usable.
+/* Name suggestions for the landing form: the only way to search (without a pick the server answers
+   "please pick a suggestion"). Asks our own server (POST, form field q), never a third party.
+   Builds the list with textContent only. All visible text comes from data-* attributes rendered by
+   the server. A failed suggestion request announces that suggestions are unavailable; a submit
+   without a pick announces that a suggestion must be picked.
    A pick is posted at once (X-VG-Fragment: 1) and shown in place in #vg-pick-stage: a progress
    bar, then the server's fragment, adopted through DOMParser only when the same-origin response
    carries X-VG-Fragment: 1 and is text/html. Without the stage (an older page) a pick only fills
@@ -17,23 +18,15 @@
   if (!form) return;
   var name = form.querySelector("#name");
   var osm = form.querySelector("input[name='osm']");
-  var place = form.querySelector("#vg-place-fields");
-  var city = form.querySelector("#city");
   var list = form.querySelector("#vg-suggest-list");
   var status = form.querySelector("#vg-suggest-status");
-  if (!name || !osm || !place || !city || !list || !status) return;
+  if (!name || !osm || !list || !status) return;
 
   var endpoint = form.getAttribute("data-vg-suggest");
   var text = function (key) { return form.getAttribute("data-vg-msg-" + key) || ""; };
 
   /* A pick never survives a page load, whatever the browser restored. */
   osm.value = "";
-
-  var revealed = place.hasAttribute("data-vg-reveal");
-  if (!revealed) {
-    place.hidden = true;
-    city.required = false;
-  }
 
   var items = [];
   var active = -1;
@@ -58,16 +51,6 @@
 
   function announce(message) {
     status.textContent = message;
-  }
-
-  function reveal(focusCity) {
-    osm.value = "";
-    if (!revealed) {
-      revealed = true;
-      place.hidden = false;
-    }
-    city.required = true;
-    if (focusCity) city.focus();
   }
 
   function setActive(index) {
@@ -117,8 +100,6 @@
     if (!item) return;
     name.value = item.name;
     osm.value = item.ref;
-    /* The server ignores town and country when a pick is posted. */
-    city.required = false;
     close();
     if (!inPlace) {
       announce(text("picked"));
@@ -197,10 +178,11 @@
     form.hidden = false;
   }
 
-  /* Back to the search: the name stays, town and country are shown, the pick is dropped. */
+  /* Back to the search: the form is shown, the name stays and takes the focus, the pick is dropped. */
   function restore() {
     resetStage();
-    reveal(true);
+    osm.value = "";
+    name.focus();
   }
 
   function failPick() {
@@ -313,8 +295,7 @@
 
   function fail() {
     close();
-    reveal(false);
-    announce(text("fallback"));
+    announce(text("unavailable"));
   }
 
   function request(query) {
@@ -355,7 +336,6 @@
   name.addEventListener("input", function () {
     /* Any edit drops an earlier pick: a stale ref must never travel with a different name. */
     osm.value = "";
-    if (revealed) city.required = true;
     cancelPending();
     var query = name.value.trim();
     if (query.length < MIN_CHARS) {
@@ -402,10 +382,10 @@
   form.addEventListener("submit", function (event) {
     cancelPending();
     close();
-    if (osm.value === "" && !revealed) {
+    if (osm.value === "") {
       event.preventDefault();
-      reveal(true);
-      announce(text("fallback"));
+      announce(text("pick"));
+      name.focus();
     }
   });
 
@@ -435,7 +415,6 @@
       if (inPlace) resetStage();
       cancelPending();
       osm.value = "";
-      if (revealed) city.required = true;
       close();
       announce("");
     }

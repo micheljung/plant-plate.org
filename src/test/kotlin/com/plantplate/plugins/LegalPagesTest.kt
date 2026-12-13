@@ -100,9 +100,13 @@ class LegalPagesTest {
           install(module)
           val en = client.get("/privacy").bodyAsText()
           assertTrue("Overpass service" in en && "without your IP address" in en, "en")
+          assertTrue("When you pick a suggestion, our server sends its OpenStreetMap id" in en, "en")
+          assertTrue("its name, city and country" !in en, "en: no search by name and town")
           assertTrue("in memory for at most 15 minutes" in en && "nothing is stored until you confirm" in en, "en")
           val de = client.get("/privacy?lang=de").bodyAsText()
           assertTrue("Overpass" in de && "ohne Ihre IP-Adresse" in de, "de")
+          assertTrue("Wählen Sie einen Vorschlag, sendet unser Server dessen OpenStreetMap-Kennung" in de, "de")
+          assertTrue("Name, Ort und Land" !in de, "de: no search by name and town")
           assertTrue("höchstens 15 Minuten im Arbeitsspeicher" in de && "bis zur Bestätigung" in de, "de")
         }
       } finally {
@@ -112,22 +116,17 @@ class LegalPagesTest {
   }
 
   @Test
-  fun privacyPageDisclosesPhotonOnlyWhenSuggestionsAreEnabled() {
-    val cases = listOf(
-      t to true,
-      TestModule("SUGGEST_GLOBAL_PER_HOUR" to "0") to false,
-      TestModule("LOOKUP_GLOBAL_PER_HOUR" to "0") to false,
-    )
-    for ((module, enabled) in cases) {
+  fun privacyPageAlwaysDisclosesPhoton() {
+    // Suggestions are the only search, so Photon is disclosed even while a budget of 0 blocks them.
+    val cases = listOf(t, TestModule("SUGGEST_GLOBAL_PER_HOUR" to "0"), TestModule("LOOKUP_GLOBAL_PER_HOUR" to "0"))
+    for (module in cases) {
       try {
         testApplication {
           install(module)
           val en = client.get("/privacy?lang=en").bodyAsText()
-          assertEquals(enabled, "Photon" in en, "en, enabled=$enabled")
-          assertEquals(enabled, "operated by komoot GmbH" in en && "Suggestions are not stored." in en, "en, enabled=$enabled")
+          assertTrue("operated by komoot GmbH" in en && "Suggestions are not stored." in en, "en")
           val de = client.get("/privacy?lang=de").bodyAsText()
-          assertEquals(enabled, "Photon" in de, "de, enabled=$enabled")
-          assertEquals(enabled, "der komoot GmbH" in de && "Vorschläge werden nicht gespeichert." in de, "de, enabled=$enabled")
+          assertTrue("der komoot GmbH" in de && "Vorschläge werden nicht gespeichert." in de, "de")
         }
       } finally {
         if (module !== t) module.close()
@@ -150,13 +149,13 @@ class LegalPagesTest {
           install(module)
           val en = client.get("/privacy").bodyAsText()
           assertTrue("we store public OpenStreetMap details of the business: its id, name, city and website" in en, "en business")
-          assertTrue("we store the city you typed" in en, "en typed city")
+          assertTrue("the city you typed" !in en, "en: no typed city")
           assertTrue("we store the menu link and note it entered" in en && "nothing about the person submitting" in en, "en submission")
           assertTrue("are always public" in en && "mailed at least 30 days ago" in en, "en lists")
           assertTrue("E-mail addresses and dates are never shown." in en && "request removal" in en, "en lists")
           val de = client.get("/privacy?lang=de").bodyAsText()
           assertTrue("öffentliche Angaben aus OpenStreetMap: Kennung, Name, Ort und Website" in de, "de business")
-          assertTrue("den von Ihnen eingegebenen Ort" in de, "de typed city")
+          assertTrue("eingegebenen Ort" !in de, "de: no typed city")
           assertTrue("Speisekarten-Link, die Notiz" in de && "nichts über die einreichende Person" in de, "de submission")
           assertTrue("vor mindestens 30 Tagen" in de && "keine Rückmeldung" in de, "de lists")
           assertTrue("Entfernung" in de, "de removal")
@@ -171,9 +170,9 @@ class LegalPagesTest {
   fun everyPageHasTheFooter()= testApplication {
     install(t)
     assertFooter(client.get("/").bodyAsText(), "landing")
-    assertFooter(lookup(name = "Hiltl").bodyAsText(), "not found")
-    assertFooter(lookup(name = "").bodyAsText(), "invalid lookup")
-    assertFooter(lookup(headers = mapOf("Origin" to "null")).bodyAsText(), "forbidden lookup")
+    assertFooter(lookup(osm = "N1").bodyAsText(), "not found")
+    assertFooter(lookup(osm = null).bodyAsText(), "lookup without a pick")
+    assertFooter(lookup(osm = "N1", headers = mapOf("Origin" to "null")).bodyAsText(), "forbidden lookup")
     assertFooter(confirm("nope").bodyAsText(), "expired confirm")
     assertFooter(confirm("nope", website = "bot").bodyAsText(), "queued (honeypot)")
   }

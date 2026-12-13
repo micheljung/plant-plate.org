@@ -1,6 +1,7 @@
 package com.plantplate.plugins
 
 import com.plantplate.discovery.OsmPlace
+import com.plantplate.discovery.OsmRef
 import com.plantplate.outreach.Business
 import com.plantplate.outreach.SubmitResult
 import com.plantplate.outreach.TerminalFailure
@@ -289,8 +290,8 @@ class UploadTest {
 
   /** Confirms a found restaurant through the visitor flow and sends its mail; returns the text body. */
   private suspend fun ApplicationTestBuilder.mailOfAConfirmedRestaurant(): String {
-    t.placeSource.places = listOf(OsmPlace("node/1", "Zq8 Gasthaus", "https://zq8.ch/", "info@zq8.ch", place = "Zürich"))
-    val id = assertNotNull(lookupIdIn(lookup(name = "Zq8 Gasthaus").bodyAsText()))
+    t.placeSource.byId[OsmRef.parse("N1")!!] = OsmPlace("node/1", "Zq8 Gasthaus", "https://zq8.ch/", "info@zq8.ch", place = "Zürich")
+    val id = assertNotNull(lookupIdIn(lookup(osm = "N1", name = "Zq8 Gasthaus").bodyAsText()))
     assertEquals(HttpStatusCode.OK, confirm(id).status)
     t.worker().processDue()
     return t.mailer.sent.single().textBody

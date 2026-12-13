@@ -4,7 +4,7 @@ import java.time.Clock
 
 /**
  * The process-wide hourly budget of visitor Overpass requests (`LOOKUP_GLOBAL_PER_HOUR`), charged by
- * [OverpassPlaceSource.findByName] inside the Overpass lock, right before a request. A fixed window
+ * [OverpassPlaceSource.findById] inside the Overpass lock, right before a request. A fixed window
  * per clock hour: across an hour boundary up to `2 x perHour` charges can succeed within minutes
  * (accepted; Overpass fair use is counted per day). With [perHour] 0 nothing is ever charged.
  */

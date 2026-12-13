@@ -1,6 +1,5 @@
 package com.plantplate.plugins
 
-import com.plantplate.discovery.OsmPlace
 import com.plantplate.support.CookieJar
 import com.plantplate.support.TestModule
 import com.plantplate.support.csrfOf
@@ -40,8 +39,9 @@ class UiLanguageTest {
     ).also { modules += it }
 
   /** Makes the lookup find one place whose OSM tag address is [address]. */
+  /** `N1` picks a place tagged with [address], without a language signal (the language question). */
   private fun TestModule.finds(address: String) {
-    placeSource.places = listOf(OsmPlace("node/1", "Hiltl", null, address, street = "Sihlstrasse 28", place = "Zürich"))
+    seedPick(address = address)
   }
 
   @AfterTest
@@ -128,8 +128,8 @@ class UiLanguageTest {
           Triple("header", "", mapOf(HttpHeaders.AcceptLanguage to "$lang-CH")),
         )) {
           suspend fun get(path: String) = client.get(path + query) { headers.forEach { (k, v) -> header(k, v) } }
-          suspend fun search(extra: Map<String, String> = emptyMap(), name: String? = "Hiltl") =
-            lookup(name = name, headers = headers + extra, path = "/lookup$query")
+          suspend fun search(extra: Map<String, String> = emptyMap(), osm: String? = "N1") =
+            lookup(osm = osm, headers = headers + extra, path = "/lookup$query")
           suspend fun confirmIn(id: String?, extra: Map<String, String> = emptyMap()) =
             confirm(id, headers = headers + extra, path = "/confirm$query")
           val id = "$how $lang"
@@ -144,7 +144,8 @@ class UiLanguageTest {
           assertOnly(lang, confirmIn(lookupId).also { assertEquals(HttpStatusCode.BadRequest, it.status) }, "$id expired")
           val again = assertNotNull(lookupIdIn(search().bodyAsText()))
           assertOnly(lang, confirmIn(again), "$id already contacted")
-          assertOnly(lang, search(name = null).also { assertEquals(HttpStatusCode.BadRequest, it.status) }, "$id invalid")
+          assertOnly(lang, search(osm = null).also { assertEquals(HttpStatusCode.BadRequest, it.status) }, "$id no pick")
+          assertOnly(lang, search(osm = "x").also { assertEquals(HttpStatusCode.BadRequest, it.status) }, "$id invalid")
           val forbidden = search(mapOf(HttpHeaders.Origin to "https://evil.ch"))
           assertEquals(HttpStatusCode.Forbidden, forbidden.status)
           assertOnly(lang, forbidden, "$id forbidden")
@@ -160,12 +161,12 @@ class UiLanguageTest {
     testApplication {
       install(t)
       t.finds("a@restaurant.ch")
-      val id = assertNotNull(lookupIdIn(lookup().bodyAsText()))
+      val id = assertNotNull(lookupIdIn(lookup(osm = "N1").bodyAsText()))
       t.finds("b@restaurant.ch")
-      val others = listOf("de", "en").associateWith { assertNotNull(lookupIdIn(lookup().bodyAsText())) }
+      val others = listOf("de", "en").associateWith { assertNotNull(lookupIdIn(lookup(osm = "N1").bodyAsText())) }
       confirm(id)
       for (lang in listOf("de", "en")) {
-        val atLookup = lookup(path = "/lookup?lang=$lang")
+        val atLookup = lookup(osm = "N1", path = "/lookup?lang=$lang")
         assertEquals(HttpStatusCode.ServiceUnavailable, atLookup.status)
         assertOnly(lang, atLookup, "queue full at lookup $lang")
       }
@@ -188,8 +189,8 @@ class UiLanguageTest {
       assertOnly("de", tooMany, "429 de")
       val tooManyEn = confirm(null, website = "bot")
       assertOnly("en", tooManyEn, "429 en")
-      lookup(website = "bot")
-      val lookupTooMany = lookup(website = "bot", path = "/lookup?lang=de")
+      lookup(osm = "N1", website = "bot")
+      val lookupTooMany = lookup(osm = "N1", website = "bot", path = "/lookup?lang=de")
       assertEquals(HttpStatusCode.TooManyRequests, lookupTooMany.status)
       assertOnly("de", lookupTooMany, "lookup 429 de")
     }
@@ -219,7 +220,7 @@ class UiLanguageTest {
       assertTrue(Regex("<a href=\"\\?lang=de\"[^>]*lang=\"de\"[^>]*>DE</a>").containsMatchIn(nav(privacy)))
       // A POST result switches on the landing page (GET /lookup and /confirm do not exist).
       t.finds("a@restaurant.ch")
-      val matches = lookup(path = "/lookup?lang=de").bodyAsText()
+      val matches = lookup(osm = "N1", path = "/lookup?lang=de").bodyAsText()
       assertEquals(mapOf("de" to "/?lang=de", "en" to "/?lang=en"), switchHrefs(matches))
       val queued = confirm(assertNotNull(lookupIdIn(matches)), path = "/confirm?lang=de", language = "en").bodyAsText()
       assertEquals(mapOf("de" to "/?lang=de", "en" to "/?lang=en"), switchHrefs(queued))
@@ -241,9 +242,10 @@ class UiLanguageTest {
       assertTrue("Die E-Mail auf Englisch anzeigen" in explicit && "Eine Idee für Ihre Speisekarte" in text(explicit))
 
       t.finds("a@restaurant.ch")
-      val explicitMatches = lookup(path = "/lookup?lang=de").bodyAsText()
+      val explicitMatches = lookup(osm = "N1", path = "/lookup?lang=de").bodyAsText()
       assertTrue("action=\"/confirm?lang=de\"" in explicitMatches)
-      assertTrue("<option value=\"de\" selected=\"selected\">Deutsch</option>" in explicitMatches, "mail language preselected")
+      val buttons = Regex("""<button name="language" type="submit"[^>]*value="(de|en)"""").findAll(explicitMatches).map { it.groupValues[1] }.toList()
+      assertEquals(listOf("de", "en"), buttons, "the UI language first")
       val result = confirm(assertNotNull(lookupIdIn(explicitMatches)), path = "/confirm?lang=de", language = "en").bodyAsText()
       assertTrue("Deine Einladung ist vorgemerkt" in result && "href=\"/?lang=de\"" in result)
       assertEquals("en", t.repo.findByAddress("a@restaurant.ch")!!.language, "UI and mail language are independent")
@@ -253,7 +255,7 @@ class UiLanguageTest {
       assertTrue("action=\"/lookup\"" in header && "<a href=\"/\" class=\"navbar-brand\"" in header)
       assertTrue("href=\"/impressum\"" in header && "href=\"/privacy\"" in header)
       t.finds("b@restaurant.ch")
-      val headerMatches = lookup(headers = mapOf(HttpHeaders.AcceptLanguage to "de")).bodyAsText()
+      val headerMatches = lookup(osm = "N1", headers = mapOf(HttpHeaders.AcceptLanguage to "de")).bodyAsText()
       assertTrue("action=\"/confirm\"" in headerMatches)
       val headerResult = confirm(assertNotNull(lookupIdIn(headerMatches)), headers = mapOf(HttpHeaders.AcceptLanguage to "de")).bodyAsText()
       assertTrue("Deine Einladung ist vorgemerkt" in headerResult && "<a href=\"/\" class=\"btn" in headerResult)

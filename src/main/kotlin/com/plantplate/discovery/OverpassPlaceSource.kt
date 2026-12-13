@@ -28,7 +28,11 @@ object PlaceName {
   }
 }
 
-/** Restaurant names as typed by a visitor for the name lookup. */
+/** Curly apostrophes become `'`, en and em dashes `-`: what a phone keyboard types versus what OSM stores. */
+private fun mapPunctuation(s: String): String =
+  s.replace('’', '\'').replace('‘', '\'').replace('ʼ', '\'').replace('–', '-').replace('—', '-')
+
+/** Restaurant names as typed by a visitor for the name suggestions. */
 object RestaurantName {
   private val allowed = Regex("""^[\p{L}\p{N} &'.,/()+-]{1,100}$""")
 
@@ -42,7 +46,7 @@ object RestaurantName {
   }
 }
 
-/** The country and city area statements (`.c`, optional `.r`, `.a`) shared by both queries. */
+/** The country and city area statements (`.c`, optional `.r`, `.a`) of the admin discovery query. */
 private fun StringBuilder.appendAreas(country: Country, cityName: String, regionName: String?) {
   append("area[\"ISO3166-1\"=\"${country.iso}\"][\"admin_level\"=\"2\"]->.c;\n")
   if (regionName != null) {
@@ -53,26 +57,6 @@ private fun StringBuilder.appendAreas(country: Country, cityName: String, region
 }
 
 private val addressTags = listOf("website", "contact:website", "email", "contact:email")
-
-/**
- * Overpass QL for the visitor name lookup: places in [city] whose `name` contains [name] (see
- * [overpassNameRegex]), with a website or e-mail tag, at most 50 elements. No region: an ambiguous
- * city name matches every municipality of that name in the country.
- */
-fun overpassNameQuery(country: Country, city: String, name: String): String {
-  val cityName = requireNotNull(PlaceName.normalize(city)) { "invalid city" }
-  val regex = overpassNameRegex(name)
-  return buildString {
-    append("[out:json][timeout:20];\n")
-    appendAreas(country, cityName, null)
-    append("(\n")
-    for (tag in addressTags) {
-      append("  nwr[\"amenity\"~\"^(restaurant|cafe|fast_food)$\"][\"$tag\"][\"name\"~\"${qlEscape(regex)}\",i](area.a)(area.c);\n")
-    }
-    append(");\n")
-    append("out tags center 50;\n")
-  }
-}
 
 /**
  * Overpass QL for one picked object [ref]: returned only if it is a restaurant, café or fast-food
@@ -145,16 +129,6 @@ class OverpassPlaceSource internal constructor(
    * nothing charged), then calls [charge] inside the lock, right before the request:
    * false throws [GlobalBudgetExhausted] and sends nothing.
    */
-  override suspend fun findByName(country: Country, city: String, name: String, lockWait: Duration, charge: () -> Boolean): List<OsmPlace> {
-    val query = try {
-      overpassNameQuery(country, city, name)
-    } catch (e: IllegalArgumentException) {
-      throw DiscoveryException("Name or city contains characters that are not allowed")
-    }
-    return parse(chargedPost(query, lockWait, charge))
-  }
-
-  /** Like [findByName]: the same lock wait, the charge inside the lock. */
   override suspend fun findById(ref: OsmRef, lockWait: Duration, charge: () -> Boolean): OsmPlace? =
     parse(chargedPost(overpassIdQuery(ref), lockWait, charge)).firstOrNull()
 

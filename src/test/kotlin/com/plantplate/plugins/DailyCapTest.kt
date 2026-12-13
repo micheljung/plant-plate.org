@@ -1,13 +1,12 @@
 package com.plantplate.plugins
 
-import com.plantplate.discovery.OsmPlace
 import com.plantplate.support.ALREADY_CONTACTED_TEXT
 import com.plantplate.support.QUEUED_TEXT
 import com.plantplate.support.TestModule
 import com.plantplate.support.confirm
 import com.plantplate.support.install
 import com.plantplate.support.lookup
-import com.plantplate.support.lookupIdIn
+import com.plantplate.support.pickForLanguage
 import io.ktor.client.statement.*
 import io.ktor.http.*
 import io.ktor.server.testing.*
@@ -15,7 +14,6 @@ import java.time.Duration
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -31,11 +29,10 @@ class DailyCapTest {
   @AfterTest
   fun tearDown() = t.close()
 
+  /** A pick of a place tagged with [address], without a language signal; returns the lookup id. */
   private suspend fun ApplicationTestBuilder.found(address: String): String {
-    t.placeSource.places = listOf(OsmPlace("node/1", "Hiltl", null, address, place = "Zürich"))
-    val response = lookup()
-    assertEquals(HttpStatusCode.OK, response.status)
-    return assertNotNull(lookupIdIn(response.bodyAsText()))
+    t.seedPick(address = address)
+    return pickForLanguage()
   }
 
   @Test
@@ -72,14 +69,14 @@ class DailyCapTest {
     install(t)
     assertTrue(QUEUED_TEXT in confirm(found("a@restaurant.ch")).bodyAsText())
     assertTrue(QUEUED_TEXT in confirm(found("b@restaurant.ch")).bodyAsText())
-    val searches = t.placeSource.findByNameCalls.get()
+    val searches = t.placeSource.findByIdCalls.get()
 
-    val refused = lookup()
+    val refused = lookup(osm = "N1")
     assertEquals(HttpStatusCode.ServiceUnavailable, refused.status)
     assertTrue("try again tomorrow" in refused.bodyAsText())
-    assertEquals(searches, t.placeSource.findByNameCalls.get(), "no Overpass request")
+    assertEquals(searches, t.placeSource.findByIdCalls.get(), "no Overpass request")
 
     t.clock.advance(Duration.ofDays(1))
-    assertEquals(HttpStatusCode.OK, lookup().status)
+    assertEquals(HttpStatusCode.OK, lookup(osm = "N1").status)
   }
 }

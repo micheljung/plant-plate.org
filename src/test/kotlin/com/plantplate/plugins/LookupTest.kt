@@ -1,18 +1,18 @@
 package com.plantplate.plugins
 
-import com.plantplate.discovery.Country
 import com.plantplate.discovery.DiscoveryException
 import com.plantplate.discovery.OsmPlace
+import com.plantplate.discovery.OsmRef
 import com.plantplate.discovery.ScrapeResult
 import com.plantplate.outreach.SubmitResult
 import com.plantplate.support.ALREADY_CONTACTED_TEXT
-import com.plantplate.support.FakePlaceSource
 import com.plantplate.support.QUEUED_TEXT
 import com.plantplate.support.TestModule
 import com.plantplate.support.confirm
 import com.plantplate.support.install
 import com.plantplate.support.lookup
 import com.plantplate.support.lookupIdIn
+import com.plantplate.support.pickForLanguage
 import io.ktor.client.request.*
 import io.ktor.client.request.forms.*
 import io.ktor.client.statement.*
@@ -32,7 +32,10 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** Plan AC 1, 2, 4 to 7, 9 to 11: the lookup and confirm routes with fakes. */
+/**
+ * The lookup and confirm routes with fakes: a pick without a language signal ([pickForLanguage]),
+ * then `/confirm`; a submit without a pick; the Overpass budgets and the rate limits.
+ */
 class LookupTest {
   private val modules = mutableListOf<TestModule>()
 
@@ -49,14 +52,18 @@ class LookupTest {
     "OIDC_ADMIN_GROUP" to "vegan-admins",
   )
 
-  /** A TestModule with room in every rate limit and two findable places (one scraped, one OSM tag). */
+  private val n1 = OsmRef.parse("N1")!!
+  private val n2 = OsmRef.parse("N2")!!
+
+  /**
+   * A TestModule with room in every rate limit and two findable picks without a language signal:
+   * `N1` scraped (its page declares no language), `N2` by OSM tag.
+   */
   private fun module(vararg overrides: Pair<String, String>): TestModule = TestModule(*roomy, *overrides).also { t ->
     modules += t
-    t.placeSource.places = listOf(
-      OsmPlace("node/1", "Hiltl", "https://foo.ch", null, street = "Sihlstrasse 28", place = "Zürich"),
-      OsmPlace("node/2", "Hiltl Akademie", null, "zq7tag@hiltl-akademie.ch", place = "Zürich"),
-    )
-    t.scraper.results["https://foo.ch/"] = ScrapeResult("zq7kontakt@foo.ch", "de")
+    t.placeSource.byId[n1] = OsmPlace("node/1", "Hiltl", "https://foo.ch", null, street = "Sihlstrasse 28", place = "Zürich")
+    t.placeSource.byId[n2] = OsmPlace("node/2", "Hiltl Akademie", null, "zq7tag@hiltl-akademie.ch", place = "Zürich")
+    t.scraper.results["https://foo.ch/"] = ScrapeResult("zq7kontakt@foo.ch", null)
   }
 
   @AfterTest
@@ -64,11 +71,7 @@ class LookupTest {
 
   private suspend fun ApplicationTestBuilder.metrics(): String = client.get("/metrics-micrometer").bodyAsText()
 
-  private suspend fun ApplicationTestBuilder.foundId(): String {
-    val response = lookup()
-    assertEquals(HttpStatusCode.OK, response.status)
-    return assertNotNull(lookupIdIn(response.bodyAsText()))
-  }
+  private suspend fun ApplicationTestBuilder.foundId(osm: String = "N1"): String = pickForLanguage(osm)
 
   @Test
   fun lookupAndConfirmExistWithAndWithoutOidcAndSubmitIsGone() {
@@ -76,7 +79,7 @@ class LookupTest {
       val t = module(*env)
       testApplication {
         install(t)
-        assertEquals(HttpStatusCode.OK, lookup().status)
+        assertEquals(HttpStatusCode.OK, lookup(osm = "N1").status)
         assertEquals(HttpStatusCode.BadRequest, confirm("nope").status)
         assertEquals(
           HttpStatusCode.NotFound,
@@ -94,30 +97,51 @@ class LookupTest {
   }
 
   @Test
-  fun aLookupShowsTheMatchesWithoutAnyAddress() = testApplication {
+  fun aSubmitWithoutAPickAsksForASuggestionAndSearchesNothing() = testApplication {
     val t = module()
     install(t)
-    val response = lookup()
-    assertEquals(HttpStatusCode.OK, response.status)
-    assertEquals("no-store", response.headers[HttpHeaders.CacheControl])
-    assertNull(response.headers[HttpHeaders.SetCookie])
-    val body = response.bodyAsText()
-    assertTrue("Hiltl" in body && "Hiltl Akademie" in body, body)
-    assertTrue("Sihlstrasse 28, Zürich" in body, body)
-    assertTrue("foo.ch" in body, "the host as text")
-    assertFalse("href=\"https://foo.ch" in body, "no link to the site")
-    for (secret in listOf("zq7kontakt", "zq7tag", "@")) assertFalse(secret in body, secret)
-    assertEquals(2, Regex("""action="/confirm"""").findAll(body).count())
-    // A detected language (scraped html lang de) travels hidden; without one the card asks, preset to the UI language (en).
-    val cards = body.split("""class="card vg-match""").drop(1)
-    assertEquals(2, cards.size, body)
-    assertTrue(Regex("""<input type="hidden" name="language" value="de">""").containsMatchIn(cards[0]), cards[0])
-    assertTrue("E-mail in German" in cards[0] && "<select" !in cards[0], cards[0])
-    assertTrue("id=\"language-1\"" in cards[1] && "<option value=\"en\" selected" in cards[1] && "<option value=\"de\" selected" !in cards[1], cards[1])
-    assertFalse("name=\"language\" value=" in cards[1], cards[1])
-    assertEquals(listOf(FakePlaceSource.Search(Country.CH, "Zürich", null, "Hiltl")), t.placeSource.searches)
-    assertTrue("lookup_total{outcome=\"found\"}" in metrics())
-    assertTrue("lookup_pending 1.0" in metrics())
+    // A typed name only: the field missing, or empty as a submit without the script posts it.
+    for ((osm, path) in listOf(null to "/lookup", "" to "/lookup", "" to "/lookup?lang=de")) {
+      val response = lookup(osm = osm, path = path)
+      assertEquals(HttpStatusCode.BadRequest, response.status, osm.toString())
+      assertEquals("no-store", response.headers[HttpHeaders.CacheControl])
+      assertNull(response.headers[HttpHeaders.SetCookie])
+      val body = response.bodyAsText()
+      if ("lang=de" in path) {
+        assertTrue("Bitte wähle einen Vorschlag" in body && "Die Suche braucht JavaScript." in body, body)
+      } else {
+        assertTrue("Please pick a suggestion" in body && "The search needs JavaScript." in body, body)
+      }
+      assertNull(lookupIdIn(body))
+    }
+    // The same view as a fragment, with the retry button instead of Back.
+    val fragment = lookup(osm = "", headers = mapOf("X-VG-Fragment" to "1"))
+    assertEquals(HttpStatusCode.BadRequest, fragment.status)
+    assertEquals("1", fragment.headers["X-VG-Fragment"])
+    val body = fragment.bodyAsText()
+    assertTrue(body.startsWith("<div class=\"vg-pick-step\">") && "Please pick a suggestion" in body && "data-vg-retry" in body, body)
+    assertEquals(0, t.placeSource.findByIdCalls.get())
+    assertTrue(t.scraper.calls.isEmpty())
+    assertEquals(0, t.rowCount())
+    val metrics = metrics()
+    assertTrue("lookup_total{outcome=\"no_pick\"} 4.0" in metrics, metrics)
+    assertFalse("lookup_resolve_total" in metrics, metrics)
+  }
+
+  @Test
+  fun anUnparseableRefAsksForASuggestionAndCountsAsAnInvalidResolve() = testApplication {
+    val t = module()
+    install(t)
+    for (bad in listOf("x", "n1", "N0", "N1 ", "node/1")) {
+      val response = lookup(osm = bad)
+      assertEquals(HttpStatusCode.BadRequest, response.status, bad)
+      assertTrue("Please pick a suggestion" in response.bodyAsText(), bad)
+    }
+    assertEquals(0, t.placeSource.findByIdCalls.get())
+    assertEquals(0, t.rowCount())
+    val metrics = metrics()
+    assertTrue("lookup_resolve_total{outcome=\"invalid\"} 5.0" in metrics, metrics)
+    assertFalse("lookup_total{" in metrics, metrics)
   }
 
   @Test
@@ -125,7 +149,7 @@ class LookupTest {
     val t = module()
     install(t)
     val id = foundId()
-    val response = confirm(id, match = "0", language = "en")
+    val response = confirm(id, language = "en")
     assertEquals(HttpStatusCode.OK, response.status)
     assertEquals("no-store", response.headers[HttpHeaders.CacheControl])
     val body = response.bodyAsText()
@@ -133,7 +157,7 @@ class LookupTest {
     assertFalse("zq7kontakt" in body)
     val row = assertNotNull(t.repo.findByAddress("zq7kontakt@foo.ch"))
     assertEquals("queued" to "en", row.status to row.language)
-    // The lookup is spent: the same or another match gives "expired".
+    // The lookup is spent: the same match or any other index gives "expired".
     for (match in listOf("0", "1")) assertEquals(HttpStatusCode.BadRequest, confirm(id, match = match).status)
     assertEquals(1, t.rowCount())
     assertTrue("lookup_confirm_total{outcome=\"queued\"}" in metrics())
@@ -144,7 +168,7 @@ class LookupTest {
   fun anOsmTagAddressIsConfirmedLikeAScrapedOne() = testApplication {
     val t = module()
     install(t)
-    assertTrue(QUEUED_TEXT in confirm(foundId(), match = "1").bodyAsText())
+    assertTrue(QUEUED_TEXT in confirm(foundId("N2")).bodyAsText())
     assertNotNull(t.repo.findByAddress("zq7tag@hiltl-akademie.ch"))
   }
 
@@ -176,29 +200,28 @@ class LookupTest {
     val t = module("DAILY_QUEUE_CAP" to "1")
     install(t)
     assertEquals(SubmitResult.Queued, t.repo.submit("other@elsewhere.ch", "de"))
-    val response = lookup()
+    val response = lookup(osm = "N1")
     assertEquals(HttpStatusCode.ServiceUnavailable, response.status)
     assertTrue("Daily limit reached" in response.bodyAsText())
-    assertEquals(0, t.placeSource.findByNameCalls.get())
-    assertTrue("lookup_total{outcome=\"queue_full\"}" in metrics())
+    assertEquals(0, t.placeSource.findByIdCalls.get())
+    assertTrue("lookup_resolve_total{outcome=\"queue_full\"}" in metrics())
   }
 
   @Test
-  fun notFoundLinksUpToThreeWebsitesAndStoresNothing() = testApplication {
+  fun notFoundLinksTheWebsiteAndStoresNothing() = testApplication {
     val t = module()
     install(t)
-    t.placeSource.places = (1..4).map { OsmPlace("node/$it", "Hiltl $it", "https://site$it.ch", null) }
-    val response = lookup()
+    t.scraper.results.clear()
+    val response = lookup(osm = "N1")
     assertEquals(HttpStatusCode.OK, response.status)
     val body = response.bodyAsText()
     assertTrue("Nothing found" in body, body)
     assertTrue("contact form" in body)
-    for (n in 1..3) assertTrue("<a href=\"https://site$n.ch/\" rel=\"noopener noreferrer\">site$n.ch</a>" in body, body)
-    assertFalse("site4.ch" in body)
+    assertTrue("<a href=\"https://foo.ch/\" rel=\"noopener noreferrer\">foo.ch</a>" in body, body)
     assertFalse("did not respond in time" in body)
     assertNull(lookupIdIn(body))
     assertTrue("lookup_pending 0.0" in metrics())
-    assertTrue("lookup_total{outcome=\"not_found\"}" in metrics())
+    assertTrue("lookup_resolve_total{outcome=\"not_found_website\"}" in metrics())
     assertEquals(0, t.rowCount())
   }
 
@@ -206,9 +229,8 @@ class LookupTest {
   fun notFoundSaysWhenWebsitesDidNotAnswerInTime() = testApplication {
     val t = module("LOOKUP_TIMEOUT_SECONDS" to "2", "LOOKUP_LOCK_WAIT_SECONDS" to "1")
     install(t)
-    t.placeSource.places = t.placeSource.places.take(1)
     t.scraper.behaviour = { awaitCancellation() }
-    val body = lookup().bodyAsText()
+    val body = lookup(osm = "N1").bodyAsText()
     assertTrue("Nothing found" in body)
     assertTrue("did not respond in time" in body)
     assertTrue("href=\"https://foo.ch/\"" in body)
@@ -219,14 +241,13 @@ class LookupTest {
   fun overpassFailuresAndTimeoutsAnswer503Unavailable() = testApplication {
     val t = module("LOOKUP_TIMEOUT_SECONDS" to "2", "LOOKUP_LOCK_WAIT_SECONDS" to "1")
     install(t)
-    t.placeSource.then { throw DiscoveryException("Overpass returned HTTP 500") }
-    t.placeSource.then { awaitCancellation() }
-    for (attempt in 1..2) {
-      val response = lookup()
+    for (behaviour in listOf<suspend (OsmRef) -> OsmPlace?>({ throw DiscoveryException("Overpass returned HTTP 500") }, { awaitCancellation() })) {
+      t.placeSource.byIdBehaviour = behaviour
+      val response = lookup(osm = "N1")
       assertEquals(HttpStatusCode.ServiceUnavailable, response.status)
       assertTrue("Temporarily unavailable" in response.bodyAsText())
     }
-    assertTrue("lookup_total{outcome=\"unavailable\"} 2.0" in metrics())
+    assertTrue("lookup_resolve_total{outcome=\"unavailable\"} 2.0" in metrics())
   }
 
   @Test
@@ -234,35 +255,36 @@ class LookupTest {
     val t = module("LOOKUP_GLOBAL_PER_HOUR" to "1")
     install(t)
     t.placeSource.lockHeld = true
-    assertEquals(HttpStatusCode.ServiceUnavailable, lookup().status)
+    assertEquals(HttpStatusCode.ServiceUnavailable, lookup(osm = "N1").status)
     val metrics = metrics()
-    assertTrue("lookup_total{outcome=\"lock_busy\"} 1.0" in metrics, metrics)
+    assertTrue("lookup_resolve_total{outcome=\"lock_busy\"} 1.0" in metrics, metrics)
     assertFalse("global_limited" in metrics)
     t.placeSource.lockHeld = false
-    assertEquals(HttpStatusCode.OK, lookup().status, "the one budget unit is still there")
+    assertEquals(HttpStatusCode.OK, lookup(osm = "N1").status, "the one budget unit is still there")
   }
 
   @Test
   fun anExhaustedGlobalBudgetAnswers503GlobalLimited() = testApplication {
     val t = module("LOOKUP_GLOBAL_PER_HOUR" to "1")
     install(t)
-    assertEquals(HttpStatusCode.OK, lookup().status)
-    assertEquals(HttpStatusCode.ServiceUnavailable, lookup().status)
-    assertEquals(1, t.placeSource.searches.size)
-    assertTrue("lookup_total{outcome=\"global_limited\"} 1.0" in metrics())
+    assertEquals(HttpStatusCode.OK, lookup(osm = "N1").status)
+    assertEquals(HttpStatusCode.ServiceUnavailable, lookup(osm = "N1").status)
+    assertEquals(2, t.placeSource.findByIdCalls.get(), "the second call was refused by the charge")
+    assertEquals(1, t.scraper.calls.size)
+    assertTrue("lookup_resolve_total{outcome=\"global_limited\"} 1.0" in metrics())
   }
 
   @Test
   fun aZeroGlobalBudgetPausesTheLookup() = testApplication {
     val t = module("LOOKUP_GLOBAL_PER_HOUR" to "0")
     install(t)
-    val response = lookup()
+    val response = lookup(osm = "N1")
     assertEquals(HttpStatusCode.ServiceUnavailable, response.status)
     assertTrue("Temporarily unavailable" in response.bodyAsText())
-    assertEquals(0, t.placeSource.findByNameCalls.get())
+    assertEquals(0, t.placeSource.findByIdCalls.get())
     assertTrue(t.scraper.calls.isEmpty())
     val metrics = metrics()
-    assertTrue("lookup_total{outcome=\"paused\"} 1.0" in metrics, metrics)
+    assertTrue("lookup_resolve_total{outcome=\"paused\"} 1.0" in metrics, metrics)
     assertTrue("lookup_pending 0.0" in metrics, metrics)
     assertTrue("action=\"/lookup\"" in client.get("/").bodyAsText(), "the form stays")
   }
@@ -280,7 +302,7 @@ class LookupTest {
     // A bad index spends the lookup too.
     assertEquals(HttpStatusCode.BadRequest, confirm(id, match = "5").status)
     assertEquals(HttpStatusCode.BadRequest, confirm(id, match = "0").status)
-    for (index in listOf(null, "-1", "x", "2")) assertEquals(HttpStatusCode.BadRequest, confirm(foundId(), match = index).status, index.toString())
+    for (index in listOf(null, "-1", "x", "1")) assertEquals(HttpStatusCode.BadRequest, confirm(foundId(), match = index).status, index.toString())
     val stale = foundId()
     t.clock.advance(Duration.ofMinutes(15))
     assertEquals(HttpStatusCode.BadRequest, confirm(stale).status)
@@ -294,8 +316,8 @@ class LookupTest {
     repeat(5) { round ->
       val before = t.rowCount()
       val id = foundId()
-      val statuses = coroutineScope { listOf("0", "1").map { m -> async { confirm(id, match = m).status } }.awaitAll() }
-      // One result page (queued, or already contacted once both addresses are in) and one "expired".
+      val statuses = coroutineScope { listOf("de", "en").map { language -> async { confirm(id, language = language).status } }.awaitAll() }
+      // One result page (queued, or already contacted from the second round on) and one "expired".
       assertEquals(listOf(HttpStatusCode.OK, HttpStatusCode.BadRequest), statuses.sortedBy { it.value }, "round $round")
       assertTrue(t.rowCount() - before <= 1, "round $round")
     }
@@ -327,9 +349,9 @@ class LookupTest {
   fun anExplicitLanguageIsKeptThroughLookupAndConfirm() = testApplication {
     val t = module()
     install(t)
-    val body = lookup(path = "/lookup?lang=de").bodyAsText()
+    val body = lookup(osm = "N1", path = "/lookup?lang=de").bodyAsText()
     assertTrue("action=\"/confirm?lang=de\"" in body, body)
-    assertTrue("Welchen Betrieb meinst du?" in body)
+    assertTrue("In welcher Sprache sollen wir schreiben?" in body)
     val response = confirm(assertNotNull(lookupIdIn(body)), path = "/confirm?lang=de")
     assertTrue("Deine Einladung ist vorgemerkt" in response.bodyAsText())
     assertTrue("action=\"/lookup?lang=de\"" in client.get("/?lang=de").bodyAsText())
@@ -345,11 +367,11 @@ class LookupTest {
     install(t)
     val a = mapOf("X-Forwarded-For" to "203.0.113.7")
     val b = mapOf("X-Forwarded-For" to "198.51.100.9")
-    assertEquals(HttpStatusCode.OK, lookup(headers = a).status)
-    assertEquals(HttpStatusCode.OK, lookup(headers = a).status)
-    repeat(3) { assertEquals(HttpStatusCode.TooManyRequests, lookup(headers = a).status) }
-    assertEquals(HttpStatusCode.OK, lookup(headers = b).status)
-    assertEquals(3, t.placeSource.searches.size)
+    assertEquals(HttpStatusCode.OK, lookup(osm = "N1", headers = a).status)
+    assertEquals(HttpStatusCode.OK, lookup(osm = "N1", headers = a).status)
+    repeat(3) { assertEquals(HttpStatusCode.TooManyRequests, lookup(osm = "N1", headers = a).status) }
+    assertEquals(HttpStatusCode.OK, lookup(osm = "N1", headers = b).status)
+    assertEquals(3, t.placeSource.findByIdCalls.get())
   }
 
   @Test
@@ -370,7 +392,7 @@ class LookupTest {
     "LOOKUP_NET_RATE_LIMIT_PER_HOUR" to "30",
   )
 
-  private suspend fun ApplicationTestBuilder.statusFrom(ip: String): HttpStatusCode = lookup(headers = mapOf("X-Forwarded-For" to ip)).status
+  private suspend fun ApplicationTestBuilder.statusFrom(ip: String): HttpStatusCode = lookup(osm = "N1", headers = mapOf("X-Forwarded-For" to ip)).status
 
   @Test
   fun theNetworkLimitCoversAllAddressesOfA24() = testApplication {

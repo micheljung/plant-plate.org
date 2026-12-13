@@ -85,6 +85,14 @@ class SuggestTest {
   }
 
   @Test
+  fun curlyPunctuationIsAcceptedAndSentStraight() = testApplication {
+    val t = module()
+    install(t)
+    assertEquals(HttpStatusCode.OK, suggest("  L’Osteria – Centro ").status)
+    assertEquals("L'Osteria - Centro", t.suggestions.queries.single().query)
+  }
+
+  @Test
   fun anEmptyResultIsAnEmptyList() = testApplication {
     val t = module()
     install(t)
@@ -133,14 +141,14 @@ class SuggestTest {
   }
 
   @Test
-  fun disabledSuggestionsAnswerTheFallbackWithoutCallingTheSource() {
+  fun eitherBudgetAtZeroPausesSuggestionsWithoutCallingTheSource() {
     for (env in listOf("SUGGEST_GLOBAL_PER_HOUR" to "0", "LOOKUP_GLOBAL_PER_HOUR" to "0")) {
       val t = module(env)
       testApplication {
         install(t)
         assertFallback(suggest("Hil"), HttpStatusCode.ServiceUnavailable)
         assertEquals(0, t.suggestions.calls.get(), env.first)
-        assertTrue("suggest_total{outcome=\"disabled\"}" in metrics())
+        assertTrue("suggest_total{outcome=\"paused\"} 1.0" in metrics(), env.first)
       }
     }
   }
@@ -200,7 +208,7 @@ class SuggestTest {
     assertEquals(HttpStatusCode.OK, suggest("Hil", headers = mapOf("X-Forwarded-For" to "198.51.100.2")).status)
     assertEquals(3, t.suggestions.calls.get())
     // The lookup limit is separate.
-    assertEquals(HttpStatusCode.OK, lookup(website = "bot", headers = a).status)
+    assertEquals(HttpStatusCode.OK, lookup(osm = "N1", website = "bot", headers = a).status)
   }
 
   @Test

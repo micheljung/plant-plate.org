@@ -1,6 +1,5 @@
 package com.plantplate.plugins
 
-import com.plantplate.discovery.OsmPlace
 import com.plantplate.support.QUEUED_TEXT
 import com.plantplate.support.PUBLIC_CSP
 import com.plantplate.support.TestModule
@@ -47,23 +46,23 @@ class SecurityHeadersTest {
       assertEquals(HttpStatusCode.OK, response.status, path)
       assertPublicHeaders(response)
     }
-    t.placeSource.places = listOf(OsmPlace("node/1", "Hiltl", null, "info@restaurant.ch", place = "Zürich"))
-    val matches = lookup()
-    assertEquals(HttpStatusCode.OK, matches.status)
-    assertPublicHeaders(matches)
-    val confirmed = confirm(assertNotNull(lookupIdIn(matches.bodyAsText())))
+    t.seedPick(address = "info@restaurant.ch")
+    val picked = lookup(osm = "N1")
+    assertEquals(HttpStatusCode.OK, picked.status)
+    assertPublicHeaders(picked)
+    val confirmed = confirm(assertNotNull(lookupIdIn(picked.bodyAsText())))
     assertEquals(HttpStatusCode.OK, confirmed.status)
     assertTrue(QUEUED_TEXT in confirmed.bodyAsText())
     assertPublicHeaders(confirmed)
-    assertPublicHeaders(lookup(name = null))
+    assertPublicHeaders(lookup(osm = null))
     assertPublicHeaders(confirm("nope"))
   }
 
   @Test
   fun uploadPagesCarryThePublicHeadersPlusNoStoreAndSameOriginReferrer() = testApplication {
     install(t)
-    t.placeSource.places = listOf(OsmPlace("node/1", "Hiltl", null, "info@restaurant.ch", place = "Zürich"))
-    confirm(assertNotNull(lookupIdIn(lookup().bodyAsText())))
+    t.seedPick(address = "info@restaurant.ch")
+    confirm(assertNotNull(lookupIdIn(lookup(osm = "N1").bodyAsText())))
     val row = assertNotNull(t.repo.findByAddress("info@restaurant.ch"))
     t.repo.claim(row.id)
     t.repo.markSent(row.id)

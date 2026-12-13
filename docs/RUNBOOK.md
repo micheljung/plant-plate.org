@@ -24,8 +24,8 @@ be >= 1 (except `LOOKUP_GLOBAL_PER_HOUR` and `SUGGEST_GLOBAL_PER_HOUR`, which ma
 | `SMTP_FROM` | empty | if sending | Envelope and header sender. Bounces go here and are never processed. |
 | `SMTP_SECURITY` | `starttls` | no | `starttls`, `ssl` or `none`. `none` is accepted only for a localhost `SMTP_HOST`. |
 | `RATE_LIMIT_PER_HOUR` | `5` | no | Confirms (`POST /confirm`) per client IP per hour; picks queued at once on `POST /lookup` (known mail language, positive same-origin evidence) spend a separate budget of the same size. |
-| `LOOKUP_RATE_LIMIT_PER_HOUR` | `10` | no | Name lookups (`POST /lookup`) per client IP per hour. |
-| `LOOKUP_NET_RATE_LIMIT_PER_HOUR` | `30` | no | Name lookups per IPv4 /24 or IPv6 /48 per hour. |
+| `LOOKUP_RATE_LIMIT_PER_HOUR` | `10` | no | Lookups (`POST /lookup`) per client IP per hour. |
+| `LOOKUP_NET_RATE_LIMIT_PER_HOUR` | `30` | no | Lookups per IPv4 /24 or IPv6 /48 per hour. |
 | `LOOKUP_GLOBAL_PER_HOUR` | `120` | no | Overpass requests per hour for visitor lookups, process-wide. Integer >= 0; `0` pauses the lookup (see Pausing the lookup). |
 | `LOOKUP_TIMEOUT_SECONDS` | `25` | no | Time budget of one lookup (Overpass and website scrapes together). |
 | `LOOKUP_LOCK_WAIT_SECONDS` | `2` | no | Longest a lookup waits behind an admin job's Overpass query before answering "try later". Must be less than `LOOKUP_TIMEOUT_SECONDS`. |
@@ -33,8 +33,8 @@ be >= 1 (except `LOOKUP_GLOBAL_PER_HOUR` and `SUGGEST_GLOBAL_PER_HOUR`, which ma
 | `PHOTON_URL` | `https://photon.komoot.io/api/` | no | Photon endpoint for the name suggestions (called by the server only). Same rules as `OVERPASS_URL`: a public `https://` endpoint on port 443 (or 80). |
 | `SUGGEST_RATE_LIMIT_PER_HOUR` | `120` | no | Suggestion requests (`POST /suggest`) per client IP per hour. |
 | `SUGGEST_NET_RATE_LIMIT_PER_HOUR` | `360` | no | Suggestion requests per IPv4 /24 or IPv6 /48 per hour. |
-| `SUGGEST_GLOBAL_PER_HOUR` | `1800` | no | Photon requests per hour, process-wide. Integer >= 0; `0` switches suggestions off (see Suggestions). Suggestions are also off while `LOOKUP_GLOBAL_PER_HOUR=0`. |
-| `SUGGEST_TIMEOUT_SECONDS` | `3` | no | Time budget of one suggestion request; a slower Photon answer falls back to the name + city form. |
+| `SUGGEST_GLOBAL_PER_HOUR` | `1800` | no | Photon requests per hour, process-wide. Integer >= 0; `0` blocks suggestions, and with them the only search (see Suggestions). Suggestions are also blocked while `LOOKUP_GLOBAL_PER_HOUR=0`. |
+| `SUGGEST_TIMEOUT_SECONDS` | `3` | no | Time budget of one suggestion request; a slower Photon answer shows "suggestions are unavailable". |
 | `SUGGEST_MAX_ROWS` | `6` | no | Suggestion rows shown (15 are asked of Photon, then filtered to CH/DE and deduplicated). |
 | `DAILY_QUEUE_CAP` | `100` | no | New addresses accepted per UTC day. |
 | `DAILY_SEND_CAP` | `50` | no | Attempts that reached (or may have reached) SMTP DATA per day. |
@@ -109,7 +109,7 @@ new columns and the `submission` table) but needs `UPLOAD_BASE_URL` and `DIRECTO
 ## Catalogue and non-responders
 
 A visitor confirm stores the business with the address: OSM ref, name, city (OSM `addr:city`, else
-the city the visitor typed) and website (only an http(s) URL of at most 500 characters). Rows queued
+none; such a business is listed without a city) and website (only an http(s) URL of at most 500 characters). Rows queued
 by an admin and rows from before this release have no business data: they count in "sent" but are
 never listed, and their upload link shows the neutral page.
 
@@ -200,21 +200,28 @@ version, as usual.
 
 ## Name lookup
 
-The public form on `/` asks for a business name, city and country (CH or DE); the mail
-language is asked only when neither OSM nor the website reveals one: a picked suggestion with a known language is queued at once (the pick is the confirmation), otherwise the visitor only chooses the language; a matches card carries the language hidden or as a select. `POST /lookup` searches Overpass by name inside the city, reads the website of places
-without a usable OSM e-mail tag, and shows up to 5 matches without their address. An address
-(OSM tag or scraped) counts only on the place's own website domain; an OSM e-mail tag on a foreign
-domain is ignored and the website is read instead. A tag on a place without a website cannot be
-checked and is used as is, so the daily queue cap is the only backstop there. The visitor confirms
-one match (`POST /confirm`), which queues its address through the usual dedupe and daily cap. One
-search confirms at most one match. There is no feature flag: the lookup is always on, with or
-without OIDC, and **every deployment talks to Overpass and to restaurant websites as soon as a
-visitor searches**, including a local `./gradlew run` without OIDC. Set `LOOKUP_GLOBAL_PER_HOUR=0`
-for offline development.
+The public form on `/` has one field, the business name. While the visitor types, the script
+offers suggestions (see Suggestions); the search works only through them: a picked suggestion's
+OSM id (`osm`) is posted to `POST /lookup`, which resolves that one object through Overpass. A
+submit without a pick (no JavaScript, or the visitor ignored the list) answers 400 "please pick a
+suggestion" and searches and stores nothing (metric `lookup_total{outcome="no_pick"}`); an
+unparseable id gets the same answer (`lookup_resolve_total{outcome="invalid"}`). **Without
+JavaScript, or while Photon is down, the site has no search.**
 
-Found addresses are held only in memory for 15 minutes; they are lost at restart, and nothing is
-stored until the confirm. `SENDING_ENABLED` is independent: with sending off, confirmed lookups are
-queued and not sent, and the lookup keeps answering.
+For the picked place the app takes its OSM e-mail tag or reads its website. An address (OSM tag
+or scraped) counts only on the place's own website domain; an OSM e-mail tag on a foreign domain is
+ignored and the website is read instead. A tag on a place without a website cannot be checked and
+is used as is, so the daily queue cap is the only backstop there. With a known mail language (a DE
+signal from OSM, else the website's `html lang`) the pick is queued at once (the pick is the
+confirmation); otherwise the visitor only chooses the language (`POST /confirm`), which queues the
+address through the usual dedupe and daily cap. One pick confirms at most one address. There is no
+feature flag: the lookup is always on, with or without OIDC, and **every deployment talks to
+Overpass and to restaurant websites as soon as a visitor picks a suggestion**, including a local
+`./gradlew run` without OIDC. Set `LOOKUP_GLOBAL_PER_HOUR=0` for offline development.
+
+A found address waiting for the language is held only in memory for 15 minutes; it is lost at
+restart, and nothing is stored until the confirm. `SENDING_ENABLED` is independent: with sending
+off, confirmed lookups are queued and not sent, and the lookup keeps answering.
 
 **Limits.** Per client IP (`LOOKUP_RATE_LIMIT_PER_HOUR`), per IPv4 /24 or IPv6 /48
 (`LOOKUP_NET_RATE_LIMIT_PER_HOUR`) and a global Overpass budget (`LOOKUP_GLOBAL_PER_HOUR`). The
@@ -230,9 +237,10 @@ Overpass connection) and otherwise answers 503 "try later". Rate limits need
 
 ### Pausing the lookup
 
-Set `LOOKUP_GLOBAL_PER_HOUR=0` and restart. The form stays visible, every search answers "try
-later" (503, metric outcome `paused`), and nothing reaches Overpass or any restaurant site. The
-restart also drops pending lookups. Restore the value and restart to resume.
+Set `LOOKUP_GLOBAL_PER_HOUR=0` and restart. The form stays visible, `/suggest` answers 503
+(`suggest_total{outcome="paused"}`, the script says suggestions are unavailable), a pick posted
+anyway answers "temporarily unavailable" (503, `lookup_resolve_total{outcome="paused"}`), and
+nothing reaches Photon, Overpass or any restaurant site. The restart also drops pending lookups. Restore the value and restart to resume.
 `SENDING_ENABLED=false` stays the switch for mail.
 
 ## Suggestions
@@ -242,19 +250,21 @@ matching restaurants, cafés and fast-food places in CH and DE. Our server asks 
 (`PHOTON_URL`, OSM autocomplete by komoot); the browser never contacts Photon, so Photon sees the
 typed text but not the visitor's IP. Nothing is stored or logged. A picked row posts its OSM id
 (`osm`) with the form to `POST /lookup`, which resolves that one object with one Overpass query
-(charged to `LOOKUP_GLOBAL_PER_HOUR` and the per-IP lookup limit like a name lookup, also when it
-ends not-found) and then reads its e-mail tag or scrapes its website as usual. If that fails (busy
-lock, budget, Overpass down, paused) the landing form comes back (503) with the name filled in and
-the city field shown, so the old name + city search is one submit away. With JavaScript a failed pick
-shows a 503 fragment in place with a "Search again" button that restores the form; the full-page
-landing fallback remains for visitors without JavaScript or when the script fails.
+(charged to `LOOKUP_GLOBAL_PER_HOUR` and the per-IP lookup limit, also when it ends not-found) and
+then reads its e-mail tag or scrapes its website as usual. If that fails (busy lock, budget,
+Overpass down, paused) the visitor gets "temporarily unavailable" (503): with JavaScript a fragment
+in place with a "New search" button that restores the form, else a status page with a Back link.
+The posted name is never echoed.
 
-Suggestions are on only while both `SUGGEST_GLOBAL_PER_HOUR` and `LOOKUP_GLOBAL_PER_HOUR` are above 0.
+`/suggest` answers 503 `{"fallback":true}` (outcome `paused`) while `SUGGEST_GLOBAL_PER_HOUR` or
+`LOOKUP_GLOBAL_PER_HOUR` is 0, and 503 (`global_limited`) once the hourly Photon budget is used up.
+There is no other search: **while Photon is down the site has no search.** Watch
+`suggest_total{outcome}` (`error`, `timeout`, `global_limited`) for outages.
 
 **Photon fair use.** The public instance is free with "please be fair": extensive use is throttled
 and there is no availability guarantee. `SUGGEST_GLOBAL_PER_HOUR` (default 1800, about 0.5 requests
 per second) is the binding cap, at most 8 Photon requests run at once, and every Photon failure,
-timeout or limit falls back to the name + city form. To use another instance, point `PHOTON_URL` at
+timeout or limit shows "suggestions are unavailable" (no search until Photon answers again). To use another instance, point `PHOTON_URL` at
 it (public https only).
 
 **Not-found picks.** Photon cannot tell which places lack a website or e-mail tag, so some picks end
@@ -264,8 +274,9 @@ and/or `LOOKUP_GLOBAL_PER_HOUR` within Overpass fair use.
 
 ### Pausing suggestions
 
-Set `SUGGEST_GLOBAL_PER_HOUR=0` and restart: `/suggest` answers 503 (metric outcome `disabled`) and
-the form works as name + city + country. Restore the value and restart to resume.
+Set `SUGGEST_GLOBAL_PER_HOUR=0` and restart: `/suggest` answers 503 (metric outcome `paused`), the
+script says suggestions are unavailable, and the site has no search. Restore the value and restart
+to resume.
 
 ## Read receipt
 
@@ -313,15 +324,16 @@ At `/metrics-micrometer` (Prometheus format):
 - `outreach_failed_total{kind}`: terminal failures by `failure_kind`.
 - `outreach_transport_unavailable_total`: connect/TLS/auth failures.
 - `outreach_worker_paused{reason="transport"|"breaker"}`: 1 while the worker is paused.
-- `lookup_total{outcome}`: name lookups by outcome (`found`, `not_found`, `unavailable`, `lock_busy`,
-  `global_limited`, `paused`, `queue_full`, `invalid`). Alert on the share of `unavailable` plus
-  `global_limited`. `lock_busy` means an admin search was running; it says nothing about Overpass health.
+- `lookup_total{outcome}`: `POST /lookup` without a pick (`no_pick` only: no JavaScript, or a submit
+  that ignored the suggestion list).
 - `lookup_confirm_total{outcome}`: confirms (`queued`, `already_contacted`, `queue_full`, `expired`, `invalid` for a missing or invalid language).
-- `suggest_total{outcome}`: suggestion requests (`ok`, `empty`, `invalid`, `forbidden`, `disabled`,
-  `global_limited`, `timeout`, `error`). Alert on the share of `timeout` plus `error` (Photon health).
+- `suggest_total{outcome}`: suggestion requests (`ok`, `empty`, `invalid`, `forbidden`, `paused`
+  when either budget is 0, `global_limited`, `timeout`, `error`). Alert on the share of `timeout` plus
+  `error` (Photon health): without Photon the site has no search.
 - `lookup_resolve_total{outcome}`: picked suggestions resolved through `POST /lookup` (`found`,
   `not_found`, `not_found_website`, `invalid`, `queue_full`, `unavailable`, `lock_busy`,
-  `global_limited`, `paused`).
+  `global_limited`, `paused`). Alert on the share of `unavailable` plus `global_limited`.
+  `lock_busy` means an admin search was running; it says nothing about Overpass health.
 - `lookup_pending`: searches waiting for a confirm; bounded by `2 x LOOKUP_GLOBAL_PER_HOUR`.
 - The standard Ktor/JVM Micrometer metrics.
 
@@ -395,7 +407,7 @@ Before going live, replace the placeholders served at `/impressum` and `/privacy
 (`plugins/Legal.kt`, marked `PLATZHALTER / PLACEHOLDER`) with the real Impressum and privacy
 policy, including that confirmed addresses, an upload token and the business data (OSM ref, name, city,
 website) are stored, that submissions (menu URL, note) are stored, that `/catalogue` and
-`/no-reaction` are public lists, that search terms go to Overpass and the business's website is read (found matches are kept in memory for at most 15 minutes), and, depending on
+`/no-reaction` are public lists, that typed names go to Photon and a picked place's OSM id to Overpass and the business's website is read (a found match is kept in memory for at most 15 minutes), and, depending on
 configuration, the first-open time (`READ_RECEIPT_ENABLED`) and discovered candidate data (admin).
 
 ## Published image

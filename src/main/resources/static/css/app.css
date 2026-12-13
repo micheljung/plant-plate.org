@@ -365,15 +365,6 @@ body > footer a:hover {
   box-shadow: none;
 }
 
-.vg-match-submit {
-  white-space: nowrap;
-}
-
-/* Inside a .vg-form card the select is taller; the button matches it so both share one line. */
-.vg-form .vg-match-submit {
-  padding-block: 0.8rem;
-}
-
 .vg-form {
   background: #fff;
   position: relative;

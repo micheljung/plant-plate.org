@@ -35,8 +35,10 @@ private const val FALLBACK_JSON = """{"fallback":true}"""
  * `POST /suggest` (form field `q`, never a query string, so typed names stay out of access logs):
  * the name suggestions for the landing form, from [source] (Photon), as
  * `{"items":[{"ref","name","street"?,"city"?,"country"}]}`. Any refusal or failure answers JSON
- * `{"fallback":true}` with a non-200 status, on which the form falls back to name + city; the shared
- * `StatusPages` handler answers a 429 in HTML, which the script treats the same way.
+ * `{"fallback":true}` with a non-200 status, on which the form announces that suggestions are
+ * unavailable (there is no other search); the shared `StatusPages` handler answers a 429 in HTML,
+ * which the script treats the same way. `SUGGEST_GLOBAL_PER_HOUR=0` or `LOOKUP_GLOBAL_PER_HOUR=0`
+ * answers 503 (`paused`).
  *
  * The origin checks are best-effort (a client without `Origin`, `Referer` and `Sec-Fetch-Site` passes);
  * the binding limit is [budget] (`SUGGEST_GLOBAL_PER_HOUR`), which caps every request to Photon.
@@ -74,7 +76,8 @@ fun Application.configureSuggest(
           if (query == null || query.codePointCount(0, query.length) < MIN_SUGGEST_QUERY) {
             return@post fallback(HttpStatusCode.BadRequest, "invalid")
           }
-          if (!config.suggestionsEnabled) return@post fallback(HttpStatusCode.ServiceUnavailable, "disabled")
+          // Either budget at 0 blocks suggestions: without the lookup budget a pick could never be resolved.
+          if (config.suggestGlobalPerHour == 0 || config.lookupGlobalPerHour == 0) return@post fallback(HttpStatusCode.ServiceUnavailable, "paused")
           if (!budget.tryCharge()) return@post fallback(HttpStatusCode.ServiceUnavailable, "global_limited")
           val rows = try {
             withTimeoutOrNull(config.suggestTimeout.toMillis()) { source.suggest(query, ui.lang, config.suggestMaxRows) }

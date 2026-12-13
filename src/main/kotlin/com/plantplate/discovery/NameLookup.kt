@@ -56,12 +56,10 @@ sealed interface LookupOutcome {
 }
 
 /**
- * The visitor name lookup, synchronous within one time budget: Overpass by name in the city (the
- * global budget is charged inside the Overpass lock), the [foldName] filter and ranking (exact, then
- * prefix, then substring), OSM e-mail tags, then the remaining websites scraped in rank order,
- * at most three at a time, until the best five usable matches are settled. An address (tag or scraped)
- * counts only on the OSM website's own domain (without `www.`); a tag on a place without a website
- * stands unchecked.
+ * The visitor lookup of a picked suggestion, synchronous within one time budget: the one object through
+ * Overpass (the global budget is charged inside the Overpass lock), its OSM e-mail tag, else its
+ * website scraped. An address (tag or scraped) counts only on the OSM website's own domain (without
+ * `www.`); a tag on a place without a website stands unchecked.
  *
  * Logs carry only outcome classes and exception class names: never the query, names, hosts or addresses.
  */
@@ -71,31 +69,9 @@ class NameLookup(
   private val config: AppConfig,
   private val budget: GlobalBudget,
 ) {
-  /** [name] and [city] are already normalised ([RestaurantName], [PlaceName]). */
-  suspend fun lookup(country: Country, city: String, name: String, timeout: Duration = config.lookupTimeout): LookupOutcome {
-    if (config.lookupGlobalPerHour == 0) return LookupOutcome.Paused
-    val start = TimeSource.Monotonic.markNow()
-    val budgetTime = timeout.toKotlinDuration()
-    fun remaining() = budgetTime - start.elapsedNow()
-
-    val found = when (val fetched = fetch(remaining()) { placeSource.findByName(country, city, name, config.lookupLockWait, budget::tryCharge) }) {
-      is Fetched.Places -> fetched.places
-      is Fetched.Failed -> return fetched.outcome
-    }
-
-    val query = foldName(name)
-    val ranked = found.asSequence()
-      .map(DiscoveryWorker::sanitize)
-      .filter { it.name != null && foldName(it.name).contains(query) }
-      .distinctBy { it.osmId }
-      .sortedBy { rank(foldName(it.name!!), query) }
-      .toList()
-    return settle(country, ranked, ::remaining)
-  }
-
   /**
-   * A picked suggestion: the one object [ref] through Overpass (same lock, budget and time budget as
-   * [lookup]), then the same address logic: its e-mail tag, else its website scraped on its own domain.
+   * A picked suggestion: the one object [ref] through Overpass (lock, global budget, [timeout]), then
+   * the address logic: its e-mail tag, else its website scraped on its own domain.
    * An unknown or unsuitable object is [LookupOutcome.NotFound] without websites.
    */
   suspend fun resolve(ref: OsmRef, timeout: Duration = config.lookupTimeout): LookupOutcome {
@@ -116,7 +92,7 @@ class NameLookup(
     class Failed(val outcome: LookupOutcome) : Fetched
   }
 
-  /** The Overpass step of both [lookup] and [resolve], its failures mapped to outcomes. */
+  /** The Overpass step of [resolve], its failures mapped to outcomes. */
   private suspend fun fetch(within: KotlinDuration, block: suspend () -> List<OsmPlace>): Fetched =
     try {
       Fetched.Places(withTimeout(within) { block() })
@@ -218,13 +194,6 @@ class NameLookup(
     const val MAX_MATCHES = 5
     const val MAX_WEBSITES = 3
     private const val SCRAPE_PARALLELISM = 3
-
-    /** 0 exact, 1 prefix, 2 substring, both sides folded. */
-    internal fun rank(foldedName: String, foldedQuery: String): Int = when {
-      foldedName == foldedQuery -> 0
-      foldedName.startsWith(foldedQuery) -> 1
-      else -> 2
-    }
 
     /** A scraped [address] counts only on the OSM [website]'s own host, `www.` ignored. */
     internal fun ownDomain(address: String, website: String): Boolean {

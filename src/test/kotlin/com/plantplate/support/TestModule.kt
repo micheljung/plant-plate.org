@@ -4,6 +4,8 @@ import com.plantplate.config.AppConfig
 import com.plantplate.db.Database
 import com.plantplate.discovery.DiscoveryRepository
 import com.plantplate.discovery.DiscoveryWorker
+import com.plantplate.discovery.OsmPlace
+import com.plantplate.discovery.OsmRef
 import com.plantplate.module
 import com.plantplate.db.Recipient
 import com.plantplate.outreach.Business
@@ -48,6 +50,23 @@ class TestModule(vararg overrides: Pair<String, String>) : AutoCloseable {
 
   fun discoveryWorker(): DiscoveryWorker = DiscoveryWorker(discoveryRepo, placeSource, scraper, config)
 
+  /**
+   * Seeds [placeSource] so a pick of [ref] finds [name] with the e-mail tag [address] and no website.
+   * [country] `DE` (`addr:country`) is a language signal, so the pick queues at once (with our own
+   * Origin); the default (none) leaves the mail language open, so the pick asks for it.
+   */
+  fun seedPick(
+    ref: String = "N1",
+    address: String = "info@hiltl.ch",
+    name: String = "Hiltl",
+    city: String? = "Zürich",
+    country: String? = null,
+  ): OsmRef {
+    val osmRef = checkNotNull(OsmRef.parse(ref))
+    placeSource.byId[osmRef] = OsmPlace("${osmRef.type.overpass}/${osmRef.id}", name, null, address, street = "Sihlstrasse 28", place = city, country = country)
+    return osmRef
+  }
+
   /** Total number of recipient rows. */
   suspend fun rowCount(): Long = repo.countCreatedSince(0)
 
@@ -82,27 +101,37 @@ fun ApplicationTestBuilder.install(t: TestModule) {
 
 /**
  * Posts the landing form to `/lookup` (or [path], e.g. `/lookup?lang=de`); null leaves a field out.
- * [osm] is a picked suggestion's ref (`N123`), sent as the `osm` field.
+ * [osm] is a picked suggestion's ref (`N123`), sent as the `osm` field; null or empty is a submit
+ * without a pick.
  */
 suspend fun ApplicationTestBuilder.lookup(
+  osm: String?,
   name: String? = "Hiltl",
-  city: String? = "Zürich",
-  country: String? = "CH",
   website: String? = null,
   headers: Map<String, String> = emptyMap(),
   path: String = "/lookup",
-  osm: String? = null,
 ): HttpResponse = client.submitForm(
   url = path,
   formParameters = parameters {
     name?.let { append("name", it) }
-    city?.let { append("city", it) }
-    country?.let { append("country", it) }
     website?.let { append("website", it) }
     osm?.let { append("osm", it) }
   },
 ) {
   headers.forEach { (name, value) -> header(name, value) }
+}
+
+/**
+ * Picks [osm] (seeded without a language signal, see [TestModule.seedPick]), which asks for the mail
+ * language, and returns the pending lookup id its buttons post to `/confirm`.
+ */
+suspend fun ApplicationTestBuilder.pickForLanguage(
+  osm: String = "N1",
+  headers: Map<String, String> = emptyMap(),
+  path: String = "/lookup",
+): String {
+  val body = lookup(osm = osm, headers = headers, path = path).bodyAsText()
+  return checkNotNull(lookupIdIn(body)) { "no language question: $body" }
 }
 
 /** Posts a typed name fragment to `/suggest` (or [path]); null leaves `q` out. */
@@ -117,7 +146,7 @@ suspend fun ApplicationTestBuilder.suggest(
   headers.forEach { (name, value) -> header(name, value) }
 }
 
-/** Posts a match's confirm form to `/confirm` (or [path]); null leaves a field out. */
+/** Posts the language question's form to `/confirm` (or [path]); null leaves a field out. */
 suspend fun ApplicationTestBuilder.confirm(
   lookupId: String?,
   match: String? = "0",
@@ -137,7 +166,7 @@ suspend fun ApplicationTestBuilder.confirm(
   headers.forEach { (name, value) -> header(name, value) }
 }
 
-/** The lookup id in a matches page's confirm forms, or null when the page has none. */
+/** The lookup id in the language question's form, or null when the page has none. */
 fun lookupIdIn(body: String): String? =
   Regex("""<input[^>]*name="lookup"[^>]*value="([^"]*)"""").find(body)?.groupValues?.get(1)
 

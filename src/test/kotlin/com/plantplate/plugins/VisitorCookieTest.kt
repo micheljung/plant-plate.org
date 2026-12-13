@@ -32,7 +32,7 @@ class VisitorCookieTest {
 
   private fun assertNoCookies(vararg env: Pair<String, String>) {
     TestModule("RATE_LIMIT_PER_HOUR" to "100", "LOOKUP_RATE_LIMIT_PER_HOUR" to "100", "LOOKUP_NET_RATE_LIMIT_PER_HOUR" to "100", "READ_RECEIPT_ENABLED" to "true", *env).use { t ->
-      t.placeSource.places = listOf(OsmPlace("node/1", "Hiltl", null, "zq7tag@hiltl.ch", place = "Zürich"))
+      t.placeSource.byId[OsmRef.parse("N1")!!] = OsmPlace("node/1", "Hiltl", null, "zq7tag@hiltl.ch", place = "Zürich")
       testApplication {
         install(t)
         val client = createClient { followRedirects = false }
@@ -44,16 +44,18 @@ class VisitorCookieTest {
         for (path in listOf("/?lang=de", "/?lang=en", "/privacy?lang=de", "/impressum?lang=fr")) responses += client.get(path)
         responses += client.get("/") { header(HttpHeaders.AcceptLanguage, "de-CH, de;q=0.9") }
         // Every lookup outcome.
-        responses += lookup(headers = mapOf(HttpHeaders.AcceptLanguage to "de"))
-        responses += lookup(name = "Nirgendwo")
-        responses += lookup(name = "")
-        responses += lookup(website = "bot")
-        responses += lookup(headers = mapOf("Origin" to "https://evil.example"))
+        responses += lookup(osm = "N1", headers = mapOf(HttpHeaders.AcceptLanguage to "de"))
+        responses += lookup(osm = "N9") // not found
+        responses += lookup(osm = null) // no pick
+        responses += lookup(osm = "x") // invalid ref
+        responses += lookup(osm = "N1", website = "bot")
+        responses += lookup(osm = "N1", headers = mapOf("Origin" to "https://evil.example"))
         t.placeSource.lockHeld = true
-        responses += lookup() // lock busy: 503
+        responses += lookup(osm = "N1") // lock busy: 503
         t.placeSource.lockHeld = false
-        t.placeSource.then { throw DiscoveryException("down") }
-        responses += lookup() // unavailable: 503
+        t.placeSource.byIdBehaviour = { throw DiscoveryException("down") }
+        responses += lookup(osm = "N1") // unavailable: 503
+        t.placeSource.byIdBehaviour = null
         // Suggestions: rows, invalid, cross-origin, error; and a picked suggestion's resolve.
         t.suggestions.items = listOf(Suggestion(OsmRef.parse("N1")!!, "Hiltl", "Sihlstrasse 28", "Zürich", Country.CH))
         responses += suggest()
@@ -61,20 +63,19 @@ class VisitorCookieTest {
         responses += suggest(headers = mapOf("Origin" to "https://evil.example"))
         t.suggestions.then { throw DiscoveryException("down") }
         responses += suggest()
-        t.placeSource.byId[OsmRef.parse("N1")!!] = OsmPlace("node/1", "Hiltl", null, "zq7tag@hiltl.ch", place = "Zürich")
-        responses += lookup(city = null, country = null, osm = "N1") // found
+        responses += lookup(osm = "N1", headers = mapOf("X-VG-Fragment" to "1")) // found, as a fragment
         t.placeSource.lockHeld = true
-        responses += lookup(city = null, country = null, osm = "N1") // fallback: 503 landing form
+        responses += lookup(osm = "N1", headers = mapOf("X-VG-Fragment" to "1")) // 503 fragment
         t.placeSource.lockHeld = false
         // Every confirm outcome.
-        val matches = lookup()
+        val matches = lookup(osm = "N1")
         responses += matches
         val id = assertNotNull(lookupIdIn(matches.bodyAsText()))
         responses += confirm(id, "9") // out of range: expired, spends the id
         responses += confirm(id) // spent
-        val again = assertNotNull(lookupIdIn(lookup().also { responses += it }.bodyAsText()))
+        val again = assertNotNull(lookupIdIn(lookup(osm = "N1").also { responses += it }.bodyAsText()))
         responses += confirm(again, "0") // queued
-        val last = assertNotNull(lookupIdIn(lookup().also { responses += it }.bodyAsText()))
+        val last = assertNotNull(lookupIdIn(lookup(osm = "N1").also { responses += it }.bodyAsText()))
         responses += confirm(last, "0") // already contacted
         responses += confirm("nope")
         responses += confirm("nope", website = "bot")

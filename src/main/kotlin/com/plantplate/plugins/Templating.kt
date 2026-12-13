@@ -15,12 +15,12 @@ import kotlinx.html.*
 import java.net.URI
 import java.time.Duration
 
-fun Application.configureTemplating(repo: RecipientRepository, suggestionsEnabled: Boolean, lookupTimeout: Duration) {
+fun Application.configureTemplating(repo: RecipientRepository, lookupTimeout: Duration) {
   routing {
     get("/") {
       val ui = call.uiLang()
       val counts = repo.landingCounts()
-      call.respondHtml { landingPage(ui, counts, suggestionsEnabled = suggestionsEnabled, lookupTimeout = lookupTimeout) }
+      call.respondHtml { landingPage(ui, counts, lookupTimeout) }
     }
   }
 }
@@ -96,26 +96,18 @@ internal fun FlowContent.honeypot(ui: UiLang) {
 }
 
 /**
- * The landing form re-shown after a picked suggestion could not be resolved (`POST /lookup` with
- * `osm`): [name] is the posted name if valid (else empty), city and country stay visible.
- */
-internal data class LandingFallback(val name: String?)
-
-/**
- * The form posts a restaurant's name, city and country to `/lookup` (with `?lang=` when chosen
- * explicitly, so the result pages stay in that language; the mail language is chosen per match on the
- * matches page, and on the pick result, not here), and the mail preview shows the UI language's template; the other one is folded into a
- * `<details>` block. With [fallback] the name is pre-filled, a notice asks for the town, and the
- * city/country wrapper (`#vg-place-fields`) carries `data-vg-reveal` so it stays shown. The hero shows
- * the three [counts]; the catalogue and no-reaction counts link to their lists. With [suggestionsEnabled]
- * the pick stage (`#vg-pick-stage`, hidden) follows the form: `suggest.js` posts a pick there and shows
- * the progress, then the server's fragment, in place; it aborts after [lookupTimeout] plus 5 s.
+ * The form posts a picked suggestion's OSM ref (`osm`, set by `suggest.js`) to `/lookup` (with `?lang=`
+ * when chosen explicitly, so the result pages stay in that language); the name field only feeds the
+ * suggestions. Without a pick the server answers "please pick a suggestion", so the search needs the
+ * script. The mail language is asked on the pick result, not here. The mail preview shows the UI
+ * language's template; the other one is folded into a `<details>` block. The hero shows the three
+ * [counts]; the catalogue and no-reaction counts link to their lists. The pick stage
+ * (`#vg-pick-stage`, hidden) follows the form: `suggest.js` posts a pick there and shows the progress,
+ * then the server's fragment, in place; it aborts after [lookupTimeout] plus 5 s.
  */
 internal fun HTML.landingPage(
   ui: UiLang,
   counts: LandingCounts,
-  fallback: LandingFallback? = null,
-  suggestionsEnabled: Boolean,
   lookupTimeout: Duration,
 ) = page("plant-plate.org", ui) {
   section(classes = "vg-hero vg-narrow") {
@@ -143,18 +135,13 @@ internal fun HTML.landingPage(
     // Read by static/js/suggest.js: the endpoint and every visible string of the dropdown.
     attributes["data-vg-suggest"] = ui.href("/suggest")
     attributes["data-vg-msg-results"] = ui.t(de = "{n} Vorschläge, Auswahl mit den Pfeiltasten", en = "{n} suggestions, use the arrow keys to choose")
-    attributes["data-vg-msg-none"] = ui.t(de = "Keine Vorschläge. Du kannst trotzdem suchen.", en = "No suggestions. You can still search.")
-    attributes["data-vg-msg-fallback"] = ui.t(de = "Bitte gib auch den Ort an.", en = "Please also enter the town.")
+    attributes["data-vg-msg-none"] = ui.t(de = "Keine Vorschläge. Versuche eine andere Schreibweise.", en = "No suggestions. Try another spelling.")
+    attributes["data-vg-msg-pick"] = ui.t(de = "Tippe den Namen und wähle den Betrieb aus der Vorschlagsliste.", en = "Type the name and choose the place from the suggestion list.")
+    attributes["data-vg-msg-unavailable"] = ui.t(de = "Vorschläge sind gerade nicht verfügbar. Bitte versuche es später erneut.", en = "Suggestions are unavailable right now. Please try again later.")
     attributes["data-vg-msg-picked"] = ui.t(de = "Ausgewählt", en = "Selected")
     attributes["data-vg-msg-error"] = ui.t(de = "Die Suche ist fehlgeschlagen. Bitte versuche es erneut.", en = "The search failed. Please try again.")
     attributes["data-vg-country-ch"] = ui.t(de = "Schweiz", en = "Switzerland")
     attributes["data-vg-country-de"] = ui.t(de = "Deutschland", en = "Germany")
-    if (fallback != null) {
-      div(classes = "alert alert-warning") {
-        role = "status"
-        +fallbackNotice(ui)
-      }
-    }
     div(classes = "mb-3") {
       label(classes = "form-label") {
         htmlFor = "name"
@@ -170,7 +157,6 @@ internal fun HTML.landingPage(
           attributes["aria-autocomplete"] = "list"
           attributes["aria-expanded"] = "false"
           attributes["aria-controls"] = "vg-suggest-list"
-          fallback?.name?.let { value = it }
         }
         ul(classes = "vg-suggest-list") {
           id = "vg-suggest-list"
@@ -186,41 +172,13 @@ internal fun HTML.landingPage(
       // A pick's OSM ref; always rendered empty, cleared again by the script on load.
       hiddenInput(name = "osm") { autoComplete = "off" }
     }
-    div(classes = "row g-3 mb-3") {
-      id = "vg-place-fields"
-      if (fallback != null) attributes["data-vg-reveal"] = "true"
-      div(classes = "col-sm-8") {
-        label(classes = "form-label") {
-          htmlFor = "city"
-          +ui.t(de = "Ort", en = "Town or city")
-        }
-        input(InputType.text, name = "city", classes = "form-control form-control-lg") {
-          id = "city"
-          required = true
-          maxLength = "80"
-          autoComplete = "off"
-        }
-      }
-      div(classes = "col-sm-4") {
-        label(classes = "form-label") {
-          htmlFor = "country"
-          +ui.t(de = "Land", en = "Country")
-        }
-        select(classes = "form-select form-select-lg") {
-          id = "country"
-          name = "country"
-          option { value = "CH"; selected = true; +ui.t(de = "Schweiz", en = "Switzerland") }
-          option { value = "DE"; +ui.t(de = "Deutschland", en = "Germany") }
-        }
-      }
-    }
     honeypot(ui)
     button(type = ButtonType.submit, classes = "btn btn-primary btn-lg w-100") { +ui.t(de = "Restaurant finden", en = "Find the restaurant") }
     p(classes = "vg-note text-center mt-3 mb-0") {
       +ui.t(de = "Ein freundlicher Anstoß: höchstens eine einzige E-Mail pro Restaurant.", en = "One friendly nudge: at most one e-mail per restaurant.")
     }
   }
-  if (suggestionsEnabled) pickStage(ui, lookupTimeout)
+  pickStage(ui, lookupTimeout)
   h2(classes = "h4 text-center mb-3") { +ui.t(de = "So einfach geht's", en = "How it works") }
   ol(classes = "vg-steps mb-5") {
     role = "list"
@@ -269,7 +227,7 @@ internal fun HTML.landingPage(
       div(classes = "mt-3") { preview(other, ui.lang) }
     }
   }
-  if (suggestionsEnabled) script(src = StaticAssets.url("js/suggest.js")) { defer = true }
+  script(src = StaticAssets.url("js/suggest.js")) { defer = true }
 }
 
 /** Where `suggest.js` shows a pick in place: the progress while it is looked up, then the server's fragment. */
@@ -303,12 +261,6 @@ private fun FlowContent.pickStage(ui: UiLang, lookupTimeout: Duration) {
     }
   }
 }
-
-/** Why a picked place could not be resolved: on the landing fallback and on the pick flow's 503 fragment. */
-internal fun fallbackNotice(ui: UiLang) = ui.t(
-  de = "Dieser Eintrag lässt sich gerade nicht abrufen. Bitte gib den Ort ein und suche erneut.",
-  en = "We couldn't look up this place just now. Please enter the town and search again.",
-)
 
 /** One stat tile: [count] (element id [id]) and its label, [one] for 1 else [many]; a link to [href] if given. */
 private fun FlowContent.stat(ui: UiLang, id: String, count: Long, href: String?, one: String, many: String) {

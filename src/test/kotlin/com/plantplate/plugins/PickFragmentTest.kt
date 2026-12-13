@@ -60,11 +60,11 @@ class PickFragmentTest {
 
   /** A pick as the script posts it: `osm`, the picked name, the fragment header. */
   private suspend fun ApplicationTestBuilder.pick(
-    osm: String = "N1",
+    osm: String? = "N1",
     headers: Map<String, String> = fragment,
     path: String = "/lookup",
     website: String? = null,
-  ) = lookup(name = "Hiltl", city = null, country = null, osm = osm, headers = headers, path = path, website = website)
+  ) = lookup(osm = osm, name = "Hiltl", headers = headers, path = path, website = website)
 
   private fun vary(response: HttpResponse): List<String> =
     response.headers.getAll(HttpHeaders.Vary).orEmpty().flatMap { it.split(',') }.map { it.trim() }
@@ -152,7 +152,7 @@ class PickFragmentTest {
   }
 
   @Test
-  fun everyResolveFailureIsA503FragmentWithTheFallbackNotice() {
+  fun everyResolveFailureIsA503FragmentWithTheRetry() {
     val cases = listOf(
       Triple("lock_busy", emptyArray<Pair<String, String>>()) { t: TestModule -> t.placeSource.lockHeld = true },
       Triple("unavailable", emptyArray()) { t: TestModule -> t.placeSource.byIdBehaviour = { throw DiscoveryException("Overpass returned HTTP 500") } },
@@ -164,9 +164,9 @@ class PickFragmentTest {
         install(t)
         arrange(t)
         val body = assertFragment(pick(), HttpStatusCode.ServiceUnavailable)
-        assertTrue("We couldn't look up this place just now. Please enter the town and search again." in body, label)
+        assertTrue("We couldn't look up this place just now. Please try again in a few minutes." in body, label)
         assertRetry(body)
-        assertFalse("name=\"city\"" in body, "not the landing form: $label")
+        assertFalse("name=\"name\"" in body, "not the landing form: $label")
         assertEquals(0, t.rowCount())
       }
     }
@@ -177,7 +177,7 @@ class PickFragmentTest {
     val t = module()
     install(t)
     val body = assertFragment(pick(osm = "N1<b>"), HttpStatusCode.BadRequest)
-    assertTrue("Invalid input" in body, body)
+    assertTrue("Please pick a suggestion" in body, body)
     assertRetry(body)
     assertEquals(0, t.placeSource.findByIdCalls.get())
   }
@@ -225,14 +225,16 @@ class PickFragmentTest {
   }
 
   @Test
-  fun aTypedLookupWithTheHeaderIsAFragmentToo() = testApplication {
+  fun aSubmitWithoutAPickWithTheHeaderIsA400Fragment() = testApplication {
     val t = module()
     install(t)
-    t.placeSource.places = listOf(OsmPlace("node/1", "Hiltl", null, "zq7tag@hiltl.ch", street = "Sihlstrasse 28", place = "Zürich"))
-    val body = assertFragment(lookup(headers = fragment))
-    assertTrue("Which place do you mean?" in body && "Send request" in body, body)
-    assertNotNull(lookupIdIn(body))
-    assertRetry(body)
+    for (osm in listOf(null, "")) {
+      val body = assertFragment(pick(osm = osm), HttpStatusCode.BadRequest)
+      assertTrue("Please pick a suggestion" in body, body)
+      assertNull(lookupIdIn(body))
+      assertRetry(body)
+    }
+    assertEquals(0, t.placeSource.findByIdCalls.get())
   }
 
   @Test
@@ -246,9 +248,11 @@ class PickFragmentTest {
     assertTrue("Which language should we write in?" in body && "data-vg-retry" !in body && "New search</a>" in body, body)
     assertTrue(">Back<" in assertFullPage(pick(osm = "R999", headers = emptyMap())).replace(Regex("\\s+"), ""), "the Back link")
     t.placeSource.lockHeld = true
-    val fallback = pick(headers = emptyMap())
-    assertEquals(HttpStatusCode.ServiceUnavailable, fallback.status)
-    assertTrue("name=\"city\"" in assertFullPage(fallback), "the landing fallback")
+    val failed = pick(headers = emptyMap())
+    assertEquals(HttpStatusCode.ServiceUnavailable, failed.status)
+    val failedPage = assertFullPage(failed)
+    assertTrue("Temporarily unavailable" in failedPage && ">Back<" in failedPage.replace(Regex("\\s+"), ""), "the status page")
+    assertFalse("name=\"name\"" in failedPage, "not the landing form")
   }
 
   @Test
@@ -425,22 +429,21 @@ class PickFragmentTest {
   }
 
   @Test
-  fun hostilePlaceDataAppearsOnlyEscapedInTheFragmentAndTheMatchesPage() = testApplication {
+  fun hostilePlaceDataAppearsOnlyEscapedInTheFragmentAndTheLanguagePage() = testApplication {
     val t = module()
     install(t)
     val place = OsmPlace(
       "node/1", "Hiltl $hostile", "https://hiltl.ch/$hostile", "zq7tag@hiltl.ch", street = "Strasse $hostile", place = "Zürich $hostile",
     )
     t.placeSource.byId[n1] = place
-    t.placeSource.places = listOf(place)
     val fragmentBody = assertFragment(pick())
     assertTrue("Hiltl" in fragmentBody, fragmentBody)
     assertOnlyEscaped(fragmentBody, "fragment")
-    val matches = lookup(name = "Hiltl", headers = emptyMap())
-    assertEquals(HttpStatusCode.OK, matches.status)
-    val page = assertFullPage(matches)
-    assertTrue("Which place do you mean?" in page, page)
-    assertOnlyEscaped(page, "matches page")
+    val language = pick(headers = emptyMap())
+    assertEquals(HttpStatusCode.OK, language.status)
+    val page = assertFullPage(language)
+    assertTrue("Which language should we write in?" in page, page)
+    assertOnlyEscaped(page, "language page")
   }
 
   @Test
