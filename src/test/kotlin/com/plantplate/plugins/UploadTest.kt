@@ -6,7 +6,9 @@ import com.plantplate.outreach.Business
 import com.plantplate.outreach.TerminalFailure
 import com.plantplate.support.TestModule
 import com.plantplate.support.confirm
+import com.plantplate.support.confirmAndComplete
 import com.plantplate.support.install
+import com.plantplate.support.intake
 import com.plantplate.support.lookup
 import com.plantplate.support.lookupIdIn
 import io.ktor.client.request.*
@@ -154,6 +156,18 @@ class UploadTest {
     assertEquals(before, snapshot(), "the database files changed")
     assertEquals(rowsBefore, listOf(t.repo.findByAddress("info@zq8.ch"), t.repo.findByAddress("nameless@zq8.ch")))
     assertTrue(submissions().isEmpty())
+  }
+
+  @Test
+  fun aSubmissionSkipsTheRestaurantsQueuedMailsAtOnce() = testApplication {
+    install(t)
+    val token = sent("info@zq8.ch")
+    val queuedMail = checkNotNull(t.requests.intake("v@mailbox.ch", "info@zq8.ch"))
+      .let { t.requests.confirmAndComplete(it) }
+    assertNotNull(queuedMail.requestId)
+    assertEquals(listOf("sent", "queued"), t.outbox.restaurantMails(t.seed.recipient("info@zq8.ch").id).map { it.status })
+    assertEquals(HttpStatusCode.OK, post(token).status)
+    assertEquals(listOf("sent", "skipped"), t.outbox.restaurantMails(t.seed.recipient("info@zq8.ch").id).map { it.status })
   }
 
   @Test

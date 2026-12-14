@@ -3,7 +3,9 @@ package com.plantplate.admin
 import com.plantplate.discovery.Country
 import com.plantplate.discovery.OsmPlace
 import com.plantplate.discovery.ScrapeResult
+import com.plantplate.outreach.QueueResult
 import com.plantplate.outreach.SubmitResult
+import com.plantplate.support.intake
 import com.plantplate.support.CookieJar
 import com.plantplate.support.TestModule
 import com.plantplate.support.csrfOf
@@ -202,6 +204,16 @@ class AdminReviewTest {
   }
 
   @Test
+  fun anUnconfirmedVisitorRequestNeverBlocksAnApproval() = withAdmin {
+    val jobId = search(places)
+    val one = ids(jobId).getValue("node/1")
+    checkNotNull(t.requests.intake("v@mailbox.ch", "info@safe-one.ch"))
+    assertTrue("id=\"outcome\">Queued<" in post("/admin/candidates/$one/approve").bodyAsText())
+    assertEquals("approved", status(one))
+    assertEquals("queued", t.seed.mail("info@safe-one.ch").status)
+  }
+
+  @Test
   fun visitorSubmittedAddressIsAlreadyInTheRegistry() = withAdmin {
     val jobId = search(places)
     val one = ids(jobId).getValue("node/1")
@@ -288,6 +300,9 @@ class AdminReviewTest {
       assertEquals(SubmitResult.QueueCapReached, t.seed.submit("c@restaurant.ch", "de"))
       assertTrue("0 approvals left today" in get("/admin").bodyAsText())
       assertEquals(5, t.rowCount())
+      // The admin path itself: cap minus reserve reached, and a known address is a duplicate.
+      assertEquals(QueueResult.AlreadyContacted, t.requests.createAdmin("a@restaurant.ch", "de"))
+      assertEquals(QueueResult.QueueCapReached, t.requests.createAdmin("d@restaurant.ch", "de"))
     }
 
   @Test
@@ -302,6 +317,8 @@ class AdminReviewTest {
     val result = post("/admin/jobs/$jobId/approve-safe", "id" to "1", "id" to "2", "id" to "3").bodyAsText()
     assertTrue("Approved: 2<" in result && "daily limit reached: 1<" in result, result)
     assertEquals(SubmitResult.QueueCapReached, t.seed.submit("a@restaurant.ch", "de"))
+    assertEquals(QueueResult.QueueCapReached, t.requests.createAdmin("a@restaurant.ch", "de"))
+    assertEquals(QueueResult.AlreadyContacted, t.requests.createAdmin("info@p1.ch", "de"))
     assertEquals(2, t.rowCount())
   }
 

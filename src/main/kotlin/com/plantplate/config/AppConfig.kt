@@ -5,6 +5,7 @@ import com.plantplate.discovery.SafeHttp
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.URI
 import java.time.Duration
+import java.util.Base64
 
 class ConfigException(val problems: List<String>) :
   RuntimeException("Invalid configuration:\n" + problems.joinToString("\n") { "  - $it" })
@@ -50,7 +51,22 @@ data class AppConfig(
   val port: Int,
   val dbPath: String,
   val publicBaseUrl: String,
+  /** `SENDING_ENABLED`: restaurant mails. */
   val sendingEnabled: Boolean,
+  /** `VISITOR_MAIL_ENABLED`: visitor intake, confirm and notify mails. */
+  val visitorMailEnabled: Boolean,
+  /** `VISITOR_DATA_KEY`: AES-256 key for visitor addresses and confirm tokens; required when either flag is on. */
+  val visitorDataKey: Secret?,
+  /** `VISITOR_HASH_KEY`: HMAC key for `visitor_hash` and `rate_hash`; required when either flag is on. */
+  val visitorHashKey: Secret?,
+  /** `CONFIRM_TTL_HOURS`: how long a confirmation link stays valid; then the request is purged. */
+  val confirmTtl: Duration,
+  /** `VISITOR_MAIL_DAILY_CAP`: confirm and notify mails per UTC day, and visitor requests created per UTC day. */
+  val visitorMailDailyCap: Int,
+  /** `MAX_UNCONFIRMED_PER_ADDRESS`: unexpired unconfirmed requests per visitor address. */
+  val maxUnconfirmedPerAddress: Int,
+  /** `NOTIFY_RETENTION_DAYS`: the longest a consent-(b) address is kept waiting for a listing. */
+  val notifyRetention: Duration,
   val smtp: SmtpConfig,
   val rateLimitPerHour: Int,
   val dailyQueueCap: Int,
@@ -112,6 +128,7 @@ data class AppConfig(
   val suggestMaxRows: Int,
 ) {
   companion object {
+    private const val VISITOR_KEY_BYTES = 32
     private val localHosts = setOf("localhost", "127.0.0.1", "::1", "[::1]")
 
     fun fromEnv(env: Map<String, String> = System.getenv()): AppConfig {
@@ -192,12 +209,29 @@ data class AppConfig(
 
       fun optionalUrl(name: String): String? = value(name)?.let { checkedUrl(name, it) }
 
+      // A visitor key is base64 of exactly 32 bytes; the value is never echoed.
+      fun visitorKey(name: String): Secret? {
+        val raw = value(name) ?: return null
+        val bytes = runCatching { Base64.getDecoder().decode(raw) }.getOrNull()
+        if (bytes == null || bytes.size != VISITOR_KEY_BYTES) problems += "$name must be base64 of exactly $VISITOR_KEY_BYTES bytes"
+        return Secret(raw)
+      }
+
       val sendingEnabled = bool("SENDING_ENABLED", false)
+      val visitorMailEnabled = bool("VISITOR_MAIL_ENABLED", false)
       val smtpHost = value("SMTP_HOST") ?: ""
       val smtpFrom = value("SMTP_FROM") ?: ""
-      if (sendingEnabled) {
-        if (smtpHost.isEmpty()) problems += "SMTP_HOST is required when SENDING_ENABLED=true"
-        if (smtpFrom.isEmpty()) problems += "SMTP_FROM is required when SENDING_ENABLED=true"
+      val visitorDataKey = visitorKey("VISITOR_DATA_KEY")
+      val visitorHashKey = visitorKey("VISITOR_HASH_KEY")
+      // Either flag mails; restaurant mails may carry a Reply-To ciphertext from an earlier intake period.
+      if (sendingEnabled || visitorMailEnabled) {
+        if (smtpHost.isEmpty()) problems += "SMTP_HOST is required when VISITOR_MAIL_ENABLED or SENDING_ENABLED is true"
+        if (smtpFrom.isEmpty()) problems += "SMTP_FROM is required when VISITOR_MAIL_ENABLED or SENDING_ENABLED is true"
+        if (visitorDataKey == null) problems += "VISITOR_DATA_KEY is required when VISITOR_MAIL_ENABLED or SENDING_ENABLED is true"
+        if (visitorHashKey == null) problems += "VISITOR_HASH_KEY is required when VISITOR_MAIL_ENABLED or SENDING_ENABLED is true"
+      }
+      if (visitorDataKey != null && visitorDataKey.value == visitorHashKey?.value) {
+        problems += "VISITOR_DATA_KEY and VISITOR_HASH_KEY must differ"
       }
       val security = when (value("SMTP_SECURITY")?.lowercase()) {
         null, "starttls" -> SmtpSecurity.STARTTLS
@@ -245,6 +279,13 @@ data class AppConfig(
         dbPath = value("DB_PATH") ?: "./data/plant-plate.db",
         publicBaseUrl = url("PUBLIC_BASE_URL"),
         sendingEnabled = sendingEnabled,
+        visitorMailEnabled = visitorMailEnabled,
+        visitorDataKey = visitorDataKey,
+        visitorHashKey = visitorHashKey,
+        confirmTtl = Duration.ofHours(int("CONFIRM_TTL_HOURS", 24).toLong()),
+        visitorMailDailyCap = int("VISITOR_MAIL_DAILY_CAP", 200),
+        maxUnconfirmedPerAddress = int("MAX_UNCONFIRMED_PER_ADDRESS", 3),
+        notifyRetention = Duration.ofDays(int("NOTIFY_RETENTION_DAYS", 365).toLong()),
         smtp = SmtpConfig(
           host = smtpHost,
           port = int("SMTP_PORT", 587),

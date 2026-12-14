@@ -61,7 +61,7 @@ class OutreachWorkerTest {
   private fun worker(
     config: AppConfig = testConfig(),
     renderer: (OutreachTemplate, Map<String, String>) -> RenderedMail = TemplateRenderer::render,
-  ) = OutreachWorker(outbox, mailer, config, clock, registry, renderer)
+  ) = OutreachWorker(outbox, mailer, config, clock, registry, renderer = renderer)
 
   private suspend fun queue(vararg addresses: String, language: String = "de") {
     for (a in addresses) seed.queued(a, language)

@@ -264,6 +264,6 @@ class OutboxRepositoryTest {
     seed.queued("zq8@restaurant.ch")
     val row = outbox.selectDueRestaurant(1).single()
     val text = row.toString()
-    for (secret in listOf("zq8", "restaurant.ch", row.uploadToken, checkNotNull(row.pixelToken))) assertFalse(secret in text, text)
+    for (secret in listOf("zq8", "restaurant.ch", checkNotNull(row.uploadToken), checkNotNull(row.pixelToken))) assertFalse(secret in text, text)
   }
 }

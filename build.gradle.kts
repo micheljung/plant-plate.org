@@ -66,7 +66,7 @@ dependencies {
 
 tasks.register<JavaExec>("inspectDb") {
   group = "application"
-  description = "Prints address, status, failure_kind and attempts of every recipient (--args=<dbPath>)"
+  description = "Prints id, kind, recipient domain (restaurant mails only), status, failure_kind and attempts of every outbox row (--args=<dbPath>)"
   classpath = sourceSets["main"].runtimeClasspath
   mainClass.set("com.plantplate.tools.InspectDbKt")
 }

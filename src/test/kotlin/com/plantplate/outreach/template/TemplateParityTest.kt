@@ -35,16 +35,49 @@ class TemplateParityTest {
     Placeholder.INITIATIVE_NAME to "I",
   )
 
+  /** Every German/English pair: the restaurant, confirm and notify mails. */
+  private val pairs = listOf(
+    GermanTemplate to EnglishTemplate,
+    GermanConfirmTemplate to EnglishConfirmTemplate,
+    GermanNotifyTemplate to EnglishNotifyTemplate,
+  )
+
   @Test
   fun sameBlockCountAndKinds() {
-    assertEquals(GermanTemplate.paragraphs.size, EnglishTemplate.paragraphs.size)
-    assertEquals(kinds(GermanTemplate), kinds(EnglishTemplate))
+    for ((de, en) in pairs) {
+      assertEquals(de.paragraphs.size, en.paragraphs.size, de.subject)
+      assertEquals(kinds(de), kinds(en), de.subject)
+    }
   }
 
   @Test
   fun sameLinkTargetsAndTokens() {
-    assertEquals(linkTargets(GermanTemplate), linkTargets(EnglishTemplate))
-    assertEquals(tokens(GermanTemplate), tokens(EnglishTemplate))
+    for ((de, en) in pairs) {
+      assertEquals(linkTargets(de), linkTargets(en), de.subject)
+      assertEquals(tokens(de), tokens(en), de.subject)
+      assertEquals("de" to "en", de.language to en.language)
+    }
+  }
+
+  @Test
+  fun visitorMailsUseOnlyTheirOwnTokens() {
+    for (t in listOf(GermanConfirmTemplate, EnglishConfirmTemplate)) {
+      assertEquals(setOf("{{Bestätigungs-URL}}", "{{Gültigkeit}}", "{{Initiativenname}}"), tokens(t), "no restaurant name in a confirm mail")
+    }
+    for (t in listOf(GermanNotifyTemplate, EnglishNotifyTemplate)) {
+      assertEquals(setOf("{{Restaurantname}}", "{{Verzeichnis-URL}}", "{{Initiativenname}}"), tokens(t))
+    }
+    val values = mapOf(
+      Placeholder.CONFIRM_URL to "https://c.test/t",
+      Placeholder.CONFIRM_HOURS to "24",
+      Placeholder.RESTAURANT_NAME to "R",
+      Placeholder.DIRECTORY_URL to "https://d.test",
+      Placeholder.INITIATIVE_NAME to "I",
+    )
+    for (t in listOf(GermanConfirmTemplate, EnglishConfirmTemplate, GermanNotifyTemplate, EnglishNotifyTemplate)) {
+      val mail = TemplateRenderer.render(t, values)
+      assertFalse("vegan" in (mail.subject + mail.text).lowercase(), t.subject)
+    }
   }
 
   @Test

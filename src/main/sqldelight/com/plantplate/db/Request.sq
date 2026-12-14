@@ -88,3 +88,153 @@ WHERE q.confirmed_at >= :since AND q.recipient_id IS NOT NULL
     WHERE o.recipient_id = q.recipient_id AND o.kind = 'restaurant' AND o.failure_kind = 'pre_data_permanent'
   )
 ORDER BY q.id;
+
+-- A visitor's unconfirmed request (commit 3: no route yet). One statement: the address ciphertext and
+-- the encrypted confirm token ride on the insert, so a crash after it loses nothing. Refused (no row)
+-- when :visitorMailDailyCap visitor requests were created today, when the address (:rateHash) has
+-- :maxUnconfirmed unexpired unconfirmed requests, or when this visitor already confirmed this
+-- restaurant (:visitorHash).
+createUnconfirmed:
+INSERT INTO request (
+  origin, restaurant_address, language, ui_language, osm_ref, business_name, business_city, business_website,
+  visitor_hash, rate_hash, email_enc, confirm_token_enc, reply_consent, notify_consent, confirm_hash, expires_at,
+  created_at
+)
+SELECT 'visitor', :address, :language, :uiLanguage, :osmRef, :businessName, :businessCity, :businessWebsite,
+  :visitorHash, :rateHash, :emailEnc, :confirmTokenEnc, :replyConsent, :notifyConsent, :confirmHash, :expiresAt, :now
+WHERE (
+    SELECT count(*) FROM request c
+    WHERE c.origin = 'visitor' AND c.confirm_hash IS NOT NULL AND c.created_at >= :dayStart
+  ) < :visitorMailDailyCap
+  AND (
+    SELECT count(*) FROM request r
+    WHERE r.rate_hash = :rateHash AND r.confirmed_at IS NULL AND r.expires_at > :now
+  ) < :maxUnconfirmed
+  AND NOT EXISTS (SELECT 1 FROM request d WHERE d.visitor_hash = :visitorHash AND d.confirmed_at IS NOT NULL)
+RETURNING id;
+
+-- Visitor requests from the intake (they carry a confirm_hash) created since :since.
+countVisitorCreatedSince:
+SELECT count(*) FROM request WHERE origin = 'visitor' AND confirm_hash IS NOT NULL AND created_at >= :since;
+
+findByConfirmHash:
+SELECT id, confirmed_at, expires_at, visitor_hash FROM request WHERE confirm_hash = :confirmHash;
+
+-- Confirms an unexpired request, once. Refused while this visitor already has a confirmed request
+-- for this restaurant, and once :dailyQueueCap requests were confirmed today (visitor confirms and
+-- admin requests). Two racing confirms of one visitor_hash can both pass NOT EXISTS; the loser hits
+-- the partial unique index request_visitor_hash_confirmed (mapped to "duplicate" by the repository).
+confirm:
+UPDATE request SET confirmed_at = :now, rate_hash = NULL
+WHERE confirm_hash = :confirmHash AND confirmed_at IS NULL AND expires_at > :now
+  AND NOT EXISTS (
+    SELECT 1 FROM request s WHERE s.visitor_hash = request.visitor_hash AND s.confirmed_at IS NOT NULL
+  )
+  AND (SELECT count(*) FROM request c WHERE c.confirmed_at >= :dayStart) < :dailyQueueCap;
+
+-- The recipient of a confirmed request, one row per call (Kotlin tokens). An existing restaurant
+-- keeps its row; a nameless one (admin or legacy) takes the business of the first visitor confirm
+-- that carries one, all four fields together.
+upsertRecipient:
+INSERT INTO recipient (
+  address, language, upload_token, pixel_token, status, failure_kind, attempts, next_attempt_at, created_at, updated_at,
+  osm_ref, business_name, business_city, business_website
+)
+SELECT q.restaurant_address, q.language, :token, :pixelToken, 'failed', 'internal', 0, :now, :now, :now,
+  q.osm_ref, q.business_name, q.business_city, q.business_website
+FROM request q
+WHERE q.id = :id AND q.confirmed_at IS NOT NULL
+ON CONFLICT(address) DO UPDATE SET
+  osm_ref = CASE WHEN recipient.business_name IS NULL THEN excluded.osm_ref ELSE recipient.osm_ref END,
+  business_city = CASE WHEN recipient.business_name IS NULL THEN excluded.business_city ELSE recipient.business_city END,
+  business_website = CASE WHEN recipient.business_name IS NULL THEN excluded.business_website ELSE recipient.business_website END,
+  business_name = coalesce(recipient.business_name, excluded.business_name)
+WHERE recipient.business_name IS NULL AND excluded.business_name IS NOT NULL;
+
+-- Admin approval: an 'admin' request, confirmed at creation. Refused when the restaurant is known (a
+-- recipient, or a confirmed request; an unconfirmed visitor request may expire, so it never blocks)
+-- or when :cap requests were confirmed today.
+createAdmin:
+INSERT INTO request (origin, restaurant_address, language, confirmed_at, created_at)
+SELECT 'admin', :address, :language, :now, :now
+WHERE NOT EXISTS (SELECT 1 FROM recipient r WHERE r.address = :address)
+  AND NOT EXISTS (SELECT 1 FROM request q WHERE q.restaurant_address = :address AND q.confirmed_at IS NOT NULL)
+  AND (SELECT count(*) FROM request c WHERE c.confirmed_at >= :dayStart) < :cap
+RETURNING id;
+
+-- Whether a restaurant is known: a recipient, or a confirmed request for its address.
+isKnownAddress:
+SELECT EXISTS (SELECT 1 FROM recipient WHERE address = :address)
+  OR EXISTS (SELECT 1 FROM request WHERE restaurant_address = :address AND confirmed_at IS NOT NULL);
+
+-- The public count of a restaurant: confirmed visitor requests, and legacy ones that carried a
+-- business (pre-v4 visitor confirms). The request row's own business, never the recipient's, which a
+-- later visitor confirm fills on admin and legacy recipients.
+countRequests:
+SELECT count(*) FROM request q
+WHERE q.recipient_id = :recipientId AND q.confirmed_at IS NOT NULL
+  AND (q.origin = 'visitor' OR (q.origin = 'legacy' AND q.business_name IS NOT NULL));
+
+countRequestsByAddress:
+SELECT count(*) FROM request q
+WHERE q.restaurant_address = :address AND q.confirmed_at IS NOT NULL
+  AND (q.origin = 'visitor' OR (q.origin = 'legacy' AND q.business_name IS NOT NULL));
+
+-- Requests confirmed since :since: the DAILY_QUEUE_CAP count (visitor confirms and admin requests).
+countConfirmedSince:
+SELECT count(*) FROM request WHERE confirmed_at >= :since;
+
+-- Expired unconfirmed requests; their outbox rows go with them (ON DELETE CASCADE).
+purgeExpired:
+DELETE FROM request WHERE confirmed_at IS NULL AND expires_at <= :now;
+
+-- The visitor address is no longer needed: its confirm mail is done, a Reply-To consent's restaurant
+-- mail is done (or will never be sent: the restaurant answered or failed permanently before DATA),
+-- and a notify consent's mail is done (or the restaurant is delisted).
+wipeDone:
+UPDATE request SET email_enc = NULL
+WHERE email_enc IS NOT NULL
+  AND EXISTS (
+    SELECT 1 FROM outbox c
+    WHERE c.request_id = request.id AND c.kind = 'confirm' AND c.status IN ('sent','failed','skipped')
+  )
+  AND (reply_consent = 0 OR (confirmed_at IS NOT NULL AND (
+    EXISTS (
+      SELECT 1 FROM outbox o
+      WHERE o.request_id = request.id AND o.kind = 'restaurant' AND o.status IN ('sent','failed','skipped')
+    )
+    OR (
+      NOT EXISTS (SELECT 1 FROM outbox o WHERE o.request_id = request.id AND o.kind = 'restaurant')
+      AND (
+        EXISTS (SELECT 1 FROM submission s WHERE s.recipient_id = request.recipient_id)
+        OR EXISTS (
+          SELECT 1 FROM outbox p
+          WHERE p.recipient_id = request.recipient_id AND p.kind = 'restaurant' AND p.failure_kind = 'pre_data_permanent'
+        )
+      )
+    )
+  )))
+  AND (notify_consent = 0
+    OR EXISTS (
+      SELECT 1 FROM outbox n
+      WHERE n.request_id = request.id AND n.kind = 'notify' AND n.status IN ('sent','failed','skipped')
+    )
+    OR EXISTS (SELECT 1 FROM recipient r WHERE r.id = request.recipient_id AND r.delisted_at IS NOT NULL));
+
+-- The confirm token is no longer needed once its mail is done.
+wipeConfirmTokens:
+UPDATE request SET confirm_token_enc = NULL
+WHERE confirm_token_enc IS NOT NULL
+  AND EXISTS (
+    SELECT 1 FROM outbox c
+    WHERE c.request_id = request.id AND c.kind = 'confirm' AND c.status IN ('sent','failed','skipped')
+  );
+
+-- NOTIFY_RETENTION_DAYS: a confirmed request's address older than :cutoff is deleted, listed or not.
+wipeExpiredConsent:
+UPDATE request SET email_enc = NULL
+WHERE email_enc IS NOT NULL AND confirmed_at IS NOT NULL AND created_at <= :cutoff;
+
+-- Test and tooling read of one request; never logged (the repository wraps it).
+findRequest:
+SELECT * FROM request WHERE id = :id;

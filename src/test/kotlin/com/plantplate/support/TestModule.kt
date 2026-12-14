@@ -38,7 +38,7 @@ class TestModule(vararg overrides: Pair<String, String>) : AutoCloseable {
   val db: Database = Database.open(path)
   val repo = RecipientRepository(db, clock, config.dailyQueueCap)
   val outbox = OutboxRepository(db, clock, config.restaurantMinInterval, config.restaurantDailyCap)
-  val requests = RequestRepository(db, clock)
+  val requests = RequestRepository(db, clock, config)
   val seed = Seed(repo, outbox)
   val submissions = SubmissionRepository(db, clock)
   val placeSource = FakePlaceSource()

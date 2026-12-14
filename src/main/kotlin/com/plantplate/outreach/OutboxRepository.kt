@@ -26,8 +26,10 @@ enum class TerminalFailure(val dbValue: String) {
 }
 
 /**
- * A due outbox row with what the worker needs to render it. [toString] prints only id, kind and
- * status, so neither the address nor a token can reach a log; generated row classes are never logged.
+ * A due outbox row with what the worker needs to render it. A restaurant mail carries [address],
+ * [uploadToken] and [pixelToken]; a confirm or notify mail carries none of them (its visitor address
+ * is [emailEnc], decrypted only to send). [toString] prints only id, kind and status, so neither an
+ * address, a token, a hash nor a ciphertext can reach a log; generated row classes are never logged.
  */
 class OutboxRow(
   val id: Long,
@@ -36,9 +38,17 @@ class OutboxRow(
   val attempts: Long,
   val recipientId: Long?,
   val language: String,
-  val address: String,
-  val uploadToken: String,
-  val pixelToken: String?,
+  val address: String? = null,
+  val uploadToken: String? = null,
+  val pixelToken: String? = null,
+  /** Consent (a): a restaurant mail carries the visitor's address as Reply-To. */
+  val replyConsent: Boolean = false,
+  val visitorHash: String? = null,
+  val emailEnc: String? = null,
+  val confirmHash: String? = null,
+  val confirmTokenEnc: String? = null,
+  /** The restaurant's name, for a notify mail. */
+  val businessName: String? = null,
 ) {
   override fun toString(): String = "OutboxRow(id=$id, kind=${kind.dbValue}, status=$status)"
 }
@@ -77,6 +87,28 @@ class OutboxRepository(
         address = it.address,
         uploadToken = it.upload_token,
         pixelToken = it.pixel_token,
+        replyConsent = it.reply_consent == 1L,
+        visitorHash = it.visitor_hash,
+        emailEnc = it.email_enc,
+      )
+    }
+  }
+
+  /** Due confirm and notify mails, [limit] in all, oldest first; the mail language is the visitor's UI language. */
+  suspend fun selectDueVisitor(limit: Int): List<OutboxRow> = db.io {
+    queries.selectDueVisitor(now = clock.millis(), limit = limit.toLong()).executeAsList().map {
+      OutboxRow(
+        id = it.id,
+        kind = MailKind.fromDb(it.kind),
+        status = it.status,
+        attempts = it.attempts,
+        recipientId = it.recipient_id,
+        language = it.ui_language ?: it.language,
+        visitorHash = it.visitor_hash,
+        emailEnc = it.email_enc,
+        confirmHash = it.confirm_hash,
+        confirmTokenEnc = it.confirm_token_enc,
+        businessName = it.business_name,
       )
     }
   }
@@ -124,6 +156,10 @@ class OutboxRepository(
   /** D5 daily send-cap count of [kinds] since [since] (epoch millis), by `last_attempt_at`. */
   suspend fun countSendCapSince(since: Long, kinds: Set<MailKind>): Long =
     db.io { queries.countSendCapSince(kinds.map { it.dbValue }, since).executeAsOne() }
+
+  /** Every mail of the request [requestId] (confirm, restaurant, notify), oldest first. */
+  suspend fun mailsOfRequest(requestId: Long): List<Outbox> =
+    db.io { queries.listMailsOfRequest(requestId).executeAsList() }
 
   /** The restaurant mails of [recipientId], oldest first. */
   suspend fun restaurantMails(recipientId: Long): List<Outbox> =

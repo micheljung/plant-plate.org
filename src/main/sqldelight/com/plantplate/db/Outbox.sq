@@ -56,7 +56,8 @@ ON CONFLICT(request_id, kind) DO NOTHING;
 -- left out while throttled (a mail sending, or an attempt after :throttleSince), at :dailyCap attempts
 -- since :dayStart (0 = no cap), after a pre_data_permanent restaurant mail and once it has a submission.
 selectDueRestaurant:
-SELECT o.id, o.kind, o.status, o.attempts, o.recipient_id, q.language, r.address, r.upload_token, r.pixel_token
+SELECT o.id, o.kind, o.status, o.attempts, o.recipient_id, q.language, r.address, r.upload_token, r.pixel_token,
+  q.reply_consent, q.visitor_hash, q.email_enc
 FROM outbox o
 JOIN request q ON q.id = o.request_id
 JOIN recipient r ON r.id = o.recipient_id
@@ -79,7 +80,8 @@ ORDER BY o.next_attempt_at, o.id
 LIMIT :limit;
 
 -- `queued` -> `sending` in one statement; a restaurant mail re-checks the throttle, the per-restaurant
--- daily cap, pre_data_permanent and the submission, so a racing claimer or answer cannot slip through.
+-- daily cap, pre_data_permanent and the submission, so a racing claimer or answer cannot slip through;
+-- a notify mail re-checks that its restaurant is not delisted.
 claim:
 UPDATE outbox SET status = 'sending', last_attempt_at = :now, updated_at = :now
 WHERE id = :id AND status = 'queued'
@@ -94,6 +96,9 @@ WHERE id = :id AND status = 'queued'
       WHERE c.recipient_id = outbox.recipient_id AND c.kind = 'restaurant' AND c.last_attempt_at >= :dayStart
     ) < :dailyCap)
     AND NOT EXISTS (SELECT 1 FROM submission sub WHERE sub.recipient_id = outbox.recipient_id)
+  ))
+  AND (kind <> 'notify' OR NOT EXISTS (
+    SELECT 1 FROM recipient d WHERE d.id = outbox.recipient_id AND d.delisted_at IS NOT NULL
   ));
 
 -- Transport pause: the attempt never reached the server, so it uses neither a cap slot nor the throttle.
@@ -137,3 +142,54 @@ WHERE kind IN :kinds AND last_attempt_at >= :since
 -- The restaurant mails of one recipient, oldest first.
 listRestaurantMails:
 SELECT * FROM outbox WHERE recipient_id = ? AND kind = 'restaurant' ORDER BY id;
+
+-- The confirm mail of an unconfirmed, unexpired request that carries its encrypted token.
+enqueueConfirmMail:
+INSERT INTO outbox (kind, request_id, recipient_id, status, attempts, next_attempt_at, created_at, updated_at)
+SELECT 'confirm', q.id, NULL, 'queued', 0, :now, :now, :now
+FROM request q
+WHERE q.id = :requestId AND q.confirmed_at IS NULL AND q.confirm_token_enc IS NOT NULL AND q.expires_at > :now
+ON CONFLICT(request_id, kind) DO NOTHING;
+
+-- enqueueConfirmMail for every unexpired unconfirmed request whose confirm mail is missing.
+reconcileUnconfirmed:
+INSERT INTO outbox (kind, request_id, recipient_id, status, attempts, next_attempt_at, created_at, updated_at)
+SELECT 'confirm', q.id, NULL, 'queued', 0, :now, :now, :now
+FROM request q
+WHERE q.confirmed_at IS NULL AND q.confirm_token_enc IS NOT NULL AND q.expires_at > :now
+  AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.request_id = q.id AND o.kind = 'confirm')
+ON CONFLICT(request_id, kind) DO NOTHING;
+
+-- One notify mail per consenting confirmed request of a listed restaurant: approved submission,
+-- named, not delisted, and mailed (a sent restaurant mail). Idempotent.
+enqueueNotifications:
+INSERT INTO outbox (kind, request_id, recipient_id, status, attempts, next_attempt_at, created_at, updated_at)
+SELECT 'notify', q.id, r.id, 'queued', 0, :now, :now, :now
+FROM request q
+JOIN recipient r ON r.id = q.recipient_id
+JOIN submission s ON s.recipient_id = r.id
+WHERE s.status = 'approved' AND r.business_name IS NOT NULL AND r.delisted_at IS NULL
+  AND EXISTS (SELECT 1 FROM outbox o WHERE o.recipient_id = r.id AND o.kind = 'restaurant' AND o.status = 'sent')
+  AND q.confirmed_at IS NOT NULL AND q.notify_consent = 1 AND q.email_enc IS NOT NULL
+ON CONFLICT(request_id, kind) DO NOTHING;
+
+-- Queued notify mails of delisted restaurants are never sent.
+skipNotifyDelisted:
+UPDATE outbox SET status = 'skipped', updated_at = :now
+WHERE kind = 'notify' AND status = 'queued'
+  AND EXISTS (SELECT 1 FROM recipient r WHERE r.id = outbox.recipient_id AND r.delisted_at IS NOT NULL);
+
+-- Due confirm and notify mails, oldest first, with the request's visitor fields.
+selectDueVisitor:
+SELECT o.id, o.kind, o.status, o.attempts, o.recipient_id, q.language, q.ui_language, q.visitor_hash, q.email_enc,
+  q.confirm_hash, q.confirm_token_enc, r.business_name
+FROM outbox o
+JOIN request q ON q.id = o.request_id
+LEFT JOIN recipient r ON r.id = o.recipient_id
+WHERE o.status = 'queued' AND o.kind IN ('confirm','notify') AND o.next_attempt_at <= :now
+ORDER BY o.next_attempt_at, o.id
+LIMIT :limit;
+
+-- Every mail of one request, oldest first.
+listMailsOfRequest:
+SELECT * FROM outbox WHERE request_id = ? ORDER BY id;
