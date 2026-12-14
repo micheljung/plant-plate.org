@@ -23,8 +23,7 @@ val GermanTemplate = OutreachTemplate(
       Bold("Wir verkaufen nichts."),
       Text(
         " Hinter dieser Nachricht steht kein Unternehmen, kein Produkt und keine Rechnung – " +
-          "nur ein ehrenamtliches Projekt. Wir schreiben Ihnen, weil ein Gast über plant-plate.org " +
-          "nach pflanzlichen Gerichten bei Ihnen gefragt hat – inzwischen {{Anfragen}}. Für jede " +
+          "nur ein ehrenamtliches Projekt. {{Anlass}} Für jede " +
           "weitere Anfrage erhalten Sie eine solche Nachricht{{Tageslimit}}, bis Sie über Ihren Link " +
           "unten geantwortet haben; danach schreiben wir Ihnen nicht mehr. {{Antwort-Hinweis}}",
       ),

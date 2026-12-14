@@ -230,7 +230,10 @@ data class AppConfig(
         if (visitorDataKey == null) problems += "VISITOR_DATA_KEY is required when VISITOR_MAIL_ENABLED or SENDING_ENABLED is true"
         if (visitorHashKey == null) problems += "VISITOR_HASH_KEY is required when VISITOR_MAIL_ENABLED or SENDING_ENABLED is true"
       }
-      if (visitorDataKey != null && visitorDataKey.value == visitorHashKey?.value) {
+      // Compared as decoded bytes: two spellings of one key (padding omitted, unused bits set) are one key.
+      fun keyBytes(key: Secret?): ByteArray? = key?.let { runCatching { Base64.getDecoder().decode(it.value) }.getOrNull() }
+      val dataKeyBytes = keyBytes(visitorDataKey)
+      if (dataKeyBytes != null && dataKeyBytes.contentEquals(keyBytes(visitorHashKey))) {
         problems += "VISITOR_DATA_KEY and VISITOR_HASH_KEY must differ"
       }
       val security = when (value("SMTP_SECURITY")?.lowercase()) {

@@ -51,6 +51,11 @@ class OutboxRow(
   val businessName: String? = null,
   /** The restaurant's public request count (confirmed visitor requests), for a restaurant mail. */
   val requestCount: Long = 0,
+  /**
+   * A restaurant mail's own request is a guest's (a `visitor` request, or a named `legacy` one): the mail
+   * says a guest asked; false (admin approval, nameless legacy row) says we write on our own initiative.
+   */
+  val guestRequested: Boolean = false,
 ) {
   override fun toString(): String = "OutboxRow(id=$id, kind=${kind.dbValue}, status=$status)"
 }
@@ -93,6 +98,7 @@ class OutboxRepository(
         visitorHash = it.visitor_hash,
         emailEnc = it.email_enc,
         requestCount = it.request_count,
+        guestRequested = it.origin == "visitor" || (it.origin == "legacy" && it.named),
       )
     }
   }

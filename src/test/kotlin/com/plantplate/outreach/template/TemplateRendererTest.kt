@@ -17,7 +17,7 @@ class TemplateRendererTest {
     Placeholder.UPLOAD_URL to "https://plant-plate.test/upload/abc123",
     Placeholder.SENDER_NAME to "Anna <Muster> & Co",
     Placeholder.INITIATIVE_NAME to "Plant Plate",
-    Placeholder.REQUEST_COUNT to "3 Anfragen",
+    Placeholder.REASON to "A.",
     Placeholder.REPLY_NOTE to "R",
     Placeholder.DAILY_LIMIT to " (L)",
   )
@@ -88,15 +88,18 @@ class TemplateRendererTest {
       Triple(EnglishTemplate, 10, "for every further request (at most 10 a day) until you"),
       Triple(EnglishTemplate, 0, "for every further request until you"),
     )) {
-      val phrases = values + mapOf(
-        Placeholder.REQUEST_COUNT to RestaurantPhrases.requestCount(template.language, 2),
-        Placeholder.DAILY_LIMIT to RestaurantPhrases.dailyLimit(template.language, cap),
-        Placeholder.REPLY_NOTE to RestaurantPhrases.replyNote(template.language, toGuest = false),
-      )
-      val text = TemplateRenderer.render(template, phrases).text.replace("\n", " ")
-      assertTrue(expected in text, "${template.language} cap $cap: $text")
-      assertTrue(RestaurantPhrases.requestCount(template.language, 2) in text)
-      assertTrue(RestaurantPhrases.replyNote(template.language, toGuest = false) in text)
+      for (guestRequested in listOf(true, false)) {
+        val phrases = values + mapOf(
+          Placeholder.REASON to RestaurantPhrases.reason(template.language, guestRequested, 2),
+          Placeholder.DAILY_LIMIT to RestaurantPhrases.dailyLimit(template.language, cap),
+          Placeholder.REPLY_NOTE to RestaurantPhrases.replyNote(template.language, toGuest = false, guestRequested),
+        )
+        val text = TemplateRenderer.render(template, phrases).text.replace("\n", " ")
+        assertTrue(expected in text, "${template.language} cap $cap guest $guestRequested: $text")
+        assertTrue(RestaurantPhrases.reason(template.language, guestRequested, 2) in text)
+        assertTrue(RestaurantPhrases.requestCount(template.language, 2) in text)
+        assertTrue(RestaurantPhrases.replyNote(template.language, toGuest = false, guestRequested) in text)
+      }
     }
   }
 

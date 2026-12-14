@@ -153,16 +153,34 @@ fun Application.configureLookup(
           requestCounted("paused")
           return@post call.respondStatus(HttpStatusCode.ServiceUnavailable, ui, requestsPausedView(ui))
         }
-        // 4. Language and address are checked first, so a malformed post does not spend the lookup.
+        // 4. Language and address are checked first, so a malformed post does not spend the lookup. In
+        // fragment mode the form comes back with the message and the same, unspent lookup id.
+        suspend fun invalid(view: StatusView, language: String?) {
+          val match = pending.peek(params["lookup"])?.matches?.firstOrNull()
+          if (!call.wantsFragment() || match == null) return call.respondStatus(HttpStatusCode.BadRequest, ui, view)
+          val intake = Intake(
+            match = match.shown(),
+            count = requests.countRequestsByAddress(match.address),
+            listed = repo.isListed(match.address),
+            language = language,
+            lookupId = params["lookup"],
+            confirmHours = confirmHours,
+            error = view.message,
+          )
+          call.respondView(HttpStatusCode.BadRequest, full = { intakePage(ui, intake) }, fragment = {
+            intakeBody(ui, intake)
+            retryButton(ui, primary = false)
+          })
+        }
         val language = params["language"]?.takeIf { it in languages }
         if (language == null) {
           requestCounted("invalid_language")
-          return@post call.respondStatus(HttpStatusCode.BadRequest, ui, languageInvalidView(ui))
+          return@post invalid(languageInvalidView(ui), null)
         }
         val visitor = VisitorEmail.check(params["email"], config.extraJunkDomains) as? VisitorAddressCheck.Valid
         if (visitor == null) {
           requestCounted("invalid_email")
-          return@post call.respondStatus(HttpStatusCode.BadRequest, ui, emailInvalidView(ui))
+          return@post invalid(emailInvalidView(ui), language)
         }
         // 5. The lookup is spent here, whatever follows.
         val match = pending.take(params["lookup"])?.matches?.firstOrNull()
@@ -205,10 +223,15 @@ private class Intake(
   val language: String?,
   val lookupId: String?,
   val confirmHours: Long,
+  /** An invalid post's message, shown above the form shown again. */
+  val error: String? = null,
 )
 
 /** The match as it waits for its request: the city from OSM (`addr:city`, else none), the website by rule W. */
-private fun Match.pending() = PendingMatch(address, osmId, name, place, storableUrl(website))
+private fun Match.pending() = PendingMatch(address, osmId, name, place, storableUrl(website), street, websiteHost)
+
+/** The pending match as the intake view shows it again (no language hint: the post carries the language). */
+private fun PendingMatch.shown() = Match(name, street, city, websiteHost, address, osmId, website, null)
 
 private fun failureLabel(outcome: LookupOutcome): String = when (outcome) {
   LookupOutcome.LockBusy -> "lock_busy"
@@ -257,6 +280,13 @@ private fun FlowContent.intakeBody(ui: UiLang, intake: Intake) {
       )
     }
     return
+  }
+  intake.error?.let { error ->
+    p(classes = "alert alert-danger") {
+      id = "vg-request-error"
+      attributes["role"] = "alert"
+      +error
+    }
   }
   form(action = ui.href("/request"), method = FormMethod.post, encType = FormEncType.applicationXWwwFormUrlEncoded) {
     hiddenInput(name = "lookup") { value = lookupId }

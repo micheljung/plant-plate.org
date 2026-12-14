@@ -253,8 +253,8 @@ class OutreachWorker(
     val template = if (row.language == "en") EnglishTemplate else GermanTemplate
     val replyTo = replyTo(row)
     val values = mapOf(
-      Placeholder.REQUEST_COUNT to RestaurantPhrases.requestCount(template.language, row.requestCount),
-      Placeholder.REPLY_NOTE to RestaurantPhrases.replyNote(template.language, toGuest = replyTo != null),
+      Placeholder.REASON to RestaurantPhrases.reason(template.language, row.guestRequested, row.requestCount),
+      Placeholder.REPLY_NOTE to RestaurantPhrases.replyNote(template.language, toGuest = replyTo != null, row.guestRequested),
       Placeholder.DAILY_LIMIT to RestaurantPhrases.dailyLimit(template.language, config.restaurantDailyCap),
       Placeholder.WEBSITE_URL to (config.websiteUrl ?: "${config.publicBaseUrl}/tips/${template.language}"),
       // Both derived: the catalogue is the directory, and the upload page lives on this server.

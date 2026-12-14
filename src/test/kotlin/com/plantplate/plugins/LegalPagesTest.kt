@@ -160,6 +160,11 @@ class LegalPagesTest {
           assertTrue("Speisekarten-Link, die Notiz" in de && "nichts über die einreichende Person" in de, "de submission")
           assertTrue("vor mindestens 30 Tagen auf Anfrage eines Gastes" in de && "keine Rückmeldung" in de, "de lists")
           assertTrue("Entfernung" in de, "de removal")
+          // The reply-to address waits for the restaurant mail while sending is off, never beyond the retention.
+          assertTrue("while sending to businesses is paused, it is kept until then" in en, "en reply-to retention")
+          assertTrue("In every case we delete it at the latest 365 days after the request." in en, "en retention")
+          assertTrue("solange der Versand an Betriebe ruht, bleibt sie bis dahin gespeichert" in de, "de reply-to retention")
+          assertTrue("spätestens 365 Tage nach der Anfrage" in de, "de retention")
         }
       } finally {
         if (module !== t) module.close()

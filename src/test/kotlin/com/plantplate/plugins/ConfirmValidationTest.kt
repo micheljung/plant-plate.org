@@ -1,6 +1,7 @@
 package com.plantplate.plugins
 
 import com.plantplate.support.TestModule
+import com.plantplate.support.confirmRequest
 import com.plantplate.support.install
 import com.plantplate.support.lookup
 import com.plantplate.support.lookupIdIn
@@ -35,6 +36,60 @@ class ConfirmValidationTest {
   private suspend fun ApplicationTestBuilder.found(address: String): String {
     t.seedPick(address = address)
     return pickForLanguage()
+  }
+
+  /**
+   * No enumeration: a created request and a refused one (the visitor's open-request limit, or this
+   * visitor already confirmed this restaurant) answer byte-identically: status, headers (except `Date`
+   * and the rate-limit counters, which change per request whatever the outcome) and body.
+   */
+  @Test
+  fun createdAndRefusedRequestsAnswerIdentically() {
+    val m = TestModule(
+      "RATE_LIMIT_PER_HOUR" to "100",
+      "LOOKUP_RATE_LIMIT_PER_HOUR" to "100",
+      "LOOKUP_NET_RATE_LIMIT_PER_HOUR" to "100",
+      "MAX_UNCONFIRMED_PER_ADDRESS" to "1",
+    )
+    try {
+      testApplication {
+        install(m)
+        suspend fun pick(): String {
+          m.seedPick(address = "info@restaurant.ch")
+          return pickForLanguage()
+        }
+        suspend fun snapshot(response: HttpResponse): Triple<HttpStatusCode, Map<String, List<String>>, ByteArray> = Triple(
+          response.status,
+          response.headers.entries()
+            .filterNot { (name, _) -> name.equals(HttpHeaders.Date, ignoreCase = true) || name.startsWith("X-RateLimit", ignoreCase = true) }
+            .associate { (name, values) -> name.lowercase() to values },
+          response.readRawBytes(),
+        )
+        fun assertSame(expected: Triple<HttpStatusCode, Map<String, List<String>>, ByteArray>, actual: Triple<HttpStatusCode, Map<String, List<String>>, ByteArray>, label: String) {
+          assertEquals(expected.first, actual.first, label)
+          assertEquals(expected.second, actual.second, label)
+          assertTrue(expected.third.contentEquals(actual.third), label)
+        }
+
+        // Open-request limit: the second unconfirmed request of one address is refused.
+        val created = snapshot(request(pick(), email = "zq1@mailbox.ch"))
+        assertEquals(1L, m.requestCount())
+        val refusedByLimit = snapshot(request(pick(), email = "zq1@mailbox.ch"))
+        assertEquals(1L, m.requestCount(), "refused: nothing stored")
+        assertSame(created, refusedByLimit, "open-request limit")
+
+        // Already confirmed by this visitor: a new request for the same restaurant is refused.
+        val createdAgain = snapshot(request(pick(), email = "zq2@mailbox.ch"))
+        assertEquals(2L, m.requestCount())
+        assertEquals(HttpStatusCode.OK, confirmRequest(assertNotNull(m.lastConfirmToken())).status)
+        val refusedConfirmed = snapshot(request(pick(), email = "zq2@mailbox.ch"))
+        assertEquals(2L, m.requestCount(), "refused: nothing stored")
+        assertSame(createdAgain, refusedConfirmed, "already confirmed")
+        assertSame(created, createdAgain, "two created requests")
+      }
+    } finally {
+      m.close()
+    }
   }
 
   @Test

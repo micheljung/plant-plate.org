@@ -49,8 +49,10 @@ Without JavaScript, or while Photon is down, there is no search.
 
 **Admin flow.** Pocket ID login (`/admin/login`, `/admin/callback`, group check), then a search
 by country, city and region. `DiscoveryWorker` queries Overpass and scrapes the websites through
-an SSRF-safe client. The admin reviews, edits and approves candidates; approval uses the same
-queue insert as a visitor submit. No `/admin` route exists unless all four `OIDC_*` variables
+an SSRF-safe client. The admin reviews, edits and approves candidates; approval creates an `admin` request and its restaurant mail
+(`RequestRepository.createAdmin`: a known restaurant is refused, capped at
+`DAILY_QUEUE_CAP - ADMIN_QUEUE_RESERVE`), whose text says we write on our
+own initiative. No `/admin` route exists unless all four `OIDC_*` variables
 are set.
 
 ```mermaid
@@ -101,8 +103,8 @@ strings that tests assert are absent from whole pages.
 The mail is data in `outreach/template/`: `GermanTemplate` is authoritative, `EnglishTemplate`
 is a faithful translation with the same structure (`TemplateParityTest`). `TemplateRenderer`
 substitutes `{{Placeholder}}` tokens and throws if any `{{` remains. The text is name-free and
-states that the mail is a non-commercial request that follows guest requests (`{{Anfragen}}`, the
-count), that one such message follows each further request within the daily limit
+states that the mail is a non-commercial request and why we write (`{{Anlass}}`: a guest asked, with
+the count, or, for an admin approval, our own initiative), that one such message follows each further request within the daily limit
 (`{{Tageslimit}}`) until the restaurant replies through its link, and where a reply goes
 (`{{Antwort-Hinweis}}`); sending logic must stay consistent with that.
 
