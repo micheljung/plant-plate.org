@@ -9,11 +9,18 @@ import kotlinx.html.*
 
 /**
  * Impressum and privacy routes. The legal text is supplied by the site owner; until then a marked
- * placeholder. The privacy page also lists the data the app stores, following [readReceiptEnabled]
- * and [adminEnabled] (discovered candidates and the admin login cookie), and discloses the Photon
- * name suggestions and the Overpass resolve of a pick.
+ * placeholder. The privacy page also lists the data the app stores and how long, following
+ * [readReceiptEnabled] and [adminEnabled] (discovered candidates and the admin login cookie): the
+ * visitor's encrypted address and its deletion triggers, the two hashes, the consents, the confirm
+ * expiry ([confirmHours]) and the notify retention ([notifyRetentionDays]), what the restaurant sees,
+ * and the Photon name suggestions and the Overpass resolve of a pick.
  */
-fun Application.configureLegal(readReceiptEnabled: Boolean, adminEnabled: Boolean = false) {
+fun Application.configureLegal(
+  readReceiptEnabled: Boolean,
+  adminEnabled: Boolean = false,
+  confirmHours: Long = 24,
+  notifyRetentionDays: Long = 365,
+) {
   routing {
     get("/impressum") {
       val ui = call.uiLang()
@@ -21,7 +28,7 @@ fun Application.configureLegal(readReceiptEnabled: Boolean, adminEnabled: Boolea
     }
     get("/privacy") {
       val ui = call.uiLang()
-      call.respondHtml { legalPage(ui, ui.t(de = "Datenschutz", en = "Privacy")) { storedData(ui, readReceiptEnabled, adminEnabled) } }
+      call.respondHtml { legalPage(ui, ui.t(de = "Datenschutz", en = "Privacy")) { storedData(ui, readReceiptEnabled, adminEnabled, confirmHours, notifyRetentionDays) } }
     }
   }
 }
@@ -37,15 +44,69 @@ private fun HTML.legalPage(ui: UiLang, title: String, extra: FlowContent.() -> U
   }
 }
 
-private fun FlowContent.storedData(ui: UiLang, readReceiptEnabled: Boolean, adminEnabled: Boolean) {
+private fun FlowContent.storedData(
+  ui: UiLang,
+  readReceiptEnabled: Boolean,
+  adminEnabled: Boolean,
+  confirmHours: Long,
+  notifyRetentionDays: Long,
+) {
   h2 { +ui.t(de = "Gespeicherte Daten", en = "Stored data") }
   ul {
-    li { +ui.t(de = "Die bestätigte E-Mail-Adresse und Sprache.", en = "The confirmed e-mail address and language.") }
     li {
       +ui.t(
-        de = "Mit Ihrer Bestätigung speichern wir zum Betrieb öffentliche Angaben aus OpenStreetMap: Kennung, Name, Ort " +
+        de = "Die E-Mail-Adresse des Betriebs (aus OpenStreetMap oder von seiner Website) und die Sprache der Nachricht.",
+        en = "The e-mail address of the business (from OpenStreetMap or its website) and the language of the message.",
+      )
+    }
+    li {
+      +ui.t(
+        de = "Mit Ihrer Anfrage speichern wir zum Betrieb öffentliche Angaben aus OpenStreetMap: Kennung, Name, Ort " +
           "und Website.",
-        en = "When you confirm, we store public OpenStreetMap details of the business: its id, name, city and website.",
+        en = "With your request we store public OpenStreetMap details of the business: its id, name, city and website.",
+      )
+    }
+    li {
+      +ui.t(
+        de = "Ihre E-Mail-Adresse, wenn Sie eine Anfrage stellen: verschlüsselt gespeichert und nur zum Versand gelesen. " +
+          "Wir löschen sie, sobald keine Nachricht sie mehr braucht: nach der Bestätigungs-Mail; haben Sie die " +
+          "Antwortadresse erlaubt, nach der Nachricht an den Betrieb; haben Sie die Benachrichtigung gewünscht, nach " +
+          "dieser, spätestens nach $notifyRetentionDays Tagen. Eine unbestätigte Anfrage löschen wir samt Adresse nach " +
+          "$confirmHours Stunden.",
+        en = "Your e-mail address when you make a request: stored encrypted and read only to send. We delete it as soon " +
+          "as no message needs it any more: after the confirmation e-mail; if you allowed the reply-to address, after " +
+          "the message to the business; if you asked to be notified, after that notification, at the latest after " +
+          "$notifyRetentionDays days. An unconfirmed request is deleted with its address after $confirmHours hours.",
+      )
+    }
+    li {
+      +ui.t(
+        de = "Zwei Prüfwerte (mit einem geheimen Schlüssel berechnet; die Adresse lässt sich daraus nicht zurückgewinnen): " +
+          "einer aus Ihrer Adresse und dem Betrieb, damit jede Person einen Betrieb nur einmal zählt; er bleibt gespeichert, " +
+          "solange die bestätigte Anfrage besteht, also unbefristet. Einer aus Ihrer Adresse allein, der offene Anfragen " +
+          "pro Adresse begrenzt; er wird bei der Bestätigung oder mit der abgelaufenen Anfrage gelöscht.",
+        en = "Two check values (computed with a secret key; your address cannot be recovered from them): one from your " +
+          "address and the business, so each person counts only once per business; it is kept as long as the confirmed " +
+          "request exists, that is, indefinitely. One from your address alone, which limits open requests per address; " +
+          "it is deleted on confirmation or with the expired request.",
+      )
+    }
+    li {
+      +ui.t(
+        de = "Ihre beiden Einwilligungen (Antwortadresse, Benachrichtigung), die Sprache der Seite und die Zeitpunkte von " +
+          "Anfrage, Bestätigung und Ablauf.",
+        en = "Your two consents (reply-to address, notification), the page language and the times of the request, its " +
+          "confirmation and its expiry.",
+      )
+    }
+    li {
+      +ui.t(
+        de = "Der Betrieb erhält für jede bestätigte Anfrage eine Nachricht von unserer Adresse mit der Zahl der Anfragen; " +
+          "Ihre Adresse steht nie im Text. Nur wenn Sie es erlauben, steht sie als Antwortadresse (Reply-To) in der " +
+          "Nachricht, damit der Betrieb Ihnen direkt antworten kann.",
+        en = "For each confirmed request the business receives a message from our address with the number of requests; " +
+          "your address is never in the text. Only if you allow it is your address the reply-to address of the message, " +
+          "so the business can answer you directly.",
       )
     }
     li {
@@ -61,11 +122,13 @@ private fun FlowContent.storedData(ui: UiLang, readReceiptEnabled: Boolean, admi
         de = "Öffentlich gezeigt werden zwei Listen mit Name, Ort und Website von Betrieben: das Verzeichnis der " +
           "geprüften pflanzlichen Angebote (mit Speisekarten-Link) und die Liste der Betriebe, die vor mindestens 30 Tagen " +
           "auf Anfrage eines Gastes angeschrieben wurden und keine Rückmeldung gegeben haben (gezählt ab der ersten so " +
-          "angefragten Nachricht). Nie gezeigt werden E-Mail-Adressen und Datumsangaben. " +
+          "angefragten Nachricht, mit der Zahl der Anfragen). Die Zahl der Anfragen sehen Sie auch nach der Auswahl " +
+          "eines Betriebs. Nie gezeigt werden E-Mail-Adressen und Datumsangaben. " +
           "Betriebe können die Entfernung über das Impressum verlangen.",
         en = "Two lists with the name, city and website of businesses are always public: the directory of reviewed " +
           "plant-based options (with the menu link) and the list of businesses mailed at least 30 days ago at the " +
-          "request of a guest that have not replied (counted from the first such message). E-mail addresses and dates are never " +
+          "request of a guest that have not replied (counted from the first such message, with the number of requests). " +
+          "The number of requests is also shown after you pick a business. E-mail addresses and dates are never " +
           "shown. Businesses can request removal via the legal notice.",
       )
     }
@@ -82,14 +145,15 @@ private fun FlowContent.storedData(ui: UiLang, readReceiptEnabled: Boolean, admi
       +ui.t(
         de = "Wählen Sie einen Vorschlag, sendet unser Server dessen OpenStreetMap-Kennung an den Dienst Overpass von " +
           "OpenStreetMap, und die Website des Betriebs wird von unserem Server gelesen, jeweils ohne Ihre IP-Adresse. " +
-          "Einen gefundenen Treffer halten wir höchstens 15 Minuten im Arbeitsspeicher; bis zur Bestätigung wird " +
-          "nichts gespeichert.",
+          "Einen gefundenen Treffer halten wir höchstens 15 Minuten im Arbeitsspeicher; die Auswahl selbst speichert " +
+          "nichts. Erst Ihre Anfrage wird gespeichert, wie oben beschrieben.",
         en = "When you pick a suggestion, our server sends its OpenStreetMap id to the OpenStreetMap Overpass service, " +
           "and the business's website is read by our server, in both cases without your IP address. We keep a found " +
-          "match in memory for at most 15 minutes; nothing is stored until you confirm.",
+          "match in memory for at most 15 minutes; the pick itself stores nothing. Only your request is stored, as " +
+          "described above.",
       )
     }
-    li { +ui.t(de = "Der Versandstatus der Anfrage.", en = "The send status of the request.") }
+    li { +ui.t(de = "Der Versandstatus jeder Nachricht.", en = "The send status of each message.") }
     if (readReceiptEnabled) {
       li {
         +ui.t(

@@ -129,8 +129,8 @@ internal fun HTML.landingPage(
       }
       p(classes = "vg-lead") {
         +ui.t(
-          de = "Kennst du ein Restaurant, das pflanzliche Gerichte anbieten und klar kennzeichnen sollte? Wähl es aus, wir laden es mit einer einzigen freundlichen E-Mail ein.",
-          en = "Know a restaurant that should offer and clearly label plant-based dishes? Pick it and we'll invite it with one friendly e-mail.",
+          de = "Kennst du ein Restaurant, das pflanzliche Gerichte anbieten und klar kennzeichnen sollte? Wähl es aus, bestätige deine Anfrage per E-Mail, und wir laden es in deinem Auftrag freundlich ein.",
+          en = "Know a restaurant that should offer and clearly label plant-based dishes? Pick it, confirm your request by e-mail, and we'll send it a friendly invitation on your behalf.",
         )
       }
       lookupForm(ui)
@@ -150,8 +150,8 @@ internal fun HTML.landingPage(
             en = "Type the name and pick the place from the suggestions.",
           ),
           ui.t(de = "Einladen", en = "Invite") to ui.t(
-            de = "Wir finden die Kontaktadresse, ohne sie anzuzeigen, und schreiben genau einmal.",
-            en = "We find the contact address without showing it and write exactly once.",
+            de = "Du bestätigst per E-Mail; wir finden die Kontaktadresse, ohne sie anzuzeigen, und leiten deine Anfrage weiter.",
+            en = "You confirm by e-mail; we find the contact address without showing it and pass your request on.",
           ),
           ui.t(de = "Der Betrieb antwortet", en = "The business replies") to ui.t(
             de = "Über den Link in der E-Mail bestätigt er sein Angebot; nach unserer Prüfung erscheint er im Verzeichnis.",
@@ -285,7 +285,7 @@ private fun FlowContent.lookupForm(ui: UiLang) {
     honeypot(ui)
     button(type = ButtonType.submit, classes = "btn btn-primary btn-lg w-100") { +ui.t(de = "Restaurant finden", en = "Find the restaurant") }
     p(classes = "vg-note text-center mt-3 mb-0") {
-      +ui.t(de = "Ein freundlicher Anstoß: höchstens eine einzige E-Mail pro Restaurant.", en = "One friendly nudge: at most one e-mail per restaurant.")
+      +ui.t(de = "Jede bestätigte Anfrage zählt, bis der Betrieb antwortet.", en = "Every confirmed request counts until the business replies.")
     }
   }
 }
@@ -405,30 +405,23 @@ private fun FlowContent.stat(ui: UiLang, id: String, count: Long, href: String?,
   if (href != null) a(href = ui.href(href), classes = "vg-stat vg-stat-link") { body() } else div(classes = "vg-stat") { body() }
 }
 
-internal fun queuedView(ui: UiLang) = StatusView(
-  Status.Ok,
-  title = ui.t(de = "Danke", en = "Thank you"),
-  heading = ui.t(de = "Danke!", en = "Thank you!"),
-  message = ui.t(de = "Deine Einladung ist vorgemerkt. Die E-Mail wird genau einmal versendet.", en = "Your invitation is queued. The e-mail will be sent exactly once."),
-)
-
-internal fun alreadyContactedView(ui: UiLang) = StatusView(
-  Status.Warn,
-  title = ui.t(de = "Bereits angeschrieben", en = "Already contacted"),
-  message = ui.t(
-    de = "An diese Adresse ist bereits eine Einladung vorgemerkt oder versendet. Jede Adresse erhält " +
-      "nur eine einzige E-Mail, darum schreiben wir nicht erneut.",
-    en = "An invitation to this address is already queued or sent. Each address gets only one e-mail, " +
-      "so we will not write again.",
-  ),
-)
+/**
+ * The public request count of a restaurant, in the UI language: 0 invites the visitor to be the
+ * first, 1 and more say how many people have asked. Shown on the pick result, the confirm pages and
+ * each `/no-reaction` row, nowhere else in public.
+ */
+internal fun requestCountText(ui: UiLang, count: Long): String = when (count) {
+  0L -> ui.t(de = "Noch keine Anfrage – sei die erste Person.", en = "No requests yet – be the first.")
+  1L -> ui.t(de = "1 Person hat schon gefragt.", en = "1 person has asked.")
+  else -> ui.t(de = "$count Personen haben schon gefragt.", en = "$count people have asked.")
+}
 
 internal fun queueFullView(ui: UiLang) = StatusView(
   Status.Warn,
   title = ui.t(de = "Tageslimit erreicht", en = "Daily limit reached"),
   message = ui.t(
-    de = "Für heute nehmen wir keine weiteren Einladungen an. Bitte versuche es morgen wieder.",
-    en = "We can't accept any more invitations today. Please try again tomorrow.",
+    de = "Für heute nehmen wir keine weiteren Anfragen an. Bitte versuche es morgen wieder.",
+    en = "We can't accept any more requests today. Please try again tomorrow.",
   ),
 )
 

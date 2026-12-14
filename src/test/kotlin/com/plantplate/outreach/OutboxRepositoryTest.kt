@@ -1,5 +1,6 @@
 package com.plantplate.outreach
 
+import com.plantplate.support.testRequests
 import com.plantplate.db.Database
 import com.plantplate.db.DatabaseClosedException
 import com.plantplate.support.MutableClock
@@ -22,10 +23,10 @@ class OutboxRepositoryTest {
   private val path = dir.resolve("test.db").path
   private val clock = MutableClock(Instant.parse("2026-12-08T10:00:00Z"))
   private val db = Database.open(path)
-  private val repo = RecipientRepository(db, clock, 1000)
+  private val repo = RecipientRepository(db, clock)
   private val submissions = SubmissionRepository(db, clock)
   private var outbox = outbox()
-  private val seed get() = Seed(repo, outbox)
+  private val seed get() = Seed(repo, outbox, testRequests(db, clock))
   private val restaurant = setOf(MailKind.Restaurant)
 
   @AfterTest

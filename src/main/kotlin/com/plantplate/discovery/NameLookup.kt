@@ -18,7 +18,7 @@ import kotlin.time.TimeSource
 import kotlin.time.toKotlinDuration
 
 /**
- * A place the visitor may confirm. [address] stays on the server (it goes into [PendingLookups]
+ * A place the visitor may request. [address] stays on the server (it goes into [PendingLookups]
  * only), as do [osmId] (`node/123`) and the OSM [website] value as [DiscoveryWorker.sanitize] left it;
  * [toString] omits all three.
  */

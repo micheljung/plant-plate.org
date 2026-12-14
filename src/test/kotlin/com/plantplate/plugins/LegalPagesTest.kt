@@ -2,7 +2,7 @@ package com.plantplate.plugins
 
 import com.plantplate.support.TestModule
 import com.plantplate.support.install
-import com.plantplate.support.confirm
+import com.plantplate.support.request
 import com.plantplate.support.lookup
 import io.ktor.client.request.*
 import io.ktor.client.statement.*
@@ -102,12 +102,13 @@ class LegalPagesTest {
           assertTrue("Overpass service" in en && "without your IP address" in en, "en")
           assertTrue("When you pick a suggestion, our server sends its OpenStreetMap id" in en, "en")
           assertTrue("its name, city and country" !in en, "en: no search by name and town")
-          assertTrue("in memory for at most 15 minutes" in en && "nothing is stored until you confirm" in en, "en")
+          assertTrue("in memory for at most 15 minutes" in en && "the pick itself stores nothing" in en, "en")
+          assertTrue("nothing is stored until you confirm" !in en, "en: a request is stored before its confirm")
           val de = client.get("/privacy?lang=de").bodyAsText()
           assertTrue("Overpass" in de && "ohne Ihre IP-Adresse" in de, "de")
           assertTrue("Wählen Sie einen Vorschlag, sendet unser Server dessen OpenStreetMap-Kennung" in de, "de")
           assertTrue("Name, Ort und Land" !in de, "de: no search by name and town")
-          assertTrue("höchstens 15 Minuten im Arbeitsspeicher" in de && "bis zur Bestätigung" in de, "de")
+          assertTrue("höchstens 15 Minuten im Arbeitsspeicher" in de && "die Auswahl selbst speichert" in de, "de")
         }
       } finally {
         if (module !== t) module.close()
@@ -173,7 +174,8 @@ class LegalPagesTest {
     assertFooter(lookup(osm = "N1").bodyAsText(), "not found")
     assertFooter(lookup(osm = null).bodyAsText(), "lookup without a pick")
     assertFooter(lookup(osm = "N1", headers = mapOf("Origin" to "null")).bodyAsText(), "forbidden lookup")
-    assertFooter(confirm("nope").bodyAsText(), "expired confirm")
-    assertFooter(confirm("nope", website = "bot").bodyAsText(), "queued (honeypot)")
+    assertFooter(request("nope").bodyAsText(), "expired request")
+    assertFooter(request("nope", website = "bot").bodyAsText(), "check inbox (honeypot)")
+    assertFooter(client.get("/request/confirm/" + "A".repeat(22)).bodyAsText(), "invalid confirm link")
   }
 }

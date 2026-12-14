@@ -6,7 +6,9 @@ import com.plantplate.discovery.OsmRef
 import com.plantplate.support.CookieJar
 import com.plantplate.support.SUGGEST_SCRIPT_TAG
 import com.plantplate.support.TestModule
-import com.plantplate.support.confirm
+import com.plantplate.support.confirmRequest
+import com.plantplate.support.request
+import com.plantplate.support.requestAndConfirm
 import com.plantplate.support.getWith
 import com.plantplate.support.install
 import com.plantplate.support.lookup
@@ -97,7 +99,7 @@ class NoThirdPartyAssetsTest {
       assertSelfContained(path, response.bodyAsText(), admin = false, allowSuggestScript = path == "/")
     }
 
-    // The lookup and confirm pages, every outcome that renders a body.
+    // The lookup, request and confirm pages, every outcome that renders a body.
     t.placeSource.byId[OsmRef.parse("N1")!!] = OsmPlace("node/1", "Hiltl", null, "zq7tag@hiltl.ch", street = "Sihlstrasse 28", place = "Zürich")
     t.placeSource.byId[OsmRef.parse("N2")!!] = OsmPlace("node/2", "Linked Place", "https://restaurant.example/", null, place = "Zürich")
     val bodies = linkedMapOf<String, String>()
@@ -107,8 +109,12 @@ class NoThirdPartyAssetsTest {
     bodies["no-pick"] = lookup(osm = null).bodyAsText()
     bodies["invalid"] = lookup(osm = "x").bodyAsText()
     bodies["forbidden"] = lookup(osm = "N1", headers = mapOf("Origin" to "https://evil.ch")).bodyAsText()
-    bodies["queued"] = confirm(assertNotNull(lookupIdIn(bodies.getValue("language")))).bodyAsText()
-    bodies["expired"] = confirm("nope").bodyAsText()
+    bodies["check-inbox"] = request(assertNotNull(lookupIdIn(bodies.getValue("language")))).bodyAsText()
+    val token = assertNotNull(t.lastConfirmToken())
+    bodies["confirm-page"] = client.get("/request/confirm/$token").bodyAsText()
+    bodies["confirmed"] = confirmRequest(token).bodyAsText()
+    bodies["confirm-invalid"] = client.get("/request/confirm/bogus").bodyAsText()
+    bodies["expired"] = request("nope").bodyAsText()
     // A picked suggestion that cannot be resolved: a 503 status page, no script.
     t.placeSource.lockHeld = true
     val resolveFailed = lookup(osm = "N1")
@@ -147,9 +153,9 @@ class NoThirdPartyAssetsTest {
     bodies["fragment-503"] = lookup(osm = "N1", headers = fragment).bodyAsText()
     t.placeSource.lockHeld = false
     val pickId = assertNotNull(lookupIdIn(pickFound))
-    bodies["fragment-confirm-invalid-language"] = confirm(pickId, language = "fr", headers = fragment).bodyAsText()
-    bodies["fragment-confirm-queued"] = confirm(pickId, language = "de", headers = fragment).bodyAsText()
-    bodies["fragment-confirm-expired"] = confirm("nope", headers = fragment).bodyAsText()
+    bodies["fragment-request-invalid-language"] = request(pickId, language = "fr", headers = fragment).bodyAsText()
+    bodies["fragment-request-check-inbox"] = request(pickId, language = "de", headers = fragment).bodyAsText()
+    bodies["fragment-request-expired"] = request("nope", headers = fragment).bodyAsText()
     for (name in bodies.keys.filter { it.startsWith("fragment-") }) assertTrue("vg-pick-step" in bodies.getValue(name), name)
     for ((name, body) in bodies) assertSelfContained("lookup page $name", body, admin = false)
     assertTrue("href=\"https://restaurant.example/\"" in bodies.getValue("not-found-with-website"))

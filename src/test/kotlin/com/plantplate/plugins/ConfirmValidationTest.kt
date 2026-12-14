@@ -1,11 +1,12 @@
 package com.plantplate.plugins
 
 import com.plantplate.support.TestModule
-import com.plantplate.support.confirm
 import com.plantplate.support.install
 import com.plantplate.support.lookup
 import com.plantplate.support.lookupIdIn
 import com.plantplate.support.pickForLanguage
+import com.plantplate.support.request
+import com.plantplate.support.requestAndConfirm
 import io.ktor.client.statement.*
 import io.ktor.http.*
 import io.ktor.server.testing.*
@@ -16,8 +17,8 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * AC 2 for the confirm step: a bad or spent confirm gets a 400 page, no row, no mail, and nothing
- * the visitor sent is echoed. A lookup without a usable pick is in [LookupValidationTest].
+ * AC 2 for the request step: a bad or spent request gets a 400 page, no row, no mail, and nothing the
+ * visitor sent is echoed. A lookup without a usable pick is in [LookupValidationTest].
  */
 class ConfirmValidationTest {
   private val t = TestModule(
@@ -37,22 +38,13 @@ class ConfirmValidationTest {
   }
 
   @Test
-  fun badConfirmsGet400AndNothingIsEchoed() = testApplication {
+  fun badRequestsGet400AndNothingIsEchoed() = testApplication {
     install(t)
-    val id = found("info@restaurant.ch")
-    val cases: List<Pair<String?, String?>> = listOf(
-      null to "0",
-      "" to "0",
-      "   " to "0",
-      "<script>x" to "0",
-      "info@restaurant.ch" to "0",
-      id to null,
-      id to "",
-      id to "x",
-    )
-    for ((lookupId, match) in cases) {
-      val response = confirm(lookupId, match)
-      val label = "$lookupId / $match"
+    found("info@restaurant.ch")
+    val cases: List<String?> = listOf(null, "", "   ", "<script>x", "info@restaurant.ch", "A".repeat(22))
+    for (lookupId in cases) {
+      val response = request(lookupId)
+      val label = "$lookupId"
       assertEquals(HttpStatusCode.BadRequest, response.status, label)
       val body = response.bodyAsText()
       assertTrue("Search expired" in body, label)
@@ -61,8 +53,24 @@ class ConfirmValidationTest {
       assertTrue("null" !in body, label)
       assertTrue("estaurant" !in body, label)
     }
-    assertEquals(0, t.rowCount())
+    assertEquals(0L, t.requestCount())
     assertTrue(t.mailer.attempts.isEmpty())
+  }
+
+  @Test
+  fun anInvalidVisitorAddressGets400WithoutSpendingTheLookupAndIsNeverEchoed() = testApplication {
+    install(t)
+    val id = found("info@restaurant.ch")
+    for (email in listOf(null, "", "zq3nobody", "zq3a..b@mailbox.ch", "zq3x@wegwerf.ch", "zq3x@example.com", "+zq3@gmail.com")) {
+      val response = request(id, email = email)
+      assertEquals(HttpStatusCode.BadRequest, response.status, "$email")
+      val body = response.bodyAsText()
+      assertTrue("Check the e-mail address" in body, "$email")
+      assertTrue("zq3" !in body && id !in body && "estaurant" !in body && "null" !in body, "$email")
+    }
+    assertEquals(0L, t.requestCount())
+    assertEquals(HttpStatusCode.OK, request(id).status)
+    assertEquals(1L, t.requestCount())
   }
 
   @Test
@@ -70,22 +78,22 @@ class ConfirmValidationTest {
     install(t)
     val id = found("info@restaurant.ch")
     for (language in listOf(null, "", "fr", "DE", "de ")) {
-      val response = confirm(id, language = language)
+      val response = request(id, language = language)
       assertEquals(HttpStatusCode.BadRequest, response.status, "$language")
       val body = response.bodyAsText()
       assertTrue("Language missing" in body && "Please choose the language of the e-mail and send the request again." in body, "$language")
       assertTrue("Search expired" !in body, "$language")
       assertTrue(id !in body && "estaurant" !in body && "null" !in body, "$language")
     }
-    val german = confirm(id, language = null, path = "/confirm?lang=de")
+    val german = request(id, language = null, path = "/request?lang=de")
     assertEquals(HttpStatusCode.BadRequest, german.status)
     val germanBody = german.bodyAsText()
-    assertTrue("Sprache fehlt" in germanBody && "Bitte wähle die Sprache der E-Mail und sende die Einladung erneut." in germanBody, germanBody)
-    assertEquals(0, t.rowCount())
+    assertTrue("Sprache fehlt" in germanBody && "Bitte wähle die Sprache der E-Mail und sende die Anfrage erneut." in germanBody, germanBody)
+    assertEquals(0L, t.requestCount())
     assertTrue(t.mailer.attempts.isEmpty())
     // The same lookup id still works with a valid language, with no second search.
     assertEquals(1, t.placeSource.findByIdCalls.get())
-    assertEquals(HttpStatusCode.OK, confirm(id, language = "en").status)
+    assertEquals(HttpStatusCode.OK, requestAndConfirm(t, id, language = "en").status)
     assertEquals("en", assertNotNull(t.repo.findByAddress("info@restaurant.ch")).language)
     assertEquals(1, t.rowCount())
     assertEquals(1, t.placeSource.findByIdCalls.get())
@@ -106,7 +114,7 @@ class ConfirmValidationTest {
   @Test
   fun idnAddressIsStoredAsPunycode() = testApplication {
     install(t)
-    val response = confirm(found("info@Café-Zürich.CH"))
+    val response = requestAndConfirm(t, found("info@Café-Zürich.CH"))
     assertEquals(HttpStatusCode.OK, response.status)
     assertNotNull(t.repo.findByAddress("info@xn--caf-zrich-d4a5s.ch"))
     assertEquals(1, t.rowCount())

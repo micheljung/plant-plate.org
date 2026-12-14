@@ -102,9 +102,22 @@ class VisitorMailWorkerTest {
     assertEquals(listOf("v@mailbox.ch", "info@a.ch"), t.mailer.sent.map { it.to }, "one of each: neither cap blocks the other group")
     worker().processDue()
     assertEquals(2, t.mailer.sent.size)
-    t.clock.advance(Duration.ofDays(1))
+    // The next UTC day, while w's link is still valid.
+    t.clock.now = java.time.Instant.parse("2026-12-09T00:00:01Z")
     worker().processDue()
     assertEquals(listOf("v@mailbox.ch", "info@a.ch", "w@mailbox.ch", "info@b.ch"), t.mailer.sent.map { it.to })
+  }
+
+  @Test
+  fun theConfirmMailOfAnExpiredRequestIsNeverSentAndIsPurged() = runBlocking<Unit> {
+    module("VISITOR_MAIL_ENABLED" to "true")
+    val requests = requests()
+    assertNotNull(requests.intake("v@mailbox.ch", "info@x.ch"))
+    t.clock.advance(Duration.ofHours(24))
+    assertNotNull(requests.intake("w@mailbox.ch", "info@y.ch"))
+    worker().processDue()
+    assertEquals(listOf("w@mailbox.ch"), t.mailer.sent.map { it.to }, "v's link expired: its mail is left out")
+    assertEquals(1L, requests.purgeExpired())
   }
 
   @Test

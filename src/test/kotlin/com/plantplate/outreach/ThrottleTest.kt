@@ -1,5 +1,6 @@
 package com.plantplate.outreach
 
+import com.plantplate.support.testRequests
 import com.plantplate.db.Database
 import com.plantplate.mail.FailureKind
 import com.plantplate.support.FakeMailer
@@ -33,7 +34,7 @@ class ThrottleTest {
   private fun setup(vararg overrides: Pair<String, String>): Pair<OutreachWorker, Seed> {
     val config = testConfig(*overrides)
     val outbox = OutboxRepository(db, clock, config.restaurantMinInterval, config.restaurantDailyCap)
-    return OutreachWorker(outbox, mailer, config, clock, SimpleMeterRegistry()) to Seed(RecipientRepository(db, clock, 1000), outbox)
+    return OutreachWorker(outbox, mailer, config, clock, SimpleMeterRegistry()) to Seed(RecipientRepository(db, clock), outbox, testRequests(db, clock))
   }
 
   /** [address] with [requests] confirmed requests in all, each with its restaurant mail queued. */

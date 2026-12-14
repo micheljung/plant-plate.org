@@ -1,5 +1,6 @@
 package com.plantplate.outreach
 
+import com.plantplate.support.testRequests
 import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
@@ -40,9 +41,9 @@ class OutreachWorkerTest {
   private val path = dir.resolve("test.db").path
   private val clock = MutableClock(Instant.parse("2026-12-08T10:00:00Z"))
   private var db = Database.open(path)
-  private var repo = RecipientRepository(db, clock, 1000)
+  private var repo = RecipientRepository(db, clock)
   private var outbox = OutboxRepository(db, clock, Duration.ofSeconds(60), 10)
-  private val seed get() = Seed(repo, outbox)
+  private val seed get() = Seed(repo, outbox, testRequests(db, clock))
   private val mailer = FakeMailer()
   private val registry = SimpleMeterRegistry()
   private val workerLogger = LoggerFactory.getLogger(OutreachWorker::class.java) as Logger
@@ -74,7 +75,7 @@ class OutreachWorkerTest {
 
   private fun reopen() {
     db = Database.open(path)
-    repo = RecipientRepository(db, clock, 1000)
+    repo = RecipientRepository(db, clock)
     outbox = OutboxRepository(db, clock, Duration.ofSeconds(60), 10)
   }
 

@@ -52,12 +52,16 @@ WHERE q.id = :requestId AND q.confirmed_at IS NOT NULL AND q.recipient_id IS NOT
   )
 ON CONFLICT(request_id, kind) DO NOTHING;
 
--- Due restaurant mails, at most one per restaurant (its oldest due row), oldest first. A restaurant is
+-- Due restaurant mails, at most one per restaurant (its oldest due row), oldest first, with the
+-- restaurant's public request count (countRequests in Request.sq) for the mail text. A restaurant is
 -- left out while throttled (a mail sending, or an attempt after :throttleSince), at :dailyCap attempts
 -- since :dayStart (0 = no cap), after a pre_data_permanent restaurant mail and once it has a submission.
 selectDueRestaurant:
 SELECT o.id, o.kind, o.status, o.attempts, o.recipient_id, q.language, r.address, r.upload_token, r.pixel_token,
-  q.reply_consent, q.visitor_hash, q.email_enc
+  q.reply_consent, q.visitor_hash, q.email_enc,
+  (SELECT count(*) FROM request c
+    WHERE c.recipient_id = o.recipient_id AND c.confirmed_at IS NOT NULL
+      AND (c.origin = 'visitor' OR (c.origin = 'legacy' AND c.business_name IS NOT NULL))) AS request_count
 FROM outbox o
 JOIN request q ON q.id = o.request_id
 JOIN recipient r ON r.id = o.recipient_id
@@ -179,7 +183,8 @@ UPDATE outbox SET status = 'skipped', updated_at = :now
 WHERE kind = 'notify' AND status = 'queued'
   AND EXISTS (SELECT 1 FROM recipient r WHERE r.id = outbox.recipient_id AND r.delisted_at IS NOT NULL);
 
--- Due confirm and notify mails, oldest first, with the request's visitor fields.
+-- Due confirm and notify mails, oldest first, with the request's visitor fields. A confirm mail of an
+-- expired request is left out (the link would no longer work); purgeExpired deletes it.
 selectDueVisitor:
 SELECT o.id, o.kind, o.status, o.attempts, o.recipient_id, q.language, q.ui_language, q.visitor_hash, q.email_enc,
   q.confirm_hash, q.confirm_token_enc, r.business_name
@@ -187,9 +192,17 @@ FROM outbox o
 JOIN request q ON q.id = o.request_id
 LEFT JOIN recipient r ON r.id = o.recipient_id
 WHERE o.status = 'queued' AND o.kind IN ('confirm','notify') AND o.next_attempt_at <= :now
+  AND (o.kind <> 'confirm' OR q.expires_at > :now)
 ORDER BY o.next_attempt_at, o.id
 LIMIT :limit;
 
 -- Every mail of one request, oldest first.
 listMailsOfRequest:
 SELECT * FROM outbox WHERE request_id = ? ORDER BY id;
+
+-- Gauges and the admin dashboard: queued mails of one kind and the age basis of the oldest one.
+countQueued:
+SELECT count(*) FROM outbox WHERE status = 'queued' AND kind = :kind;
+
+oldestQueuedCreatedAt:
+SELECT min(created_at) AS oldest FROM outbox WHERE status = 'queued' AND kind = :kind;

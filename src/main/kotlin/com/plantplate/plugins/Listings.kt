@@ -23,8 +23,8 @@ private const val OUTGOING_REL = "nofollow noopener noreferrer"
  * - `GET /no-reaction`: named, not delisted businesses mailed at least
  *   [RecipientRepository.NO_REACTION_DAYS] days ago without any submission, under a neutral heading.
  *
- * Rows show only name, city and the website host (linked to the stored URL after rule W again); no
- * date, address or token. Both pages carry a removal-request line to `/impressum`. Nothing is logged.
+ * Rows show only name, city and the website host (linked to the stored URL after rule W again), and on
+ * `/no-reaction` the live public request count ([Listing.requests]); no date, address or token. Both pages carry a removal-request line to `/impressum`. Nothing is logged.
  */
 fun Application.configureListings(repo: RecipientRepository) {
   routing {
@@ -93,6 +93,7 @@ private fun FlowContent.listing(ui: UiLang, rows: List<Listing>, withMenu: Boole
       li(classes = "list-group-item") {
         div(classes = "fw-semibold") { +row.name }
         row.city?.let { div(classes = "small text-body-secondary") { +it } }
+        row.requests?.let { div(classes = "small") { +requestCountText(ui, it) } }
         val links = listOfNotNull(
           storableUrl(row.website)?.let { url -> url to (url.toHttpUrlOrNull()?.host ?: url) },
           if (withMenu) storableUrl(row.menuUrl)?.let { url -> url to ui.t(de = "Speisekarte", en = "Menu") } else null,

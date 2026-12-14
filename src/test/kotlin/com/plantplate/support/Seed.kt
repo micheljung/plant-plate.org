@@ -10,25 +10,48 @@ import com.plantplate.outreach.IntakeResult
 import com.plantplate.outreach.OutboxRepository
 import com.plantplate.outreach.RecipientRepository
 import com.plantplate.outreach.RequestRepository
-import com.plantplate.outreach.SubmitResult
+import com.plantplate.outreach.QueueResult
+import com.plantplate.outreach.ConfirmResult
+import com.plantplate.outreach.VisitorCrypto
+import com.plantplate.config.Secret
 import com.plantplate.outreach.TerminalFailure
 import com.plantplate.outreach.VisitorAddressCheck
 import com.plantplate.outreach.VisitorEmail
 import java.time.Clock
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Seeds recipients and their restaurant mail through the production path (`submit`, then the
- * outbox's `claim`, `markSent`, `markFailed`). Every test seeds recipients here, never by calling
- * `submit` or `insertIfAllowed` itself, so a change of the seeding path touches this file only.
+ * Seeds recipients and their restaurant mail through the production request path, then the outbox's
+ * `claim`, `markSent`, `markFailed`: a nameless restaurant through [RequestRepository.createAdmin], one
+ * with a [Business] through a visitor's intake ([RequestRepository.createUnconfirmed], a fresh visitor
+ * address per call), its delivered confirm mail and the confirm with its follow-ups. Every test seeds
+ * recipients here, so a change of the seeding path touches this file only.
  */
-class Seed(private val repo: RecipientRepository, private val outbox: OutboxRepository) {
-  /** The production submit (dedupe and daily cap, [cap] null: the configured one) and its result. */
-  suspend fun submit(address: String, language: String = "de", cap: Int? = null, business: Business? = null): SubmitResult =
-    if (cap == null) repo.submit(address, language, business = business) else repo.submit(address, language, cap, business)
+class Seed(
+  private val repo: RecipientRepository,
+  private val outbox: OutboxRepository,
+  private val requests: RequestRepository,
+) {
+  /** The production queueing path (admin cap and dedupe without [business], a visitor confirm with one) and its result. */
+  suspend fun enqueue(address: String, language: String = "de", business: Business? = null): QueueResult {
+    if (business == null) return requests.createAdmin(address, language)
+    val created = requests.createUnconfirmed(
+      visitor("seed${visitors.incrementAndGet()}@mailbox.ch"), address, language, "en", business, false, false,
+    ) as? IntakeResult.Created ?: return QueueResult.QueueCapReached
+    check(requests.enqueueConfirmMail(created.requestId)) { "no confirm mail" }
+    // The visitor received the confirm mail.
+    val confirmMail = outbox.mailsOfRequest(created.requestId).single { it.kind == "confirm" }.id
+    check(outbox.claim(confirmMail) && outbox.markSent(confirmMail)) { "confirm mail not sent" }
+    return when (requests.confirmAndComplete(created.token).result) {
+      ConfirmResult.Confirmed, ConfirmResult.AlreadyConfirmed -> QueueResult.Queued
+      ConfirmResult.CapReached -> QueueResult.QueueCapReached
+      else -> QueueResult.AlreadyContacted
+    }
+  }
 
   /** A recipient whose restaurant mail is `queued`. */
   suspend fun queued(address: String, language: String = "de", business: Business? = null): Recipient {
-    check(submit(address, language, business = business) == SubmitResult.Queued) { "not queued" }
+    check(enqueue(address, language, business = business) == QueueResult.Queued) { "not queued" }
     return recipient(address)
   }
 
@@ -47,7 +70,7 @@ class Seed(private val repo: RecipientRepository, private val outbox: OutboxRepo
   suspend fun failed(address: String, kind: TerminalFailure, language: String = "de", business: Business? = null): Recipient =
     queued(address, language, business).also { fail(address, kind) }
 
-  /** Claims and sends the queued restaurant mail of [address] (queued by the test, e.g. through `/confirm`). */
+  /** Claims and sends the queued restaurant mail of [address] (queued by the test, e.g. through `/request`). */
   suspend fun send(address: String) {
     val id = mail(address).id
     check(outbox.claim(id) && outbox.markSent(id)) { "not sent" }
@@ -65,12 +88,24 @@ class Seed(private val repo: RecipientRepository, private val outbox: OutboxRepo
 
   /** The single restaurant mail of [address]. */
   suspend fun mail(address: String): Outbox = outbox.restaurantMails(recipient(address).id).single()
+
+  private companion object {
+    val visitors = AtomicInteger()
+  }
 }
 
 /**
+ * A [RequestRepository] for tests with the fixed test keys: [dailyQueueCap] confirmed requests a day,
+ * admin approvals [adminQueueReserve] fewer.
+ */
+fun testRequests(db: Database, clock: Clock, dailyQueueCap: Int = 1000, adminQueueReserve: Int = 0): RequestRepository =
+  RequestRepository(
+    db, clock, VisitorCrypto(Secret(TEST_VISITOR_DATA_KEY), Secret(TEST_VISITOR_HASH_KEY)), dailyQueueCap, adminQueueReserve,
+  )
+
+/**
  * Another confirmed `visitor` request for the existing restaurant at [address] and its restaurant
- * mail, as a further visitor's confirm adds once the visitor intake exists (it then replaces this
- * raw insert). Returns the new mail's id, or null when none was enqueued (a stopped restaurant).
+ * mail, as a further visitor's confirm adds (a raw insert, without the intake's visitor fields). Returns the new mail's id, or null when none was enqueued (a stopped restaurant).
  */
 suspend fun anotherRequest(db: Database, clock: Clock, address: String): Long? {
   val recipient = checkNotNull(db.queries.findByAddress(address).executeAsOneOrNull()) { "no recipient" }
@@ -114,7 +149,7 @@ suspend fun RequestRepository.intake(
   return created.token
 }
 
-/** Confirms [token] and runs the follow-ups, as `POST /request/confirm/{token}` will; returns the outcome. */
+/** Confirms [token] and runs the follow-ups, as `POST /request/confirm/{token}` does; returns the outcome. */
 suspend fun RequestRepository.confirmAndComplete(token: String): Confirmation {
   val confirmation = confirm(token)
   confirmation.requestId?.let { completeConfirmed(it) }

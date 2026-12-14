@@ -40,22 +40,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS recipient_pixel_token ON recipient(pixel_token
 
 CREATE INDEX IF NOT EXISTS recipient_status_sent_at ON recipient(status, sent_at);
 
--- Atomic dedupe + daily queue cap: the count subquery and the insert are one write statement.
--- Returns the new id, or no row on conflict or when the cap is reached. The business columns ride on
--- the same insert; a conflict leaves the existing row as it is (the first visitor confirm names a
--- nameless recipient: RequestRepository.upsertRecipient, Request.sq). The
--- send columns get the frozen filler; the mail itself is the outbox row of the recipient's request.
-insertIfAllowed:
-INSERT INTO recipient (
-  address, language, upload_token, pixel_token, status, failure_kind, attempts, next_attempt_at, created_at, updated_at,
-  osm_ref, business_name, business_city, business_website
-)
-SELECT :address, :language, :token, :pixelToken, 'failed', 'internal', 0, :now, :now, :now,
-  :osmRef, :businessName, :businessCity, :businessWebsite
-WHERE (SELECT count(*) FROM recipient WHERE created_at >= :dayStart) < :queueCap
-ON CONFLICT(address) DO NOTHING
-RETURNING id;
-
 -- Migration B3 (Database.ensureSchema, after the outbox backfill): a backfilled queued or sending row
 -- becomes failed/internal, so a pre-v4 binary on a v4 file never mails it again.
 freezeBackfilled:
@@ -76,6 +60,14 @@ SELECT count(*) FROM recipient WHERE opened_at IS NOT NULL;
 
 countCreatedSince:
 SELECT count(*) FROM recipient WHERE created_at >= ?;
+
+-- Whether the restaurant at :address is in the public catalogue (the listCatalogue predicates): the
+-- intake then does not offer the "notify me once listed" consent.
+isListed:
+SELECT EXISTS (
+  SELECT 1 FROM recipient r JOIN submission s ON s.recipient_id = r.id
+  WHERE r.address = :address AND s.status = 'approved' AND r.business_name IS NOT NULL AND r.delisted_at IS NULL
+);
 
 healthCheck:
 SELECT count(*) FROM recipient;
@@ -127,7 +119,10 @@ WHERE s.status = 'approved' AND r.business_name IS NOT NULL AND r.delisted_at IS
 -- Public non-responder list: named, not delisted, first visitor-requested restaurant mail (see
 -- landingCounts) sent at or before the cutoff, no submission of any status. Business fields only, no dates.
 listNoReaction:
-SELECT r.business_name, r.business_city, r.business_website
+SELECT r.business_name, r.business_city, r.business_website,
+  (SELECT count(*) FROM request q
+    WHERE q.recipient_id = r.id AND q.confirmed_at IS NOT NULL
+      AND (q.origin = 'visitor' OR (q.origin = 'legacy' AND q.business_name IS NOT NULL))) AS requests
 FROM recipient r
 WHERE r.business_name IS NOT NULL AND r.delisted_at IS NULL
   AND (SELECT min(o.sent_at) FROM outbox o JOIN request q ON q.id = o.request_id
@@ -151,7 +146,10 @@ WHERE r.business_name IS NOT NULL AND r.delisted_at IS NULL
 listListable:
 SELECT r.id, r.business_name, r.business_city,
   (SELECT o.status FROM outbox o WHERE o.recipient_id = r.id AND o.kind = 'restaurant' ORDER BY o.id DESC LIMIT 1) AS status,
-  r.address
+  r.address,
+  (SELECT count(*) FROM request q
+    WHERE q.recipient_id = r.id AND q.confirmed_at IS NOT NULL
+      AND (q.origin = 'visitor' OR (q.origin = 'legacy' AND q.business_name IS NOT NULL))) AS requests
 FROM recipient r
 WHERE r.business_name IS NOT NULL AND r.delisted_at IS NULL
   AND (:q IS NULL OR r.business_name LIKE '%' || :q || '%' ESCAPE '\')

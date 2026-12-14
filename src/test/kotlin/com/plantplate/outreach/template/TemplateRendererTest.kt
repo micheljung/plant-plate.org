@@ -17,6 +17,9 @@ class TemplateRendererTest {
     Placeholder.UPLOAD_URL to "https://plant-plate.test/upload/abc123",
     Placeholder.SENDER_NAME to "Anna <Muster> & Co",
     Placeholder.INITIATIVE_NAME to "Plant Plate",
+    Placeholder.REQUEST_COUNT to "3 Anfragen",
+    Placeholder.REPLY_NOTE to "R",
+    Placeholder.DAILY_LIMIT to " (L)",
   )
 
   @Test
@@ -75,6 +78,26 @@ class TemplateRendererTest {
     assertTrue(mail.html.indexOf("<img") > mail.html.lastIndexOf("</p>"), "pixel after the last paragraph")
     assertFalse("/o/" in mail.text)
     assertEquals(TemplateRenderer.render(GermanTemplate, values).text, mail.text)
+  }
+
+  @Test
+  fun theRestaurantPhrasesReadCorrectlyWithAndWithoutTheDailyLimit() {
+    for ((template, cap, expected) in listOf(
+      Triple(GermanTemplate, 10, "erhalten Sie eine solche Nachricht (höchstens 10 pro Tag), bis Sie"),
+      Triple(GermanTemplate, 0, "erhalten Sie eine solche Nachricht, bis Sie"),
+      Triple(EnglishTemplate, 10, "for every further request (at most 10 a day) until you"),
+      Triple(EnglishTemplate, 0, "for every further request until you"),
+    )) {
+      val phrases = values + mapOf(
+        Placeholder.REQUEST_COUNT to RestaurantPhrases.requestCount(template.language, 2),
+        Placeholder.DAILY_LIMIT to RestaurantPhrases.dailyLimit(template.language, cap),
+        Placeholder.REPLY_NOTE to RestaurantPhrases.replyNote(template.language, toGuest = false),
+      )
+      val text = TemplateRenderer.render(template, phrases).text.replace("\n", " ")
+      assertTrue(expected in text, "${template.language} cap $cap: $text")
+      assertTrue(RestaurantPhrases.requestCount(template.language, 2) in text)
+      assertTrue(RestaurantPhrases.replyNote(template.language, toGuest = false) in text)
+    }
   }
 
   @Test

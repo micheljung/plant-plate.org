@@ -1,5 +1,6 @@
 package com.plantplate.outreach
 
+import com.plantplate.support.testRequests
 import com.plantplate.db.Database
 import com.plantplate.discovery.Country
 import com.plantplate.discovery.DiscoveryRepository
@@ -47,7 +48,7 @@ class ShutdownTest {
   private fun <T> withSeed(block: suspend (Seed) -> T): T = runBlocking {
     val db = Database.open(path)
     try {
-      block(Seed(RecipientRepository(db, clock, 100), OutboxRepository(db, clock, Duration.ofSeconds(60), 10)))
+      block(Seed(RecipientRepository(db, clock), OutboxRepository(db, clock, Duration.ofSeconds(60), 10), testRequests(db, clock, 100)))
     } finally {
       db.close()
     }

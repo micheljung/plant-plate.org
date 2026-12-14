@@ -15,6 +15,9 @@ class TemplateCopyTest {
     Placeholder.UPLOAD_URL to "https://u.test/t",
     Placeholder.SENDER_NAME to "S",
     Placeholder.INITIATIVE_NAME to "I",
+    Placeholder.REQUEST_COUNT to "3 Anfragen",
+    Placeholder.REPLY_NOTE to "R",
+    Placeholder.DAILY_LIMIT to " (L)",
   )
 
   @Test

@@ -1,7 +1,7 @@
 package com.plantplate.discovery
 
 /**
- * The mail language detected for a found place: used as is when present (a pick is queued at once);
+ * The mail language detected for a found place: used as is when present (the request form carries it);
  * without one the visitor is asked.
  */
 object MailLanguage {

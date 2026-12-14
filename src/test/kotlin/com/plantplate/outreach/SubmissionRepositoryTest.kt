@@ -1,5 +1,6 @@
 package com.plantplate.outreach
 
+import com.plantplate.support.testRequests
 import com.plantplate.db.Database
 import com.plantplate.support.MutableClock
 import com.plantplate.support.Seed
@@ -22,9 +23,9 @@ class SubmissionRepositoryTest {
   private val path = dir.resolve("test.db").path
   private val clock = MutableClock(Instant.parse("2026-12-08T10:00:00Z"))
   private val db = Database.open(path)
-  private val repo = RecipientRepository(db, clock, 100)
+  private val repo = RecipientRepository(db, clock)
   private val outbox = OutboxRepository(db, clock, Duration.ofSeconds(60), 10)
-  private val seed = Seed(repo, outbox)
+  private val seed = Seed(repo, outbox, testRequests(db, clock))
   private val submissions = SubmissionRepository(db, clock)
 
   @AfterTest

@@ -49,6 +49,8 @@ class OutboxRow(
   val confirmTokenEnc: String? = null,
   /** The restaurant's name, for a notify mail. */
   val businessName: String? = null,
+  /** The restaurant's public request count (confirmed visitor requests), for a restaurant mail. */
+  val requestCount: Long = 0,
 ) {
   override fun toString(): String = "OutboxRow(id=$id, kind=${kind.dbValue}, status=$status)"
 }
@@ -90,6 +92,7 @@ class OutboxRepository(
         replyConsent = it.reply_consent == 1L,
         visitorHash = it.visitor_hash,
         emailEnc = it.email_enc,
+        requestCount = it.request_count,
       )
     }
   }
@@ -160,6 +163,21 @@ class OutboxRepository(
   /** Every mail of the request [requestId] (confirm, restaurant, notify), oldest first. */
   suspend fun mailsOfRequest(requestId: Long): List<Outbox> =
     db.io { queries.listMailsOfRequest(requestId).executeAsList() }
+
+  /** Queued mails of [kind]; the dashboard and the `outbox.queued{mail}` gauge. */
+  suspend fun countQueued(kind: MailKind): Long = db.io { queuedNow(kind) }
+
+  /** Age in seconds of the oldest queued mail of [kind], 0 when none; `outbox.oldest_queued_seconds{mail}`. */
+  suspend fun oldestQueuedSeconds(kind: MailKind): Long = db.io { oldestQueuedSecondsNow(kind) }
+
+  /** [countQueued] on the calling thread, for a gauge read at scrape time. */
+  fun queuedNow(kind: MailKind): Long = queries.countQueued(kind.dbValue).executeAsOne()
+
+  /** [oldestQueuedSeconds] on the calling thread, for a gauge read at scrape time. */
+  fun oldestQueuedSecondsNow(kind: MailKind): Long {
+    val oldest = queries.oldestQueuedCreatedAt(kind.dbValue).executeAsOne().oldest ?: return 0
+    return ((clock.millis() - oldest) / 1000).coerceAtLeast(0)
+  }
 
   /** The restaurant mails of [recipientId], oldest first. */
   suspend fun restaurantMails(recipientId: Long): List<Outbox> =

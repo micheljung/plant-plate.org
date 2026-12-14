@@ -1,5 +1,6 @@
 package com.plantplate.outreach
 
+import com.plantplate.support.testRequests
 import app.cash.sqldelight.db.QueryResult
 import com.plantplate.config.Secret
 import com.plantplate.db.Database
@@ -44,7 +45,7 @@ class MaintenanceTest {
 
   private fun outbox(db: Database) = OutboxRepository(db, clock, Duration.ofSeconds(60), 10)
 
-  private fun seed(db: Database) = Seed(RecipientRepository(db, clock, 100), outbox(db))
+  private fun seed(db: Database) = Seed(RecipientRepository(db, clock), outbox(db), testRequests(db, clock, 100))
 
   private fun requests(db: Database) =
     RequestRepository(db, clock, VisitorCrypto(Secret(TEST_VISITOR_DATA_KEY), Secret(TEST_VISITOR_HASH_KEY)))
@@ -56,13 +57,16 @@ class MaintenanceTest {
 
   private fun rows(action: String): Double = registry.find("maintenance.rows").tag("action", action).counter()?.count() ?: 0.0
 
-  /** `submit` stopped after its request insert: a recipient and its request, no restaurant mail. */
+  /**
+   * An admin approval stopped before its restaurant mail (the 4th driver call: insert, upsert, link,
+   * enqueue): a recipient and its linked request, no restaurant mail.
+   */
   private fun requestWithoutMail(address: String) = runBlocking {
-    val failing = FailingDriver(Database.open(path).driver, failAt = 3)
+    val failing = FailingDriver(Database.open(path).driver, failAt = 4)
     val db = Database(failing)
     try {
       failing.arm()
-      assertFailsWith<SQLException> { seed(db).submit(address, "de") }
+      assertFailsWith<SQLException> { seed(db).enqueue(address, "de") }
     } finally {
       db.close()
     }
@@ -103,7 +107,8 @@ class MaintenanceTest {
     val row = seed.sent("info@a.ch", business = Business("node/1", "A", null, null))
     clock.advance(Duration.ofMinutes(1))
     anotherRequest(db, clock, "info@a.ch")
-    assertTrue(SubmissionRepository(db, clock).submit(row.upload_token, null, null))
+    val submissions = SubmissionRepository(db, clock)
+    assertTrue(submissions.submit(row.upload_token, null, null))
 
     maintenance(db).runOnce(startup = true)
     assertEquals(listOf("sent", "skipped"), outbox(db).restaurantMails(row.id).map { it.status })
@@ -120,12 +125,12 @@ class MaintenanceTest {
     val requests = requests(db)
     val token = assertNotNull(requests.intake("v@mailbox.ch", "info@a.ch"))
     assertEquals(ConfirmResult.Confirmed, requests.confirm(token).result)
-    assertNull(RecipientRepository(db, clock, 100).findByAddress("info@a.ch"))
+    assertNull(RecipientRepository(db, clock).findByAddress("info@a.ch"))
     clock.advance(Duration.ofDays(10))
 
     // The unlinked case is unbounded: even a periodic run repairs it.
     maintenance(db).runOnce(startup = false)
-    val recipient = assertNotNull(RecipientRepository(db, clock, 100).findByAddress("info@a.ch"))
+    val recipient = assertNotNull(RecipientRepository(db, clock).findByAddress("info@a.ch"))
     assertEquals(listOf("queued"), outbox(db).restaurantMails(recipient.id).map { it.status })
     assertEquals(1, requests.countRequests(recipient.id))
     maintenance(db).runOnce(startup = true)
@@ -150,7 +155,7 @@ class MaintenanceTest {
     requests.enqueueRestaurantMail(requestId)
     maintenance(db).runOnce(startup = true)
 
-    val recipient = assertNotNull(RecipientRepository(db, clock, 100).findByAddress("info@a.ch"))
+    val recipient = assertNotNull(RecipientRepository(db, clock).findByAddress("info@a.ch"))
     assertEquals(1, outbox(db).restaurantMails(recipient.id).size)
     assertEquals(1, requests.countRequests(recipient.id))
     assertEquals(2L, count(db, "SELECT count(*) FROM request WHERE confirmed_at IS NOT NULL"))

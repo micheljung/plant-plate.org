@@ -8,11 +8,12 @@ import com.plantplate.db.Database
 import com.plantplate.discovery.DiscoveryException
 import com.plantplate.discovery.OsmPlace
 import com.plantplate.discovery.OsmRef
+import com.plantplate.outreach.Business
 import com.plantplate.module
-import com.plantplate.support.ALREADY_CONTACTED_TEXT
-import com.plantplate.support.QUEUED_TEXT
+import com.plantplate.support.CHECK_INBOX_TEXT
+import com.plantplate.support.PAUSED_TEXT
 import com.plantplate.support.TestModule
-import com.plantplate.support.confirm
+import com.plantplate.support.request
 import com.plantplate.support.install
 import com.plantplate.support.lookup
 import com.plantplate.support.lookupIdIn
@@ -30,7 +31,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Step 3 of the pick-to-submit flow: `POST /lookup` and `POST /confirm` (and the 429 / DB `StatusPages`
+ * Step 3 of the pick-to-request flow: `POST /lookup` and `POST /request` (and the 429 / DB `StatusPages`
  * handlers) answer an HTML fragment for `X-VG-Fragment: 1`, the full page otherwise.
  */
 class PickFragmentTest {
@@ -97,37 +98,49 @@ class PickFragmentTest {
   // --- POST /lookup ---
 
   @Test
-  fun aFoundPickWithoutALanguageSignalIsTheLanguageQuestionFragment() = testApplication {
+  fun aFoundPickWithoutALanguageSignalIsTheRequestFormFragmentWithTheLanguageQuestion() = testApplication {
     val t = module()
     install(t)
     val body = assertFragment(pick())
     assertTrue("Which language should we write in?" in body, body)
     assertFalse("Is this the right place?" in body || "<select" in body, body)
     assertTrue("Hiltl" in body && "Sihlstrasse 28, Zürich" in body && "hiltl.ch" in body, body)
-    assertEquals(1, Regex("""action="/confirm"""").findAll(body).count(), body)
+    assertTrue("No requests yet – be the first." in body, body)
+    assertTrue(body.indexOf("No requests yet") < body.indexOf("name=\"email\""), "the count before the form")
+    assertEquals(1, Regex("""action="/request"""").findAll(body).count(), body)
     // One submit button per language, endonyms, the UI language (default en) first.
     val buttons = Regex("""<button name="language" type="submit" class="btn btn-primary btn-lg flex-fill" value="(de|en)" lang="\1">\s*(\S+)\s*</button>""")
       .findAll(body).map { it.groupValues[1] to it.groupValues[2] }.toList()
     assertEquals(listOf("en" to "English", "de" to "Deutsch"), buttons, body)
     assertNotNull(lookupIdIn(body))
-    assertTrue(Regex("""<input[^>]*name="match"[^>]*value="0"""").containsMatchIn(body), body)
     assertTrue(Regex("""<input[^>]*name="website"""").containsMatchIn(body), "the honeypot")
     assertRetry(body)
-    assertEquals(0, t.rowCount())
+    assertEquals(0L, t.requestCount())
   }
 
   @Test
-  fun aGermanPostcodeQueuesAtOnceInGermanWhileTheUiLanguageIsEnglish() = testApplication {
+  fun withTheIntakeOffThePickFragmentShowsTheCountAndPausedButNoForm() = testApplication {
+    val t = module("VISITOR_MAIL_ENABLED" to "false")
+    install(t)
+    t.seed.sent("zq7tag@hiltl.ch", business = Business("node/1", "Hiltl", null, null))
+    val body = assertFragment(pick())
+    assertTrue("1 person has asked." in body && PAUSED_TEXT in body, body)
+    assertFalse("<form" in body || "name=\"email\"" in body, body)
+    assertRetry(body)
+  }
+
+  @Test
+  fun aGermanPostcodeCarriesGermanInTheFormWhileTheUiLanguageIsEnglish() = testApplication {
     val t = module()
     val n2 = OsmRef.parse("N2")!!
     t.placeSource.byId[n2] = OsmPlace("node/2", "Cafe Berlin", null, "zq7tag@cafe-berlin.de", place = "Berlin", postcode = "10115")
     install(t)
     val body = assertFragment(pick(osm = "N2", headers = fragment + ("Sec-Fetch-Site" to "same-origin")))
-    assertTrue(QUEUED_TEXT in body, body)
-    assertNull(lookupIdIn(body), body)
+    assertTrue("name=\"language\" value=\"de\"" in body && "Send the confirmation link" in body, body)
+    assertFalse("Which language should we write in?" in body, body)
+    assertNotNull(lookupIdIn(body), body)
     assertRetry(body)
-    val row = assertNotNull(t.repo.findByAddress("zq7tag@cafe-berlin.de"))
-    assertEquals("queued" to "de", t.seed.mail("zq7tag@cafe-berlin.de").status to row.language)
+    assertEquals(0L, t.requestCount())
   }
 
   @Test
@@ -136,7 +149,7 @@ class PickFragmentTest {
     val response = pick(path = "/lookup?lang=de")
     val body = assertFragment(response)
     assertTrue("In welcher Sprache sollen wir schreiben?" in body && "Neue Suche" in body, body)
-    assertTrue("action=\"/confirm?lang=de\"" in body, body)
+    assertTrue("action=\"/request?lang=de\"" in body, body)
     assertTrue(body.indexOf("value=\"de\" lang=\"de\"") in 0 until body.indexOf("value=\"en\" lang=\"en\""), body)
     // ?lang chosen: Accept-Language was not consulted.
     assertEquals(listOf("X-VG-Fragment"), vary(response))
@@ -178,16 +191,6 @@ class PickFragmentTest {
     val body = assertFragment(pick(osm = "N1<b>"), HttpStatusCode.BadRequest)
     assertTrue("Please pick a suggestion" in body, body)
     assertRetry(body)
-    assertEquals(0, t.placeSource.findByIdCalls.get())
-  }
-
-  @Test
-  fun aFullQueueIsA503Fragment() = testApplication {
-    val t = module("DAILY_QUEUE_CAP" to "1")
-    install(t)
-    t.seed.queued("other@elsewhere.ch")
-    val body = assertFragment(pick(), HttpStatusCode.ServiceUnavailable)
-    assertTrue("Daily limit reached" in body, body)
     assertEquals(0, t.placeSource.findByIdCalls.get())
   }
 
@@ -263,93 +266,102 @@ class PickFragmentTest {
     assertTrue("Accept-Language" in vary(response) && "X-VG-Fragment" in vary(response), vary(response).toString())
   }
 
-  // --- POST /confirm ---
+  // --- POST /request ---
 
   private suspend fun ApplicationTestBuilder.pickedId(): String = assertNotNull(lookupIdIn(assertFragment(pick())))
 
   @Test
-  fun confirmQueuedIsAFragmentAndStoresThePostedLanguage() = testApplication {
+  fun aRequestIsTheCheckInboxFragmentAndStoresThePostedLanguage() = testApplication {
     val t = module()
     install(t)
-    val body = assertFragment(confirm(pickedId(), language = "de", headers = fragment))
-    assertTrue(QUEUED_TEXT in body, body)
+    val body = assertFragment(request(pickedId(), language = "de", headers = fragment))
+    assertTrue(CHECK_INBOX_TEXT in body, body)
     assertRetry(body)
-    val row = assertNotNull(t.repo.findByAddress("zq7tag@hiltl.ch"))
-    assertEquals("queued" to "de", t.seed.mail("zq7tag@hiltl.ch").status to row.language)
+    assertEquals(1L, t.requestCount())
+    assertEquals(0L, t.rowCount(), "no recipient before the confirm")
   }
 
   @Test
-  fun confirmAlreadyContactedIsAFragment() = testApplication {
+  fun aRepeatedRequestOfTheSameVisitorIsTheSameFragment() = testApplication {
     val t = module()
     install(t)
-    t.seed.queued("zq7tag@hiltl.ch")
-    val body = assertFragment(confirm(pickedId(), headers = fragment))
-    assertTrue(ALREADY_CONTACTED_TEXT in body, body)
-    assertEquals(1, t.rowCount())
+    val first = assertFragment(request(pickedId(), email = "zq7same@mailbox.ch", headers = fragment))
+    val second = assertFragment(request(pickedId(), email = "zq7same@mailbox.ch", headers = fragment))
+    assertEquals(first, second)
   }
 
   @Test
-  fun confirmQueueFullIsA503Fragment() = testApplication {
-    val t = module("DAILY_QUEUE_CAP" to "1")
+  fun requestQueueFullIsA503Fragment() = testApplication {
+    val t = module("VISITOR_MAIL_DAILY_CAP" to "1")
     install(t)
-    val id = pickedId()
-    t.seed.queued("other@elsewhere.ch")
-    val body = assertFragment(confirm(id, headers = fragment), HttpStatusCode.ServiceUnavailable)
+    request(pickedId(), headers = fragment)
+    val body = assertFragment(request(pickedId(), headers = fragment), HttpStatusCode.ServiceUnavailable)
     assertTrue("Daily limit reached" in body, body)
   }
 
   @Test
-  fun confirmExpiredIsA400Fragment() = testApplication {
-    val t = module()
+  fun requestWithTheIntakeOffIsA503PausedFragment() = testApplication {
+    val t = module("VISITOR_MAIL_ENABLED" to "false")
     install(t)
-    val body = assertFragment(confirm("nope", headers = fragment), HttpStatusCode.BadRequest)
-    assertTrue("Search expired" in body, body)
-    assertRetry(body)
-    assertEquals(0, t.rowCount())
+    val body = assertFragment(request("A".repeat(22), headers = fragment), HttpStatusCode.ServiceUnavailable)
+    assertTrue("Requests paused" in body, body)
+    assertEquals(0L, t.requestCount())
   }
 
   @Test
-  fun confirmWithAnInvalidLanguageIsA400FragmentAndDoesNotSpendTheLookup() = testApplication {
+  fun requestExpiredIsA400Fragment() = testApplication {
+    val t = module()
+    install(t)
+    val body = assertFragment(request("nope", headers = fragment), HttpStatusCode.BadRequest)
+    assertTrue("Search expired" in body, body)
+    assertRetry(body)
+    assertEquals(0L, t.requestCount())
+  }
+
+  @Test
+  fun requestWithAnInvalidLanguageOrAddressIsA400FragmentAndDoesNotSpendTheLookup() = testApplication {
     val t = module()
     install(t)
     val id = pickedId()
     for (language in listOf("fr", null)) {
-      val body = assertFragment(confirm(id, language = language, headers = fragment), HttpStatusCode.BadRequest)
+      val body = assertFragment(request(id, language = language, headers = fragment), HttpStatusCode.BadRequest)
       assertTrue("Language missing" in body, body)
     }
-    assertEquals(0, t.rowCount())
-    assertTrue(QUEUED_TEXT in assertFragment(confirm(id, language = "en", headers = fragment)))
+    val body = assertFragment(request(id, email = "not-an-address", headers = fragment), HttpStatusCode.BadRequest)
+    assertTrue("Check the e-mail address" in body && "not-an-address" !in body, body)
+    assertEquals(0L, t.requestCount())
+    assertTrue(CHECK_INBOX_TEXT in assertFragment(request(id, language = "en", headers = fragment)))
     assertEquals(1, t.placeSource.findByIdCalls.get())
   }
 
   @Test
-  fun confirmHoneypotIsTheQueuedFragmentAndQueuesNothing() = testApplication {
+  fun requestHoneypotIsTheCheckInboxFragmentAndStoresNothing() = testApplication {
     val t = module()
     install(t)
-    val body = assertFragment(confirm(pickedId(), website = "bot", headers = fragment))
-    assertTrue(QUEUED_TEXT in body, body)
-    assertEquals(0, t.rowCount())
+    val body = assertFragment(request(pickedId(), website = "bot", headers = fragment))
+    assertTrue(CHECK_INBOX_TEXT in body, body)
+    assertEquals(0L, t.requestCount())
   }
 
   @Test
-  fun confirmFromAForeignOriginOrCrossSiteIsA403FragmentAndDoesNotSpendTheLookup() = testApplication {
+  fun requestFromAForeignOriginOrCrossSiteIsA403FragmentAndDoesNotSpendTheLookup() = testApplication {
     val t = module()
     install(t)
     val id = pickedId()
     for (extra in listOf(HttpHeaders.Origin to "https://evil.example", "Sec-Fetch-Site" to "cross-site")) {
-      val body = assertFragment(confirm(id, headers = fragment + extra), HttpStatusCode.Forbidden)
+      val body = assertFragment(request(id, headers = fragment + extra), HttpStatusCode.Forbidden)
       assertTrue("Not allowed" in body, extra.first)
     }
-    assertEquals(0, t.rowCount())
-    assertTrue(QUEUED_TEXT in assertFragment(confirm(id, headers = fragment)))
+    assertEquals(0L, t.requestCount())
+    assertTrue(CHECK_INBOX_TEXT in assertFragment(request(id, headers = fragment)))
   }
 
   @Test
-  fun confirmWithoutTheHeaderIsTheFullPageVaryingOnIt() = testApplication {
+  fun requestWithoutTheHeaderIsTheFullPageVaryingOnIt() = testApplication {
     val t = module()
     install(t)
-    val response = confirm(assertNotNull(lookupIdIn(pick(headers = emptyMap()).bodyAsText())))
-    assertTrue(QUEUED_TEXT in assertFullPage(response))
+    val response = request(assertNotNull(lookupIdIn(pick(headers = emptyMap()).bodyAsText())))
+    assertTrue(CHECK_INBOX_TEXT in assertFullPage(response))
     assertTrue("Accept-Language" in vary(response), vary(response).toString())
   }
 
@@ -359,8 +371,8 @@ class PickFragmentTest {
   fun tooManyRequestsIsANoStoreFragmentWithTheHeaderAndTheFullPageWithout() = testApplication {
     install(module(limits = arrayOf("RATE_LIMIT_PER_HOUR" to "1", "LOOKUP_RATE_LIMIT_PER_HOUR" to "1", "LOOKUP_NET_RATE_LIMIT_PER_HOUR" to "100")))
     assertEquals(HttpStatusCode.OK, pick(website = "bot").status)
-    assertEquals(HttpStatusCode.OK, confirm("x", website = "bot").status)
-    for (response in listOf(pick(), confirm("x", website = "bot", headers = fragment))) {
+    assertEquals(HttpStatusCode.OK, request("x", website = "bot").status)
+    for (response in listOf(pick(), request("x", website = "bot", headers = fragment))) {
       val body = assertFragment(response, HttpStatusCode.TooManyRequests)
       assertTrue("Too many requests" in body, body)
       assertRetry(body)
@@ -430,7 +442,7 @@ class PickFragmentTest {
   }
 
   @Test
-  fun hostilePlaceDataAppearsOnlyEscapedInTheFragmentAndTheLanguagePage() = testApplication {
+  fun hostilePlaceDataAppearsOnlyEscapedInTheFragmentAndTheRequestPage() = testApplication {
     val t = module()
     install(t)
     val place = OsmPlace(
@@ -449,7 +461,7 @@ class PickFragmentTest {
 
   @Test
   fun theFragmentBuildersUseNoUnsafeBlock() {
-    for (path in listOf("Fragment.kt", "Lookup.kt", "Templating.kt")) {
+    for (path in listOf("Fragment.kt", "Lookup.kt", "RequestConfirm.kt", "Templating.kt")) {
       val source = File("src/main/kotlin/com/plantplate/plugins/$path").readText()
       assertFalse(Regex("""\bunsafe\s*\{""").containsMatchIn(source), path)
     }

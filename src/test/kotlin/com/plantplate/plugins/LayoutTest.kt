@@ -8,7 +8,8 @@ import com.plantplate.support.csrfOf
 import com.plantplate.support.getWith
 import com.plantplate.support.install
 import com.plantplate.support.postWith
-import com.plantplate.support.confirm
+import com.plantplate.support.confirmRequest
+import com.plantplate.support.request
 import com.plantplate.support.lookup
 import com.plantplate.support.pickForLanguage
 import io.ktor.client.request.*
@@ -133,20 +134,32 @@ class LayoutTest {
       check("lookup-forbidden", lookup(osm = "N1", headers = mapOf("Origin" to "https://evil.ch")), HttpStatusCode.Forbidden, Nav.Public)
       check("lookup-not-found", lookup(osm = "N9"), HttpStatusCode.OK, Nav.Public)
       val firstId = pickForLanguage("N1")
-      check("lookup-language", lookup(osm = "N1"), HttpStatusCode.OK, Nav.Public)
+      check("lookup-request-form", lookup(osm = "N1"), HttpStatusCode.OK, Nav.Public)
       val second = pickForLanguage("N1")
       val third = pickForLanguage("N2")
-      check("confirm-expired", confirm("nope"), HttpStatusCode.BadRequest, Nav.Public)
-      check("confirm-forbidden", confirm(firstId, headers = mapOf("Origin" to "https://evil.ch")), HttpStatusCode.Forbidden, Nav.Public)
-      check("queued", confirm(firstId), HttpStatusCode.OK, Nav.Public)
-      check("already-contacted", confirm(second), HttpStatusCode.OK, Nav.Public)
-      confirm(third)
-      check("lookup-queue-full", lookup(osm = "N1"), HttpStatusCode.ServiceUnavailable, Nav.Public)
+      check("request-expired", request("nope"), HttpStatusCode.BadRequest, Nav.Public)
+      check("request-forbidden", request(firstId, headers = mapOf("Origin" to "https://evil.ch")), HttpStatusCode.Forbidden, Nav.Public)
+      check("request-check-inbox", request(firstId), HttpStatusCode.OK, Nav.Public)
+      val firstToken = assertNotNull(t.lastConfirmToken())
+      check("confirm-page", client.get("/request/confirm/$firstToken"), HttpStatusCode.OK, Nav.Public)
+      check("confirm-invalid", client.get("/request/confirm/" + "A".repeat(22)), HttpStatusCode.NotFound, Nav.Public)
+      check("confirm-forbidden", confirmRequest(firstToken, headers = mapOf("Origin" to "https://evil.ch")), HttpStatusCode.Forbidden, Nav.Public)
+      check("confirmed", confirmRequest(firstToken), HttpStatusCode.OK, Nav.Public)
+      check("confirmed-again", confirmRequest(firstToken), HttpStatusCode.OK, Nav.Public)
+      request(second)
+      confirmRequest(assertNotNull(t.lastConfirmToken()))
+      request(third)
+      val thirdToken = assertNotNull(t.lastConfirmToken())
+      check("confirm-queue-full", confirmRequest(thirdToken), HttpStatusCode.ServiceUnavailable, Nav.Public)
+      // The next UTC day has room again; the link is still valid.
+      t.clock.now = java.time.Instant.parse("2026-12-09T00:00:01Z")
+      assertEquals(HttpStatusCode.OK, confirmRequest(thirdToken).status)
       t.placeSource.lockHeld = true
       check("lookup-unavailable", lookup(osm = "N1"), HttpStatusCode.ServiceUnavailable, Nav.Public)
       // The upload pages (the first confirmed row, mailed): form, invalid form, thanks, neutral, forbidden.
       val row = assertNotNull(t.repo.findByAddress("a@restaurant.ch"))
-      t.seed.send("a@restaurant.ch")
+      val firstMail = t.outbox.restaurantMails(row.id).first().id
+      assertTrue(t.outbox.claim(firstMail) && t.outbox.markSent(firstMail))
       val upload = "/upload/${row.upload_token}"
       suspend fun uploadPost(vararg fields: Pair<String, String>, origin: String? = null) = client.submitForm(
         upload,
@@ -176,8 +189,8 @@ class LayoutTest {
     val t = module("RATE_LIMIT_PER_HOUR" to "1")
     testApplication {
       install(t)
-      confirm("nope", website = "bot")
-      check("too-many-requests", confirm("nope", website = "bot"), HttpStatusCode.TooManyRequests, Nav.Public)
+      request("nope", website = "bot")
+      check("too-many-requests", request("nope", website = "bot"), HttpStatusCode.TooManyRequests, Nav.Public)
     }
   }
 

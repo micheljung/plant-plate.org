@@ -33,6 +33,9 @@ class TemplateParityTest {
     Placeholder.UPLOAD_URL to "https://u.test/t",
     Placeholder.SENDER_NAME to "S",
     Placeholder.INITIATIVE_NAME to "I",
+    Placeholder.REQUEST_COUNT to "3 Anfragen",
+    Placeholder.REPLY_NOTE to "R",
+    Placeholder.DAILY_LIMIT to " (L)",
   )
 
   /** Every German/English pair: the restaurant, confirm and notify mails. */
@@ -85,7 +88,10 @@ class TemplateParityTest {
     for (t in listOf(GermanTemplate, EnglishTemplate)) {
       assertFalse("{{Restaurantname}}" in tokens(t), t.language)
       assertEquals(
-        setOf("{{Website-URL}}", "{{Verzeichnis-URL}}", "{{Upload-URL}}", "{{Absendername}}", "{{Initiativenname}}"),
+        setOf(
+          "{{Website-URL}}", "{{Verzeichnis-URL}}", "{{Upload-URL}}", "{{Absendername}}", "{{Initiativenname}}",
+          "{{Anfragen}}", "{{Antwort-Hinweis}}", "{{Tageslimit}}",
+        ),
         tokens(t),
       )
     }
@@ -93,16 +99,33 @@ class TemplateParityTest {
 
   @Test
   fun bothStateTheSamePromises() {
-    val de = plain(GermanTemplate)
+    val de = plain(GermanTemplate).replace("\n", " ")
     assertTrue("Wir verkaufen nichts." in de)
-    assertTrue("Diese Mail ist unsere einzige Anfrage an Sie" in de)
-    assertTrue("wir melden uns nicht erneut" in de)
+    assertTrue("weil ein Gast über plant-plate.org nach pflanzlichen Gerichten bei Ihnen gefragt hat – inzwischen 3 Anfragen." in de, de)
+    assertTrue("Für jede weitere Anfrage erhalten Sie eine solche Nachricht (L), bis Sie über Ihren Link unten geantwortet haben; danach schreiben wir Ihnen nicht mehr." in de, de)
+    assertFalse("einzige Anfrage" in de || "nicht erneut" in de, "no single-mail promise")
 
-    val en = plain(EnglishTemplate)
+    val en = plain(EnglishTemplate).replace("\n", " ")
     assertTrue("We are not selling anything." in en, "non-commercial")
     assertTrue("no company, no product and no invoice" in en, "non-commercial")
-    assertTrue("This e-mail is our only request to you" in en, "one-time")
-    assertTrue("we will not contact you again" in en, "no follow-up")
+    assertTrue("because a guest asked about plant-based dishes at your place through plant-plate.org – 3 Anfragen so far." in en, en)
+    assertTrue("You will receive a message like this for every further request (L) until you have replied through your link below; after that we will not write to you again." in en, en)
+    assertFalse("our only request to you" in en, "no single-mail promise")
+  }
+
+  @Test
+  fun theRestaurantPhrasesExistInBothLanguages() {
+    assertEquals("1 Anfrage" to "3 Anfragen", RestaurantPhrases.requestCount("de", 1) to RestaurantPhrases.requestCount("de", 3))
+    assertEquals("1 request" to "3 requests", RestaurantPhrases.requestCount("en", 1) to RestaurantPhrases.requestCount("en", 3))
+    assertEquals("1 request", RestaurantPhrases.requestCount("en", 0), "a mail is itself sent for a request")
+    assertEquals(" (höchstens 10 pro Tag)" to " (at most 10 a day)", RestaurantPhrases.dailyLimit("de", 10) to RestaurantPhrases.dailyLimit("en", 10))
+    assertEquals("" to "", RestaurantPhrases.dailyLimit("de", 0) to RestaurantPhrases.dailyLimit("en", 0))
+    for (language in listOf("de", "en")) {
+      val withReply = RestaurantPhrases.replyNote(language, toGuest = true)
+      val without = RestaurantPhrases.replyNote(language, toGuest = false)
+      assertTrue(withReply != without && withReply.endsWith(".") && without.endsWith("."), language)
+      assertFalse("@" in withReply + without, language)
+    }
   }
 
   @Test
