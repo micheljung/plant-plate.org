@@ -8,7 +8,6 @@ import com.plantplate.support.SUGGEST_SCRIPT_TAG
 import com.plantplate.support.TestModule
 import com.plantplate.support.confirmRequest
 import com.plantplate.support.request
-import com.plantplate.support.requestAndConfirm
 import com.plantplate.support.getWith
 import com.plantplate.support.install
 import com.plantplate.support.lookup

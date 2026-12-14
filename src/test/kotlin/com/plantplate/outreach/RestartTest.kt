@@ -21,8 +21,6 @@ import java.time.Instant
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** AC 14 and AC3: the database persists across restarts, the worker resumes queued rows, and no mail is lost or doubled. */

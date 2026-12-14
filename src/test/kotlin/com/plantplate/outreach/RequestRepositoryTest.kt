@@ -83,7 +83,7 @@ class RequestRepositoryTest {
     assertNull(row.recipientId)
     assertNotNull(row.visitorHash)
     assertNotNull(row.rateHash)
-    assertEquals("zq9.visitor+tag@mailbox.ch", crypto.decrypt(assertNotNull(row.emailEnc), RequestRepository.emailAad(row.visitorHash!!)))
+    assertEquals("zq9.visitor+tag@mailbox.ch", crypto.decrypt(assertNotNull(row.emailEnc), RequestRepository.emailAad(row.visitorHash)))
     assertEquals(token, crypto.decrypt(assertNotNull(row.confirmTokenEnc), RequestRepository.confirmAad(RequestRepository.confirmHash(token))))
     assertEquals(listOf("confirm"), outbox.mailsOfRequest(id).map { it.kind })
     assertNull(repo.findByAddress("info@a.ch"), "no recipient before the confirm")
