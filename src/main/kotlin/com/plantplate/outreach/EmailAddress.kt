@@ -25,7 +25,14 @@ object EmailAddress {
   /** RFC 5322 dot-atom characters, without `+` (rejected separately as a plus tag). */
   private val dotAtom = Regex("""^[A-Za-z0-9!#$%&'*/=?^_`{|}~-]+(\.[A-Za-z0-9!#$%&'*/=?^_`{|}~-]+)*$""")
 
-  fun normalize(raw: String?, extraJunkDomains: Set<String> = emptySet()): AddressCheck {
+  /** [dotAtom] with `+`, for visitor addresses ([VisitorEmail]). */
+  private val dotAtomWithPlus = Regex("""^[A-Za-z0-9!#$%&'*/=?^_`{|}~+-]+(\.[A-Za-z0-9!#$%&'*/=?^_`{|}~+-]+)*$""")
+
+  fun normalize(raw: String?, extraJunkDomains: Set<String> = emptySet()): AddressCheck =
+    check(raw, extraJunkDomains, allowPlusTag = false)
+
+  /** [normalize] with the same syntax, IDN and junk rules; [allowPlusTag] only for visitor addresses. */
+  internal fun check(raw: String?, extraJunkDomains: Set<String>, allowPlusTag: Boolean): AddressCheck {
     val trimmed = raw?.trim().orEmpty()
     if (trimmed.isEmpty()) return AddressCheck.Invalid(InvalidAddress.Missing)
     if (trimmed.length > MAX_LENGTH) return AddressCheck.Invalid(InvalidAddress.TooLong)
@@ -34,8 +41,9 @@ object EmailAddress {
     val rawDomain = trimmed.substringAfter('@')
     if (local.isEmpty() || rawDomain.isEmpty()) return AddressCheck.Invalid(InvalidAddress.Syntax)
     if (local.any { it.code > 0x7f }) return AddressCheck.Invalid(InvalidAddress.NonAsciiLocalPart)
-    if ('+' in local) return AddressCheck.Invalid(InvalidAddress.PlusTag)
-    if (!dotAtom.matches(local)) return AddressCheck.Invalid(InvalidAddress.Syntax)
+    if (!allowPlusTag && '+' in local) return AddressCheck.Invalid(InvalidAddress.PlusTag)
+    val syntax = if (allowPlusTag) dotAtomWithPlus else dotAtom
+    if (!syntax.matches(local)) return AddressCheck.Invalid(InvalidAddress.Syntax)
 
     val domain = try {
       IDN.toASCII(rawDomain.lowercase(Locale.ROOT), IDN.USE_STD3_ASCII_RULES).lowercase(Locale.ROOT)

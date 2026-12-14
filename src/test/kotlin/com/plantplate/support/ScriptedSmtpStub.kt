@@ -11,7 +11,8 @@ import kotlin.concurrent.thread
 /**
  * A single-connection SMTP server on an ephemeral 127.0.0.1 port. Each received command verb
  * (`EHLO`, `MAIL`, `RCPT`, `DATA`, `.` for the end of the message, `QUIT`, ...) is passed to
- * [script]; `null` means the default happy-path reply.
+ * [script]; `null` means the default happy-path reply. The message lines between `DATA` and `.`
+ * are kept in [data].
  */
 class ScriptedSmtpStub(private val script: (verb: String) -> Action? = { null }) : AutoCloseable {
   sealed interface Action
@@ -22,6 +23,7 @@ class ScriptedSmtpStub(private val script: (verb: String) -> Action? = { null })
   private val server = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).apply { soTimeout = 10_000 }
   val port: Int = server.localPort
   val received: MutableList<String> = Collections.synchronizedList(mutableListOf())
+  val data: MutableList<String> = Collections.synchronizedList(mutableListOf())
   private val worker = thread(name = "smtp-stub-$port", isDaemon = true) { runCatching { serve() } }
 
   private fun default(verb: String): Action = when (verb) {
@@ -46,7 +48,10 @@ class ScriptedSmtpStub(private val script: (verb: String) -> Action? = { null })
       while (true) {
         val line = input.readLine() ?: return
         val verb = if (inData) {
-          if (line != ".") continue
+          if (line != ".") {
+            data += line
+            continue
+          }
           inData = false
           "."
         } else {
