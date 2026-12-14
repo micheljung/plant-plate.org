@@ -142,6 +142,17 @@ class SmtpStubIntegrationTest {
   }
 
   @Test
+  fun replyToIsOnTheWireOnlyWhenSet() {
+    fun headers(message: OutgoingMail): List<String> = ScriptedSmtpStub().use { stub ->
+      runBlocking { withTimeout(30_000) { mailer(stub.port).send(message) } }
+      stub.data.takeWhile { it.isNotEmpty() }
+    }
+    val withReplyTo = headers(mail.copy(replyTo = "visitor+tag@visitor.ch"))
+    assertEquals(listOf("Reply-To: visitor+tag@visitor.ch"), withReplyTo.filter { it.startsWith("Reply-To:", ignoreCase = true) })
+    assertTrue(headers(mail).none { it.startsWith("Reply-To:", ignoreCase = true) })
+  }
+
+  @Test
   fun plainSuccess() {
     val (failure, received) = run { null }
     assertNull(failure)

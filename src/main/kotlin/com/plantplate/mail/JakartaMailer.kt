@@ -71,6 +71,7 @@ class JakartaMailer(private val smtp: SmtpConfig, private val senderName: String
   private fun buildMime(mail: OutgoingMail) = MimeMessage(session).apply {
     setFrom(InternetAddress(smtp.from, senderName, "UTF-8"))
     setRecipients(Message.RecipientType.TO, InternetAddress.parse(mail.to, true))
+    mail.replyTo?.let { replyTo = InternetAddress.parse(it, true) }
     setSubject(mail.subject, "UTF-8")
     setContent(
       MimeMultipart("alternative").apply {

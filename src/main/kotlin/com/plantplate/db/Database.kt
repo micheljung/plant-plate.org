@@ -43,6 +43,10 @@ class Database internal constructor(val driver: SqlDriver) {
           put("journal_mode", "WAL")
           put("busy_timeout", "5000")
           put("foreign_keys", "true")
+          // Zeroes deleted content (ciphertexts, hashes) in the main file. Set here, not by a one-off
+          // PRAGMA, because every statement opens its own connection. WAL frames keep old page
+          // images until the next checkpoint; no plaintext visitor address is ever written.
+          put("secure_delete", "true")
         },
       )
       ensureSchema(driver)

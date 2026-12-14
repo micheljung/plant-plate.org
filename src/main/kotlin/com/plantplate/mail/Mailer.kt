@@ -1,11 +1,18 @@
 package com.plantplate.mail
 
+/**
+ * One message to send. [replyTo] (a visitor's address, only with their consent) sets the Reply-To
+ * header when not null. [toString] prints neither [to] nor [replyTo]: addresses are never logged.
+ */
 data class OutgoingMail(
   val to: String,
   val subject: String,
   val textBody: String,
   val htmlBody: String,
-)
+  val replyTo: String? = null,
+) {
+  override fun toString(): String = "OutgoingMail(replyTo=${if (replyTo == null) "none" else "set"})"
+}
 
 interface Mailer {
   /** Returns normally only when the server accepted the message; otherwise throws [MailerException]. */
