@@ -1,7 +1,6 @@
 package com.plantplate.plugins
 
 import com.plantplate.outreach.Business
-import com.plantplate.outreach.SubmitResult
 import com.plantplate.outreach.TerminalFailure
 import com.plantplate.support.TestModule
 import com.plantplate.support.install
@@ -49,10 +48,7 @@ class NoReactionTest {
 
   /** A named row that failed with [kind] after the claim. */
   private suspend fun failed(address: String, name: String, kind: TerminalFailure) {
-    assertEquals(SubmitResult.Queued, t.repo.submit(address, "de", business = Business("node/7", name, "Bern", null)))
-    val row = assertNotNull(t.repo.findByAddress(address))
-    t.repo.claim(row.id)
-    t.repo.markFailed(row.id, kind)
+    t.seed.failed(address, kind, business = Business("node/7", name, "Bern", null))
   }
 
   @Test
@@ -83,11 +79,10 @@ class NoReactionTest {
     failed("zq8g@postdata.ch", "Post Data Place", TerminalFailure.PostData)
     failed("zq8h@exhausted.ch", "Exhausted Place", TerminalFailure.RetryExhausted)
     // Interrupted: a row left `sending` becomes failed/interrupted.
-    assertEquals(SubmitResult.Queued, t.repo.submit("zq8i@interrupted.ch", "de", business = Business("node/8", "Interrupted Place", null, null)))
-    t.repo.claim(assertNotNull(t.repo.findByAddress("zq8i@interrupted.ch")).id)
-    assertEquals(1, t.repo.failInterrupted())
+    t.seed.sending("zq8i@interrupted.ch", business = Business("node/8", "Interrupted Place", null, null))
+    assertEquals(1, t.outbox.failInterrupted())
     // Queued but never sent.
-    assertEquals(SubmitResult.Queued, t.repo.submit("zq8j@queued.ch", "de", business = Business("node/9", "Queued Place", null, null)))
+    t.seed.queued("zq8j@queued.ch", business = Business("node/9", "Queued Place", null, null))
 
     t.clock.advance(Duration.ofDays(60))
     assertEquals(listOf("Silent Place"), listed())

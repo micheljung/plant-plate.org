@@ -2,6 +2,7 @@ package com.plantplate.outreach
 
 import com.plantplate.db.Database
 import com.plantplate.support.MutableClock
+import com.plantplate.support.Seed
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
 import java.sql.DriverManager
@@ -22,6 +23,8 @@ class SubmissionRepositoryTest {
   private val clock = MutableClock(Instant.parse("2026-12-08T10:00:00Z"))
   private val db = Database.open(path)
   private val repo = RecipientRepository(db, clock, 100)
+  private val outbox = OutboxRepository(db, clock, Duration.ofSeconds(60), 10)
+  private val seed = Seed(repo, outbox)
   private val submissions = SubmissionRepository(db, clock)
 
   @AfterTest
@@ -30,11 +33,13 @@ class SubmissionRepositoryTest {
     dir.deleteRecursively()
   }
 
-  private suspend fun queue(address: String, named: Boolean = true): Long {
-    val business = if (named) Business("node/1", "Hiltl", "Zürich", "https://hiltl.ch/") else null
-    assertEquals(SubmitResult.Queued, repo.submit(address, "de", business = business))
-    return assertNotNull(repo.findByAddress(address)).id
-  }
+  private fun business(named: Boolean) = if (named) Business("node/1", "Hiltl", "Zürich", "https://hiltl.ch/") else null
+
+  private suspend fun queue(address: String, named: Boolean = true) = seed.queued(address, business = business(named))
+
+  private suspend fun sent(address: String, named: Boolean = true) = seed.sent(address, business = business(named))
+
+  private suspend fun failed(address: String, kind: TerminalFailure) = seed.failed(address, kind, business = business(true))
 
   private suspend fun tokenOf(address: String): String = assertNotNull(repo.findByAddress(address)).upload_token
 
@@ -44,16 +49,16 @@ class SubmissionRepositoryTest {
 
   @Test
   fun onlyNamedRowsWhoseMailMayHaveBeenDeliveredAreUploadable() = runBlocking<Unit> {
-    queue("sent@a.ch").also { repo.claim(it); repo.markSent(it) }
-    queue("postdata@a.ch").also { repo.claim(it); repo.markFailed(it, TerminalFailure.PostData) }
-    queue("interrupted@a.ch").also { repo.claim(it) }
-    repo.failInterrupted()
+    sent("sent@a.ch")
+    failed("postdata@a.ch", TerminalFailure.PostData)
+    seed.sending("interrupted@a.ch", business = business(true))
+    outbox.failInterrupted()
     queue("queued@a.ch")
-    queue("sending@a.ch").also { repo.claim(it) }
-    queue("exhausted@a.ch").also { repo.claim(it); repo.markFailed(it, TerminalFailure.RetryExhausted) }
-    queue("permanent@a.ch").also { repo.claim(it); repo.markFailed(it, TerminalFailure.PreDataPermanent) }
-    queue("internal@a.ch").also { repo.markFailed(it, TerminalFailure.Internal) }
-    queue("nameless@a.ch", named = false).also { repo.claim(it); repo.markSent(it) }
+    seed.sending("sending@a.ch", business = business(true))
+    failed("exhausted@a.ch", TerminalFailure.RetryExhausted)
+    failed("permanent@a.ch", TerminalFailure.PreDataPermanent)
+    failed("internal@a.ch", TerminalFailure.Internal)
+    sent("nameless@a.ch", named = false)
 
     val accepted = listOf("sent@a.ch", "postdata@a.ch", "interrupted@a.ch")
     val refused = listOf("queued@a.ch", "sending@a.ch", "exhausted@a.ch", "permanent@a.ch", "internal@a.ch", "nameless@a.ch")
@@ -74,7 +79,7 @@ class SubmissionRepositoryTest {
 
   @Test
   fun aTokenSubmitsOnce() = runBlocking<Unit> {
-    queue("sent@a.ch").also { repo.claim(it); repo.markSent(it) }
+    sent("sent@a.ch")
     val token = tokenOf("sent@a.ch")
     assertTrue(submissions.submit(token, "https://hiltl.ch/menu", "Zq8note"))
     assertNull(submissions.findUploadable(token), "used")
@@ -91,7 +96,7 @@ class SubmissionRepositoryTest {
   @Test
   fun onlyAPendingSubmissionIsDecided() = runBlocking<Unit> {
     for (address in listOf("a@a.ch", "b@a.ch")) {
-      queue(address).also { repo.claim(it); repo.markSent(it) }
+      sent(address)
       assertTrue(submissions.submit(tokenOf(address), null, null))
     }
     val (first, second) = submissions.listPending(50).map { it.id }

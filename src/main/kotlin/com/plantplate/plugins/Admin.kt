@@ -58,7 +58,8 @@ private val whenFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm 'UTC'").w
  *   lists. Neither route logs anything (no `q`, no row field).
  *
  * Approval is [RecipientRepository.submit] with the admin cap `DAILY_QUEUE_CAP - ADMIN_QUEUE_RESERVE`,
- * the same single statement visitors use, so the recipient table stays the only dedupe registry.
+ * the same path visitors use (one deduplicating insert, then the request and its restaurant mail), so
+ * the recipient table stays the only dedupe registry.
  * The candidate status is written in a second statement and is informational: after a crash in
  * between, approving again yields "already contacted". Scraped and OSM text is rendered only through
  * kotlinx.html escaping; candidate websites are linked only as http(s) URLs.
@@ -530,11 +531,14 @@ private fun FlowContent.submissionsCard(ui: UiLang, session: AdminSession, pendi
   }
 }
 
-private fun listableStatusText(ui: UiLang, status: String): String = when (status) {
+/** The status of the latest restaurant mail; null: none yet. */
+private fun listableStatusText(ui: UiLang, status: String?): String = when (status) {
+  null -> "–"
   "queued" -> ui.t(de = "Vorgemerkt", en = "Queued")
   "sending" -> ui.t(de = "Wird gesendet", en = "Sending")
   "sent" -> ui.t(de = "Versendet", en = "Sent")
   "failed" -> ui.t(de = "Fehlgeschlagen", en = "Failed")
+  "skipped" -> ui.t(de = "Übersprungen", en = "Skipped")
   else -> status
 }
 

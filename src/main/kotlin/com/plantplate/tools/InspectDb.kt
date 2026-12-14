@@ -4,7 +4,11 @@ import java.io.File
 import java.sql.DriverManager
 import kotlin.system.exitProcess
 
-/** Read-only dump of the recipient table: `./gradlew inspectDb --args=data/plant-plate.db`. */
+/**
+ * Read-only dump of the outbox: `./gradlew inspectDb --args=data/plant-plate.db`. One line per mail:
+ * id, kind, the recipient domain of a restaurant mail (never a full address, never a visitor field),
+ * status, failure_kind and attempts.
+ */
 fun main(args: Array<String>) {
   val path = args.firstOrNull()
   if (path == null || !File(path).isFile) {
@@ -14,11 +18,17 @@ fun main(args: Array<String>) {
   DriverManager.getConnection("jdbc:sqlite:file:$path?mode=ro").use { connection ->
     connection.createStatement().use { statement ->
       statement.executeQuery(
-        "SELECT address, status, COALESCE(failure_kind, '-'), attempts FROM recipient ORDER BY id",
+        """
+        SELECT o.id, o.kind, CASE WHEN o.kind = 'restaurant' THEN r.address END, o.status,
+          COALESCE(o.failure_kind, '-'), o.attempts
+        FROM outbox o LEFT JOIN recipient r ON r.id = o.recipient_id
+        ORDER BY o.id
+        """.trimIndent(),
       ).use { rows ->
-        println("address\tstatus\tfailure_kind\tattempts")
+        println("id\tkind\tdomain\tstatus\tfailure_kind\tattempts")
         while (rows.next()) {
-          println("${rows.getString(1)}\t${rows.getString(2)}\t${rows.getString(3)}\t${rows.getInt(4)}")
+          val domain = rows.getString(3)?.substringAfterLast('@') ?: "-"
+          println("${rows.getLong(1)}\t${rows.getString(2)}\t$domain\t${rows.getString(4)}\t${rows.getString(5)}\t${rows.getInt(6)}")
         }
       }
     }

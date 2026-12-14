@@ -4,7 +4,6 @@ import com.plantplate.discovery.DiscoveryException
 import com.plantplate.discovery.OsmPlace
 import com.plantplate.discovery.OsmRef
 import com.plantplate.discovery.ScrapeResult
-import com.plantplate.outreach.SubmitResult
 import com.plantplate.support.ALREADY_CONTACTED_TEXT
 import com.plantplate.support.QUEUED_TEXT
 import com.plantplate.support.TestModule
@@ -156,7 +155,7 @@ class LookupTest {
     assertTrue(QUEUED_TEXT in body)
     assertFalse("zq7kontakt" in body)
     val row = assertNotNull(t.repo.findByAddress("zq7kontakt@foo.ch"))
-    assertEquals("queued" to "en", row.status to row.language)
+    assertEquals("queued" to "en", t.seed.mail("zq7kontakt@foo.ch").status to row.language)
     // The lookup is spent: the same match or any other index gives "expired".
     for (match in listOf("0", "1")) assertEquals(HttpStatusCode.BadRequest, confirm(id, match = match).status)
     assertEquals(1, t.rowCount())
@@ -176,7 +175,7 @@ class LookupTest {
   fun anAlreadyContactedAddressGetsTodaysMessage() = testApplication {
     val t = module()
     install(t)
-    assertEquals(SubmitResult.Queued, t.repo.submit("zq7kontakt@foo.ch", "de"))
+    t.seed.queued("zq7kontakt@foo.ch")
     val response = confirm(foundId())
     assertEquals(HttpStatusCode.OK, response.status)
     assertTrue(ALREADY_CONTACTED_TEXT in response.bodyAsText())
@@ -188,7 +187,7 @@ class LookupTest {
     val t = module("DAILY_QUEUE_CAP" to "1")
     install(t)
     val id = foundId()
-    assertEquals(SubmitResult.Queued, t.repo.submit("other@elsewhere.ch", "de"))
+    t.seed.queued("other@elsewhere.ch")
     val response = confirm(id)
     assertEquals(HttpStatusCode.ServiceUnavailable, response.status)
     assertTrue("Daily limit reached" in response.bodyAsText())
@@ -199,7 +198,7 @@ class LookupTest {
   fun aFullQueueAnswersTheLookupWithoutSearching() = testApplication {
     val t = module("DAILY_QUEUE_CAP" to "1")
     install(t)
-    assertEquals(SubmitResult.Queued, t.repo.submit("other@elsewhere.ch", "de"))
+    t.seed.queued("other@elsewhere.ch")
     val response = lookup(osm = "N1")
     assertEquals(HttpStatusCode.ServiceUnavailable, response.status)
     assertTrue("Daily limit reached" in response.bodyAsText())

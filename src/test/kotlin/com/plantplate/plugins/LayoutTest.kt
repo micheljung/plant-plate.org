@@ -146,8 +146,7 @@ class LayoutTest {
       check("lookup-unavailable", lookup(osm = "N1"), HttpStatusCode.ServiceUnavailable, Nav.Public)
       // The upload pages (the first confirmed row, mailed): form, invalid form, thanks, neutral, forbidden.
       val row = assertNotNull(t.repo.findByAddress("a@restaurant.ch"))
-      t.repo.claim(row.id)
-      t.repo.markSent(row.id)
+      t.seed.send("a@restaurant.ch")
       val upload = "/upload/${row.upload_token}"
       suspend fun uploadPost(vararg fields: Pair<String, String>, origin: String? = null) = client.submitForm(
         upload,
@@ -160,9 +159,7 @@ class LayoutTest {
       check("upload-neutral", client.get(upload), HttpStatusCode.OK, Nav.Public)
       // The public lists, each with a row: the submission approved, the second row mailed 30 days ago.
       assertTrue(t.submissions.approve(t.submissions.listPending(1).single().id))
-      val silent = assertNotNull(t.repo.findByAddress("b@restaurant.ch"))
-      t.repo.claim(silent.id)
-      t.repo.markSent(silent.id)
+      t.seed.send("b@restaurant.ch")
       t.clock.advance(java.time.Duration.ofDays(30))
       check("catalogue", client.get("/catalogue"), HttpStatusCode.OK, Nav.Public)
       check("no-reaction", client.get("/no-reaction"), HttpStatusCode.OK, Nav.Public)

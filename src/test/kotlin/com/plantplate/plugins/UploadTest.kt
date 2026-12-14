@@ -3,7 +3,6 @@ package com.plantplate.plugins
 import com.plantplate.discovery.OsmPlace
 import com.plantplate.discovery.OsmRef
 import com.plantplate.outreach.Business
-import com.plantplate.outreach.SubmitResult
 import com.plantplate.outreach.TerminalFailure
 import com.plantplate.support.TestModule
 import com.plantplate.support.confirm
@@ -39,15 +38,12 @@ class UploadTest {
   /** Queues [address] (named unless [named] is false) and returns its upload token. */
   private suspend fun queue(address: String, named: Boolean = true): String {
     val business = if (named) Business("node/1", "Zq8 Gasthaus", "Zürich", "https://zq8.ch/") else null
-    assertEquals(SubmitResult.Queued, t.repo.submit(address, "de", business = business))
-    return assertNotNull(t.repo.findByAddress(address)).upload_token
+    return t.seed.queued(address, business = business).upload_token
   }
-
-  private suspend fun idOf(address: String): Long = assertNotNull(t.repo.findByAddress(address)).id
 
   /** A named row whose mail went out: uploadable. */
   private suspend fun sent(address: String, named: Boolean = true): String =
-    queue(address, named).also { t.repo.claim(idOf(address)); t.repo.markSent(idOf(address)) }
+    queue(address, named).also { t.seed.send(address) }
 
   private fun submissions(): List<List<String?>> = DriverManager.getConnection("jdbc:sqlite:${t.path}").use { c ->
     c.createStatement().use { s ->
@@ -106,7 +102,7 @@ class UploadTest {
     assertTrue("Wir bieten klar gekennzeichnete pflanzliche Gerichte an." in header)
 
     // A failed send at or after DATA may have been delivered: uploadable too.
-    val postData = queue("postdata@zq8.ch").also { t.repo.claim(idOf("postdata@zq8.ch")); t.repo.markFailed(idOf("postdata@zq8.ch"), TerminalFailure.PostData) }
+    val postData = queue("postdata@zq8.ch").also { t.seed.fail("postdata@zq8.ch", TerminalFailure.PostData) }
     assertTrue(checkbox in client.get("/upload/$postData").bodyAsText())
   }
 
@@ -122,8 +118,8 @@ class UploadTest {
       "AAAAAAAAAAAAAAAAAAAAAA", // well-formed, unknown
       sent("nameless@zq8.ch", named = false),
       queue("queued@zq8.ch"),
-      queue("sending@zq8.ch").also { t.repo.claim(idOf("sending@zq8.ch")) },
-      queue("exhausted@zq8.ch").also { t.repo.claim(idOf("exhausted@zq8.ch")); t.repo.markFailed(idOf("exhausted@zq8.ch"), TerminalFailure.RetryExhausted) },
+      queue("sending@zq8.ch").also { t.outbox.claim(t.seed.mail("sending@zq8.ch").id) },
+      queue("exhausted@zq8.ch").also { t.seed.fail("exhausted@zq8.ch", TerminalFailure.RetryExhausted) },
       used,
     )
     var neutral: ByteArray? = null
@@ -277,8 +273,7 @@ class UploadTest {
       testApplication {
         install(t)
         val token = runBlocking {
-          t.repo.submit("info@zq8.ch", "de", business = Business("node/1", "Zq8", null, null))
-          assertNotNull(t.repo.findByAddress("info@zq8.ch")).upload_token
+          t.seed.queued("info@zq8.ch", business = Business("node/1", "Zq8", null, null)).upload_token
         }
         client.submitForm("/upload/$token", parameters { append("website", "bot") })
         val limited = client.submitForm("/upload/$token", parameters { append("offer_confirmed", "yes") })

@@ -5,6 +5,7 @@ import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import com.plantplate.db.Database
+import com.plantplate.db.Outbox
 import com.plantplate.db.Recipient
 import com.plantplate.config.AppConfig
 import com.plantplate.mail.FailureKind
@@ -14,6 +15,7 @@ import com.plantplate.outreach.template.RenderedMail
 import com.plantplate.outreach.template.TemplateRenderer
 import com.plantplate.support.FakeMailer
 import com.plantplate.support.MutableClock
+import com.plantplate.support.Seed
 import com.plantplate.support.testConfig
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import kotlinx.coroutines.CompletableDeferred
@@ -39,6 +41,8 @@ class OutreachWorkerTest {
   private val clock = MutableClock(Instant.parse("2026-12-08T10:00:00Z"))
   private var db = Database.open(path)
   private var repo = RecipientRepository(db, clock, 1000)
+  private var outbox = OutboxRepository(db, clock, Duration.ofSeconds(60), 10)
+  private val seed get() = Seed(repo, outbox)
   private val mailer = FakeMailer()
   private val registry = SimpleMeterRegistry()
   private val workerLogger = LoggerFactory.getLogger(OutreachWorker::class.java) as Logger
@@ -57,17 +61,21 @@ class OutreachWorkerTest {
   private fun worker(
     config: AppConfig = testConfig(),
     renderer: (OutreachTemplate, Map<String, String>) -> RenderedMail = TemplateRenderer::render,
-  ) = OutreachWorker(repo, mailer, config, clock, registry, renderer)
+  ) = OutreachWorker(outbox, mailer, config, clock, registry, renderer)
 
   private suspend fun queue(vararg addresses: String, language: String = "de") {
-    for (a in addresses) assertEquals(SubmitResult.Queued, repo.submit(a, language))
+    for (a in addresses) seed.queued(a, language)
   }
 
-  private suspend fun row(address: String): Recipient = assertNotNull(repo.findByAddress(address))
+  /** The restaurant mail of [address]. */
+  private suspend fun row(address: String): Outbox = seed.mail(address)
+
+  private suspend fun recipient(address: String): Recipient = seed.recipient(address)
 
   private fun reopen() {
     db = Database.open(path)
     repo = RecipientRepository(db, clock, 1000)
+    outbox = OutboxRepository(db, clock, Duration.ofSeconds(60), 10)
   }
 
   private fun gauge(reason: String): Double =
@@ -105,14 +113,16 @@ class OutreachWorkerTest {
     for (mail in listOf(de, en)) {
       for (part in listOf(mail.subject, mail.textBody, mail.htmlBody)) assertFalse("{{" in part)
     }
-    assertTrue("https://plant-plate.test/upload/${row("info@a.ch").upload_token}" in de.textBody)
+    assertTrue("https://plant-plate.test/upload/${recipient("info@a.ch").upload_token}" in de.textBody)
     for (a in listOf("info@a.ch", "info@b.ch")) {
       val r = row(a)
       assertEquals("sent", r.status)
       assertEquals(clock.millis(), r.sent_at)
       assertEquals(0L, r.attempts)
     }
-    assertEquals(2.0, counter("outreach.sent"))
+    assertEquals(2.0, counter("outreach.sent", "mail", "restaurant"))
+    // One tag-key set per metric name: every registration of outreach.sent carries exactly `mail`.
+    assertTrue(registry.find("outreach.sent").counters().all { c -> c.id.tags.map { it.key } == listOf("mail") })
     assertTrue(errors().isEmpty())
     assertNoAddressLogged("info@a.ch", "info@b.ch")
   }
@@ -159,7 +169,7 @@ class OutreachWorkerTest {
     val pixels = mailer.sent.map { mail ->
       assertFalse("/o/" in mail.textBody)
       val url = assertNotNull(Regex("<img[^>]* src=\"([^\"]+)\"").find(mail.htmlBody)).groupValues[1]
-      assertEquals("https://plant-plate.test/o/${row(mail.to).pixel_token}.gif", url)
+      assertEquals("https://plant-plate.test/o/${recipient(mail.to).pixel_token}.gif", url)
       assertTrue(Regex("https://plant-plate\\.test/o/[0-9a-f]{32}\\.gif").matches(url), url)
       url
     }
@@ -187,7 +197,8 @@ class OutreachWorkerTest {
     assertEquals("internal", r.failure_kind)
     assertEquals(0L, r.attempts)
     assertEquals("sent", row("info@b.ch").status)
-    assertEquals(1.0, counter("outreach.failed", "kind", "internal"))
+    assertEquals(1.0, counter("outreach.failed", "kind", "internal", "mail", "restaurant"))
+    assertTrue(registry.find("outreach.failed").counters().all { c -> c.id.tags.map { it.key }.toSet() == setOf("kind", "mail") })
   }
 
   @Test
@@ -342,7 +353,7 @@ class OutreachWorkerTest {
     val id = row("info@a.ch").id
     // Another claimer wins between selectDue and claim (render runs in between).
     val worker = worker(renderer = { template, values ->
-      db.queries.claim(now = clock.millis(), id = id)
+      db.outboxQueries.claim(now = clock.millis(), id = id, throttleSince = 0, dailyCap = 0, dayStart = 0)
       TemplateRenderer.render(template, values)
     })
     worker.processDue()
@@ -356,7 +367,7 @@ class OutreachWorkerTest {
     queue("info@a.ch")
     val id = row("info@a.ch").id
     mailer.then {
-      db.queries.revertToQueued(now = clock.millis(), id = id) // someone else already moved the row
+      db.outboxQueries.revertToQueued(now = clock.millis(), id = id) // someone else already moved the row
       throw MailerException(FailureKind.TransportUnavailable, null, null, null)
     }
     worker().processDue()
@@ -380,7 +391,7 @@ class OutreachWorkerTest {
 
     reopen()
     assertEquals("sending", row("info@a.ch").status)
-    assertEquals(1L, repo.failInterrupted())
+    assertEquals(1L, outbox.failInterrupted())
     assertEquals("interrupted", row("info@a.ch").failure_kind)
   }
 

@@ -9,7 +9,6 @@ import com.plantplate.discovery.DiscoveryException
 import com.plantplate.discovery.OsmPlace
 import com.plantplate.discovery.OsmRef
 import com.plantplate.module
-import com.plantplate.outreach.SubmitResult
 import com.plantplate.support.ALREADY_CONTACTED_TEXT
 import com.plantplate.support.QUEUED_TEXT
 import com.plantplate.support.TestModule
@@ -128,7 +127,7 @@ class PickFragmentTest {
     assertNull(lookupIdIn(body), body)
     assertRetry(body)
     val row = assertNotNull(t.repo.findByAddress("zq7tag@cafe-berlin.de"))
-    assertEquals("queued" to "de", row.status to row.language)
+    assertEquals("queued" to "de", t.seed.mail("zq7tag@cafe-berlin.de").status to row.language)
   }
 
   @Test
@@ -186,7 +185,7 @@ class PickFragmentTest {
   fun aFullQueueIsA503Fragment() = testApplication {
     val t = module("DAILY_QUEUE_CAP" to "1")
     install(t)
-    assertEquals(SubmitResult.Queued, t.repo.submit("other@elsewhere.ch", "de"))
+    t.seed.queued("other@elsewhere.ch")
     val body = assertFragment(pick(), HttpStatusCode.ServiceUnavailable)
     assertTrue("Daily limit reached" in body, body)
     assertEquals(0, t.placeSource.findByIdCalls.get())
@@ -276,14 +275,14 @@ class PickFragmentTest {
     assertTrue(QUEUED_TEXT in body, body)
     assertRetry(body)
     val row = assertNotNull(t.repo.findByAddress("zq7tag@hiltl.ch"))
-    assertEquals("queued" to "de", row.status to row.language)
+    assertEquals("queued" to "de", t.seed.mail("zq7tag@hiltl.ch").status to row.language)
   }
 
   @Test
   fun confirmAlreadyContactedIsAFragment() = testApplication {
     val t = module()
     install(t)
-    assertEquals(SubmitResult.Queued, t.repo.submit("zq7tag@hiltl.ch", "de"))
+    t.seed.queued("zq7tag@hiltl.ch")
     val body = assertFragment(confirm(pickedId(), headers = fragment))
     assertTrue(ALREADY_CONTACTED_TEXT in body, body)
     assertEquals(1, t.rowCount())
@@ -294,7 +293,7 @@ class PickFragmentTest {
     val t = module("DAILY_QUEUE_CAP" to "1")
     install(t)
     val id = pickedId()
-    assertEquals(SubmitResult.Queued, t.repo.submit("other@elsewhere.ch", "de"))
+    t.seed.queued("other@elsewhere.ch")
     val body = assertFragment(confirm(id, headers = fragment), HttpStatusCode.ServiceUnavailable)
     assertTrue("Daily limit reached" in body, body)
   }

@@ -3,6 +3,12 @@
 -- in schema v2, osm_ref, business_name, business_city, business_website and delisted_at in schema v3,
 -- all by ALTER TABLE: they are nullable, stay the last columns and keep the order of the ALTERs
 -- (Database.ensureSchema). The business columns are set only by a visitor confirm.
+-- Since schema v4 a recipient is the restaurant identity only: its mails are outbox rows. The send
+-- columns (status, failure_kind, attempts, next_attempt_at, updated_at, sent_at) are frozen: new rows
+-- carry the filler status 'failed', failure_kind 'internal', next_attempt_at = created_at, inert to a
+-- pre-v4 worker, and the migration freezes queued and sending rows the same way (freezeBackfilled).
+-- Read receipt: every restaurant mail of a recipient carries its one pixel_token; opened_at is the
+-- first open of any of them.
 CREATE TABLE IF NOT EXISTS recipient (
   id INTEGER PRIMARY KEY,
   address TEXT NOT NULL UNIQUE,
@@ -35,23 +41,33 @@ CREATE UNIQUE INDEX IF NOT EXISTS recipient_pixel_token ON recipient(pixel_token
 CREATE INDEX IF NOT EXISTS recipient_status_sent_at ON recipient(status, sent_at);
 
 -- Atomic dedupe + daily queue cap: the count subquery and the insert are one write statement.
--- Returns 1 on insert, 0 on conflict or when the cap is reached. The business columns ride on the
--- same insert; a conflict leaves the existing row as it is (first confirm wins, no backfill).
+-- Returns the new id, or no row on conflict or when the cap is reached. The business columns ride on
+-- the same insert; a conflict leaves the existing row as it is (first confirm wins, no backfill). The
+-- send columns get the frozen filler; the mail itself is the outbox row of the recipient's request.
 insertIfAllowed:
 INSERT INTO recipient (
-  address, language, upload_token, pixel_token, status, attempts, next_attempt_at, created_at, updated_at,
+  address, language, upload_token, pixel_token, status, failure_kind, attempts, next_attempt_at, created_at, updated_at,
   osm_ref, business_name, business_city, business_website
 )
-SELECT :address, :language, :token, :pixelToken, 'queued', 0, :now, :now, :now,
+SELECT :address, :language, :token, :pixelToken, 'failed', 'internal', 0, :now, :now, :now,
   :osmRef, :businessName, :businessCity, :businessWebsite
 WHERE (SELECT count(*) FROM recipient WHERE created_at >= :dayStart) < :queueCap
-ON CONFLICT(address) DO NOTHING;
+ON CONFLICT(address) DO NOTHING
+RETURNING id;
+
+-- Migration B3 (Database.ensureSchema, after the outbox backfill): a backfilled queued or sending row
+-- becomes failed/internal, so a pre-v4 binary on a v4 file never mails it again.
+freezeBackfilled:
+UPDATE recipient SET status = 'failed', failure_kind = 'internal'
+WHERE status IN ('queued','sending') AND EXISTS (SELECT 1 FROM outbox o WHERE o.recipient_id = recipient.id);
 
 findByAddress:
 SELECT * FROM recipient WHERE address = ?;
 
+-- Restaurants with at least one sent restaurant mail.
 countSent:
-SELECT count(*) FROM recipient WHERE status = 'sent';
+SELECT count(*) FROM recipient r
+WHERE EXISTS (SELECT 1 FROM outbox o WHERE o.recipient_id = r.id AND o.kind = 'restaurant' AND o.status = 'sent');
 
 -- Admin dashboard (READ_RECEIPT_ENABLED only): how many mails were opened; an aggregate, no rows.
 countOpened:
@@ -60,75 +76,37 @@ SELECT count(*) FROM recipient WHERE opened_at IS NOT NULL;
 countCreatedSince:
 SELECT count(*) FROM recipient WHERE created_at >= ?;
 
--- D5: attempts that reached DATA (or might have) since `since`, by updated_at.
-countSendCapSince:
-SELECT count(*) FROM recipient
-WHERE updated_at >= ?
-  AND (
-    status IN ('sent','sending')
-    OR (status = 'failed' AND failure_kind IN ('post_data','interrupted'))
-  );
-
-selectDue:
-SELECT * FROM recipient
-WHERE status = 'queued' AND next_attempt_at <= :now
-ORDER BY next_attempt_at, id
-LIMIT :limit;
-
 healthCheck:
 SELECT count(*) FROM recipient;
-
-claim:
-UPDATE recipient SET status = 'sending', updated_at = :now
-WHERE id = :id AND status = 'queued';
-
-revertToQueued:
-UPDATE recipient SET status = 'queued', updated_at = :now
-WHERE id = :id AND status = 'sending';
-
-markSent:
-UPDATE recipient SET status = 'sent', sent_at = :now, updated_at = :now
-WHERE id = :id AND status = 'sending';
-
-markRetry:
-UPDATE recipient SET status = 'queued', attempts = attempts + 1, next_attempt_at = :nextAttemptAt, updated_at = :now
-WHERE id = :id AND status = 'sending';
-
--- Also used from 'queued' for render/MIME-build failures raised before claim.
-markFailed:
-UPDATE recipient
-SET status = 'failed', failure_kind = :kind, attempts = attempts + :attemptDelta, updated_at = :now
-WHERE id = :id AND status IN ('queued','sending');
-
-failInterrupted:
-UPDATE recipient SET status = 'failed', failure_kind = 'interrupted', updated_at = :now
-WHERE status = 'sending';
 
 -- Read-only check before markOpened, so unknown, repeated or flooded tokens never write.
 findUnopenedByPixelToken:
 SELECT id FROM recipient WHERE pixel_token = ? AND opened_at IS NULL;
 
--- First load of the read-receipt pixel. Leaves updated_at alone: countSendCapSince counts sent
--- rows by updated_at, so an open must not move a row into today's send cap.
+-- First load of the read-receipt pixel, from any restaurant mail of the recipient. The send caps
+-- count outbox.last_attempt_at, so an open never touches them.
 markOpened:
 UPDATE recipient SET opened_at = :now
 WHERE pixel_token = :token AND opened_at IS NULL;
 
--- Landing page: sent mails, catalogue entries, non-responders and replied rows in one statement.
--- catalogue and noReaction equal the row totals of listCatalogue and listNoReaction; replied is the
--- part of the catalogue that is also sent (a failed post_data row can be approved, too).
+-- Landing page: restaurants mailed, catalogue entries, non-responders and replied ones in one
+-- statement. "Mailed" is a sent restaurant mail; a non-responder dates from its first one. catalogue
+-- and noReaction equal the row totals of listCatalogue and listNoReaction; replied is the part of the
+-- catalogue that is also mailed (a failed post_data mail can be approved, too).
 landingCounts:
 SELECT
-  (SELECT count(*) FROM recipient WHERE status = 'sent') AS sent,
+  (SELECT count(*) FROM recipient r
+    WHERE EXISTS (SELECT 1 FROM outbox o WHERE o.recipient_id = r.id AND o.kind = 'restaurant' AND o.status = 'sent')) AS sent,
   (SELECT count(*) FROM recipient r JOIN submission s ON s.recipient_id = r.id
     WHERE s.status = 'approved' AND r.business_name IS NOT NULL AND r.delisted_at IS NULL) AS catalogue,
   (SELECT count(*) FROM recipient r
     WHERE r.business_name IS NOT NULL AND r.delisted_at IS NULL
-      AND r.status = 'sent' AND r.sent_at <= :cutoff
+      AND (SELECT min(o.sent_at) FROM outbox o
+        WHERE o.recipient_id = r.id AND o.kind = 'restaurant' AND o.status = 'sent') <= :cutoff
       AND NOT EXISTS (SELECT 1 FROM submission s WHERE s.recipient_id = r.id)) AS noReaction,
   (SELECT count(*) FROM recipient r JOIN submission s ON s.recipient_id = r.id
-    WHERE r.status = 'sent' AND s.status = 'approved' AND r.business_name IS NOT NULL
-      AND r.delisted_at IS NULL) AS replied;
+    WHERE s.status = 'approved' AND r.business_name IS NOT NULL AND r.delisted_at IS NULL
+      AND EXISTS (SELECT 1 FROM outbox o WHERE o.recipient_id = r.id AND o.kind = 'restaurant' AND o.status = 'sent')) AS replied;
 
 -- Public catalogue: approved, named, not delisted. Business fields and the submitted menu URL only.
 listCatalogue:
@@ -142,13 +120,14 @@ countCatalogue:
 SELECT count(*) FROM recipient r JOIN submission s ON s.recipient_id = r.id
 WHERE s.status = 'approved' AND r.business_name IS NOT NULL AND r.delisted_at IS NULL;
 
--- Public non-responder list: named, not delisted, sent at or before the cutoff, no submission of
--- any status. Business fields only, no dates.
+-- Public non-responder list: named, not delisted, first restaurant mail sent at or before the cutoff,
+-- no submission of any status. Business fields only, no dates.
 listNoReaction:
 SELECT r.business_name, r.business_city, r.business_website
 FROM recipient r
 WHERE r.business_name IS NOT NULL AND r.delisted_at IS NULL
-  AND r.status = 'sent' AND r.sent_at <= :cutoff
+  AND (SELECT min(o.sent_at) FROM outbox o
+    WHERE o.recipient_id = r.id AND o.kind = 'restaurant' AND o.status = 'sent') <= :cutoff
   AND NOT EXISTS (SELECT 1 FROM submission s WHERE s.recipient_id = r.id)
 ORDER BY r.business_name, r.id
 LIMIT :limit OFFSET :offset;
@@ -156,20 +135,23 @@ LIMIT :limit OFFSET :offset;
 countNoReaction:
 SELECT count(*) FROM recipient r
 WHERE r.business_name IS NOT NULL AND r.delisted_at IS NULL
-  AND r.status = 'sent' AND r.sent_at <= :cutoff
+  AND (SELECT min(o.sent_at) FROM outbox o
+    WHERE o.recipient_id = r.id AND o.kind = 'restaurant' AND o.status = 'sent') <= :cutoff
   AND NOT EXISTS (SELECT 1 FROM submission s WHERE s.recipient_id = r.id);
 
 -- Admin Listings: named, not delisted rows, optionally filtered by a name substring (:q already
--- escaped for %, _ and \; LIKE is ASCII case-insensitive). The repository reduces address to its domain.
+-- escaped for %, _ and \; LIKE is ASCII case-insensitive), with the status of the latest restaurant
+-- mail (none yet: NULL). The repository reduces address to its domain.
 listListable:
-SELECT id, business_name, business_city, status, address
-FROM recipient
-WHERE business_name IS NOT NULL AND delisted_at IS NULL
-  AND (:q IS NULL OR business_name LIKE '%' || :q || '%' ESCAPE '\')
-ORDER BY business_name, id
+SELECT r.id, r.business_name, r.business_city,
+  (SELECT o.status FROM outbox o WHERE o.recipient_id = r.id AND o.kind = 'restaurant' ORDER BY o.id DESC LIMIT 1) AS status,
+  r.address
+FROM recipient r
+WHERE r.business_name IS NOT NULL AND r.delisted_at IS NULL
+  AND (:q IS NULL OR r.business_name LIKE '%' || :q || '%' ESCAPE '\')
+ORDER BY r.business_name, r.id
 LIMIT :limit;
 
--- Leaves updated_at alone, like markOpened: countSendCapSince counts by updated_at.
 delist:
 UPDATE recipient SET delisted_at = :now
 WHERE id = :id AND delisted_at IS NULL;

@@ -24,8 +24,11 @@ import com.plantplate.discovery.SuggestionSource
 import com.plantplate.mail.DisabledMailer
 import com.plantplate.mail.JakartaMailer
 import com.plantplate.mail.Mailer
+import com.plantplate.outreach.Maintenance
+import com.plantplate.outreach.OutboxRepository
 import com.plantplate.outreach.OutreachWorker
 import com.plantplate.outreach.RecipientRepository
+import com.plantplate.outreach.RequestRepository
 import com.plantplate.outreach.SubmissionRepository
 import com.plantplate.plugins.configureAdminReview
 import com.plantplate.plugins.configureHealth
@@ -123,9 +126,18 @@ fun Application.module(
   val registry = PrometheusMeterRegistry(PrometheusConfig.DEFAULT)
   configureMonitoring(registry)
   val repo = RecipientRepository(database, clock, config.dailyQueueCap)
+  val outbox = OutboxRepository(database, clock, config.restaurantMinInterval, config.restaurantDailyCap)
   // Always, before any worker launch: a row left `sending` by a crash is never resent.
-  val interrupted = runBlocking { repo.failInterrupted() }
+  val interrupted = runBlocking { outbox.failInterrupted() }
   if (interrupted > 0) log.warn("marked {} interrupted send(s) as failed", interrupted)
+  // Always, right after: finish flows a stop interrupted between their statements. A failure here
+  // (e.g. a broken disk) is logged and the app still starts, so /health can report it.
+  val maintenance = Maintenance(RequestRepository(database, clock), outbox, registry)
+  try {
+    runBlocking { maintenance.runOnce(startup = true) }
+  } catch (e: Exception) {
+    log.error("startup maintenance failed ({})", e.javaClass.name)
+  }
   val discoveryRepo = DiscoveryRepository(database, clock)
   // Likewise: a search job left running by a stop is failed, never resumed.
   val interruptedJobs = runBlocking { discoveryRepo.failRunningJobs() }
@@ -151,34 +163,41 @@ fun Application.module(
     discoveryWorker?.let { configureAdminReview(config, repo, submissions, discoveryRepo, it, clock) }
   }
   val workerJob = if (startWorker) {
-    val worker = OutreachWorker(repo, mailer, config, clock, registry)
+    val worker = OutreachWorker(outbox, mailer, config, clock, registry)
     // Deliberately not a child of the application job: Ktor's disposeAndJoin would otherwise wait
     // another 5 s for an abandoned send, beyond the SHUTDOWN_WAIT_SECONDS budget below.
     CoroutineScope(Dispatchers.Default).launch { worker.run() }
   } else {
     null
   }
-  // Not a child of the application job either, for the same reason.
+  // Not children of the application job either, for the same reason.
+  val maintenanceJob = if (startWorker) CoroutineScope(Dispatchers.Default).launch { maintenance.run(config.maintenanceInterval) } else null
   val discoveryJob = if (startWorker && discoveryWorker != null) {
     CoroutineScope(Dispatchers.Default).launch { discoveryWorker.run() }
   } else {
     null
   }
   // Netty has already stopped when ApplicationStopping fires. Ktor's shutdownTimeout does not bound
-  // this handler, hence its own timeout, shared by both workers so the total stays SHUTDOWN_WAIT_SECONDS.
+  // this handler, hence its own timeout, shared by all jobs so the total stays SHUTDOWN_WAIT_SECONDS.
   // Discovery is cancelled first, so its scrapes see the cancellation before cancelAll() fails their
-  // sockets. A send that outlives the wait is abandoned: its markSent then hits the closed database
-  // and the row becomes failed/interrupted at the next start (at-most-once). The HTTP client's
+  // sockets; the maintenance loop is cancelled with the worker. A send that outlives the wait is
+  // abandoned: its markSent then hits the closed database and the row becomes failed/interrupted at
+  // the next start (at-most-once). The HTTP client's
   // threads and connections are released last, once nothing waits on them.
   monitor.subscribe(ApplicationStopping) {
     discoveryJob?.cancel()
     safeHttp?.cancelAll()
     workerJob?.cancel()
-    val jobs = listOfNotNull(workerJob, discoveryJob)
+    maintenanceJob?.cancel()
+    val jobs = listOfNotNull(workerJob, maintenanceJob, discoveryJob)
     if (jobs.isNotEmpty()) {
       val joined = runBlocking { withTimeoutOrNull(config.shutdownWait.toMillis()) { jobs.joinAll() } }
       if (joined == null) {
-        val active = listOfNotNull("worker".takeIf { workerJob?.isActive == true }, "discovery".takeIf { discoveryJob?.isActive == true })
+        val active = listOfNotNull(
+          "worker".takeIf { workerJob?.isActive == true },
+          "maintenance".takeIf { maintenanceJob?.isActive == true },
+          "discovery".takeIf { discoveryJob?.isActive == true },
+        )
         log.error("{} did not stop within {} s; closing the database anyway", active.joinToString(" and "), config.shutdownWait.seconds)
       }
     }

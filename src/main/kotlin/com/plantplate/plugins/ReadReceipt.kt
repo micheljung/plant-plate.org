@@ -24,6 +24,8 @@ internal val TRANSPARENT_GIF = intArrayOf(
  * load it) and always answers with the same GIF, whatever the token, the switch or the database
  * state. Only with `READ_RECEIPT_ENABLED=true` does a first load of a well-formed token set
  * `opened_at`; nothing else (no IP, no user agent, no count) is stored, logged or put in metrics.
+ * The token is the recipient's: every restaurant mail to it carries the same one, so `opened_at` is
+ * the first open of any of them.
  */
 fun Application.configureReadReceipt(config: AppConfig, repo: RecipientRepository) {
   routing {

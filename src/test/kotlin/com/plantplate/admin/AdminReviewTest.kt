@@ -158,7 +158,7 @@ class AdminReviewTest {
     assertEquals(HttpStatusCode.OK, approved.status)
     assertTrue("id=\"outcome\">Queued<" in approved.bodyAsText())
     assertEquals("approved", status(one))
-    assertEquals("queued", t.repo.findByAddress("info@safe-one.ch")!!.status)
+    assertEquals("queued", t.seed.mail("info@safe-one.ch").status)
     assertTrue("99 approvals left today" in approved.bodyAsText())
 
     // Approving again goes to the registry, which refuses it (AC 12).
@@ -205,7 +205,7 @@ class AdminReviewTest {
   fun visitorSubmittedAddressIsAlreadyInTheRegistry() = withAdmin {
     val jobId = search(places)
     val one = ids(jobId).getValue("node/1")
-    assertEquals(SubmitResult.Queued, t.repo.submit("info@safe-one.ch", "de"))
+    assertEquals(SubmitResult.Queued, t.seed.submit("info@safe-one.ch", "de"))
     assertTrue("already in the registry" in get("/admin/jobs/$jobId").bodyAsText())
     assertTrue("Already contacted or queued" in post("/admin/candidates/$one/approve").bodyAsText())
     assertEquals("duplicate", status(one))
@@ -231,7 +231,7 @@ class AdminReviewTest {
     assertEquals(1, t.rowCount())
     t.worker().processDue()
     assertTrue(t.mailer.attempts.isEmpty())
-    assertEquals("queued", t.repo.findByAddress("info@safe-one.ch")!!.status)
+    assertEquals("queued", t.seed.mail("info@safe-one.ch").status)
   }
 
   @Test
@@ -241,7 +241,7 @@ class AdminReviewTest {
     val ids = ids(jobId)
     val otherJob = search(listOf(OsmPlace("node/9", "Elsewhere", "https://nine.ch", "info@nine.ch")), city = "Thun")
     val nine = ids(otherJob).getValue("node/9")
-    assertEquals(SubmitResult.Queued, t.repo.submit("kontakt@two.ch", "de"))
+    assertEquals(SubmitResult.Queued, t.seed.submit("kontakt@two.ch", "de"))
 
     // Injected: a review id, one without an address, another job's safe id and an unknown id.
     val posted = listOf(ids["node/1"], ids["node/3"], ids["node/4"], ids["node/2"], nine, 999L).map { "id" to it.toString() }
@@ -283,9 +283,9 @@ class AdminReviewTest {
       assertEquals("pending", status(4))
 
       // Visitors still have the reserve: rows 4 and 5, then their own cap.
-      assertEquals(SubmitResult.Queued, t.repo.submit("a@restaurant.ch", "de"))
-      assertEquals(SubmitResult.Queued, t.repo.submit("b@restaurant.ch", "de"))
-      assertEquals(SubmitResult.QueueCapReached, t.repo.submit("c@restaurant.ch", "de"))
+      assertEquals(SubmitResult.Queued, t.seed.submit("a@restaurant.ch", "de"))
+      assertEquals(SubmitResult.Queued, t.seed.submit("b@restaurant.ch", "de"))
+      assertEquals(SubmitResult.QueueCapReached, t.seed.submit("c@restaurant.ch", "de"))
       assertTrue("0 approvals left today" in get("/admin").bodyAsText())
       assertEquals(5, t.rowCount())
     }
@@ -301,7 +301,7 @@ class AdminReviewTest {
 
     val result = post("/admin/jobs/$jobId/approve-safe", "id" to "1", "id" to "2", "id" to "3").bodyAsText()
     assertTrue("Approved: 2<" in result && "daily limit reached: 1<" in result, result)
-    assertEquals(SubmitResult.QueueCapReached, t.repo.submit("a@restaurant.ch", "de"))
+    assertEquals(SubmitResult.QueueCapReached, t.seed.submit("a@restaurant.ch", "de"))
     assertEquals(2, t.rowCount())
   }
 
@@ -373,7 +373,7 @@ class AdminReviewTest {
   @Test
   fun dashboardShowsOnlyTheOpenedCountWithTheReadReceipt() = withAdmin("READ_RECEIPT_ENABLED" to "true") {
     val tokens = listOf("a@one.ch", "b@two.ch", "c@three.ch").map { address ->
-      t.repo.submit(address, "de")
+      t.seed.submit(address, "de")
       t.repo.findByAddress(address)!!.pixel_token!!
     }
     assertTrue(Regex("id=\"opened-count\">0<").containsMatchIn(get("/admin").bodyAsText()))
@@ -388,7 +388,7 @@ class AdminReviewTest {
 
   @Test
   fun dashboardShowsNoOpenedCountWithoutTheReadReceipt() = withAdmin("READ_RECEIPT_ENABLED" to "false") {
-    t.repo.submit("a@one.ch", "de")
+    t.seed.submit("a@one.ch", "de")
     val body = get("/admin").bodyAsText()
     assertFalse("opened-count" in body)
     assertFalse("Opened" in body)

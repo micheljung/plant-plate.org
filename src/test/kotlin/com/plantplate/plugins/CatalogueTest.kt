@@ -1,7 +1,6 @@
 package com.plantplate.plugins
 
 import com.plantplate.outreach.Business
-import com.plantplate.outreach.SubmitResult
 import com.plantplate.outreach.TerminalFailure
 import com.plantplate.support.TestModule
 import com.plantplate.support.install
@@ -115,10 +114,7 @@ class CatalogueTest {
   fun failedRowsWithAnApprovedSubmissionAreStillListed() = testApplication {
     install(t)
     // The upload rule accepts failed/post_data rows (the mail may have arrived); once approved they list.
-    assertEquals(SubmitResult.Queued, t.repo.submit("zq8@failed.ch", "de", business = Business("node/9", "Failed Place", null, null)))
-    val row = assertNotNull(t.repo.findByAddress("zq8@failed.ch"))
-    t.repo.claim(row.id)
-    t.repo.markFailed(row.id, TerminalFailure.PostData)
+    val row = t.seed.failed("zq8@failed.ch", TerminalFailure.PostData, business = Business("node/9", "Failed Place", null, null))
     assertTrue(t.submissions.submit(row.upload_token, null, null))
     assertTrue(t.submissions.approve(t.submissions.listPending(1).single().id))
     val body = client.get("/catalogue").bodyAsText()

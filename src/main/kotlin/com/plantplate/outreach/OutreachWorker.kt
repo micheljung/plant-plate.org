@@ -1,7 +1,6 @@
 package com.plantplate.outreach
 
 import com.plantplate.config.AppConfig
-import com.plantplate.db.Recipient
 import com.plantplate.mail.FailureKind
 import com.plantplate.mail.Mailer
 import com.plantplate.mail.MailerException
@@ -24,42 +23,69 @@ import java.time.Clock
 import java.time.Duration
 
 /**
- * Sends `queued` rows (plan Step 4, D5, D6). Single-threaded: [run] calls [processDue] every
+ * Sends `queued` outbox rows (plan Step 4, D5, D6). Single-threaded: [run] calls [processDue] every
  * `WORKER_POLL_SECONDS`; tests call [processDue] directly.
  *
- * Logging rule: log lines carry only the row id, recipient domain, [FailureKind], SMTP command verb,
- * reply code and enhanced code; never a throwable, its message, the full address, the upload
- * token or the pixel token. Unexpected throwables are logged by class name only.
+ * Rows are sent per kind group ([Group]), each with its own gate (flag), daily send cap and transport
+ * pause; a closed gate skips that group only. The policy breaker counts and gates only restaurant
+ * mail. Today the one group is the restaurant mail (`SENDING_ENABLED`, `DAILY_SEND_CAP`).
+ *
+ * Logging rule: log lines carry only the row id, mail kind, the recipient domain of a restaurant mail,
+ * [FailureKind], SMTP command verb, reply code and enhanced code; never a throwable, its message, the
+ * full address, a visitor's domain, the upload token or the pixel token. Unexpected throwables are
+ * logged by class name only.
  */
 class OutreachWorker(
-  private val repo: RecipientRepository,
+  private val outbox: OutboxRepository,
   private val mailer: Mailer,
   private val config: AppConfig,
   private val clock: Clock,
   private val registry: MeterRegistry,
   private val renderer: (OutreachTemplate, Map<String, String>) -> RenderedMail = TemplateRenderer::render,
 ) {
-  private val sentCounter = Counter.builder("outreach.sent").register(registry)
+  /** One kind group: its gate, daily cap, transport pause and whether the breaker gates it. */
+  private class Group(
+    val kinds: Set<MailKind>,
+    val enabled: Boolean,
+    val disabledMessage: String,
+    val dailyCap: Int,
+    val capName: String,
+    val breaker: Boolean,
+    val select: suspend (Int) -> List<OutboxRow>,
+  ) {
+    @Volatile var transportPausedUntil = 0L
+
+    /** The last transport pause; null after a success (the next pause starts at `TRANSPORT_PAUSE_SECONDS`). */
+    var lastTransportPause: Duration? = null
+    var disabledLogged = false
+    var capLoggedForDay = -1L
+  }
+
+  private val groups = listOf(
+    Group(
+      kinds = setOf(MailKind.Restaurant),
+      enabled = config.sendingEnabled,
+      disabledMessage = "sending disabled (SENDING_ENABLED is not true); queued restaurant mails are left untouched",
+      dailyCap = config.dailySendCap,
+      capName = "daily send cap",
+      breaker = true,
+      select = outbox::selectDueRestaurant,
+    ),
+  )
+
   private val transportUnavailableCounter = Counter.builder("outreach.transport.unavailable").register(registry)
 
-  @Volatile private var transportPausedUntil = 0L
   @Volatile private var breakerPausedUntil = 0L
 
-  /** The last transport pause; null after a success (the next pause starts at `TRANSPORT_PAUSE_SECONDS`). */
-  private var lastTransportPause: Duration? = null
-
-  /** Consecutive breaker trips since the last success; the next pause is `BREAKER_PAUSE_SECONDS * 2^level`. */
+  /** Consecutive breaker trips since the last restaurant success; the next pause is `BREAKER_PAUSE_SECONDS * 2^level`. */
   private var breakerLevel = 0
   private var streakCount = 0
 
   /** Distinct domains in the current streak; only "at least 3" matters, so it holds at most 3. */
   private val streakDomains = mutableSetOf<String>()
 
-  private var disabledLogged = false
-  private var capLoggedForDay = -1L
-
   init {
-    Gauge.builder("outreach.worker.paused") { if (transportPausedUntil > clock.millis()) 1.0 else 0.0 }
+    Gauge.builder("outreach.worker.paused") { if (groups.any { it.transportPausedUntil > clock.millis() }) 1.0 else 0.0 }
       .tag("reason", "transport").register(registry)
     Gauge.builder("outreach.worker.paused") { if (breakerPausedUntil > clock.millis()) 1.0 else 0.0 }
       .tag("reason", "breaker").register(registry)
@@ -79,44 +105,49 @@ class OutreachWorker(
   }
 
   suspend fun processDue() {
-    if (!config.sendingEnabled) {
-      if (!disabledLogged) {
-        log.info("sending disabled (SENDING_ENABLED is not true); queued rows are left untouched")
-        disabledLogged = true
+    for (group in groups) processGroup(group)
+  }
+
+  private suspend fun processGroup(group: Group) {
+    if (!group.enabled) {
+      if (!group.disabledLogged) {
+        log.info(group.disabledMessage)
+        group.disabledLogged = true
       }
       return
     }
-    if (clock.millis() < maxOf(transportPausedUntil, breakerPausedUntil)) return
-    for (row in repo.selectDue(BATCH_SIZE)) {
+    val now = clock.millis()
+    if (now < group.transportPausedUntil || (group.breaker && now < breakerPausedUntil)) return
+    for (row in group.select(BATCH_SIZE)) {
       val dayStart = RecipientRepository.utcDayStart(clock.millis())
-      if (repo.countSendCapSince(dayStart) >= config.dailySendCap) {
-        if (capLoggedForDay != dayStart) {
-          log.info("daily send cap of {} reached; remaining rows wait for the next UTC day", config.dailySendCap)
-          capLoggedForDay = dayStart
+      if (outbox.countSendCapSince(dayStart, group.kinds) >= group.dailyCap) {
+        if (group.capLoggedForDay != dayStart) {
+          log.info("{} of {} reached; remaining rows wait for the next UTC day", group.capName, group.dailyCap)
+          group.capLoggedForDay = dayStart
         }
         return
       }
-      if (!processRow(row)) return
+      if (!processRow(group, row)) return
     }
   }
 
-  /** Returns false when the batch must end (worker paused). */
-  private suspend fun processRow(row: Recipient): Boolean {
-    val domain = row.address.substringAfterLast('@')
+  /** Returns false when the group's batch must end (group paused or breaker tripped). */
+  private suspend fun processRow(group: Group, row: OutboxRow): Boolean {
+    val label = label(row)
     val mail = try {
       render(row)
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
-      log.error("row {} ({}): render failed ({}); marking failed/internal", row.id, domain, e.javaClass.name)
-      if (!repo.markFailed(row.id, TerminalFailure.Internal)) log.error("row {} ({}): markFailed changed no row", row.id, domain)
-      failed(TerminalFailure.Internal)
+      log.error("row {} ({}): render failed ({}); marking failed/internal", row.id, label, e.javaClass.name)
+      if (!outbox.markFailed(row.id, TerminalFailure.Internal)) log.error("row {} ({}): markFailed changed no row", row.id, label)
+      failed(row, TerminalFailure.Internal)
       return true
     }
     // From the claim on, finish the send and record its outcome even if the worker is cancelled.
     return withContext(NonCancellable) {
-      if (!repo.claim(row.id)) {
-        log.info("row {} ({}): claim lost, skipping", row.id, domain)
+      if (!outbox.claim(row.id)) {
+        log.info("row {} ({}): claim lost, skipping", row.id, label)
         return@withContext true
       }
       val error = try {
@@ -126,108 +157,114 @@ class OutreachWorker(
         e
       }
       try {
-        if (error == null) onSent(row, domain) else onFailure(row, domain, error)
+        if (error == null) onSent(group, row, label) else onFailure(group, row, label, error)
       } catch (e: Exception) {
-        log.error("row {} ({}): recording the outcome failed ({}); row stays sending", row.id, domain, e.javaClass.name)
+        log.error("row {} ({}): recording the outcome failed ({}); row stays sending", row.id, label, e.javaClass.name)
         true
       }
     }
   }
 
-  private fun render(row: Recipient): OutgoingMail {
+  /** The row's mail kind, plus the recipient domain for a restaurant mail (never a visitor's). */
+  private fun label(row: OutboxRow): String =
+    if (row.kind == MailKind.Restaurant) "${row.kind.dbValue} ${row.address.substringAfterLast('@')}" else row.kind.dbValue
+
+  private fun render(row: OutboxRow): OutgoingMail {
     val template = if (row.language == "en") EnglishTemplate else GermanTemplate
     val values = mapOf(
       Placeholder.WEBSITE_URL to (config.websiteUrl ?: "${config.publicBaseUrl}/tips/${template.language}"),
       // Both derived: the catalogue is the directory, and the upload page lives on this server.
       Placeholder.DIRECTORY_URL to "${config.publicBaseUrl}/catalogue",
-      Placeholder.UPLOAD_URL to "${config.publicBaseUrl}/upload/${row.upload_token}",
+      Placeholder.UPLOAD_URL to "${config.publicBaseUrl}/upload/${row.uploadToken}",
       Placeholder.SENDER_NAME to config.senderName,
       Placeholder.INITIATIVE_NAME to config.initiativeName,
     )
-    val pixel = row.pixel_token?.takeIf { config.readReceiptEnabled }
+    val pixel = row.pixelToken?.takeIf { config.readReceiptEnabled }
       ?.let { Placeholder.PIXEL_URL to "${config.publicBaseUrl}/o/$it.gif" }
     val rendered = renderer(template, if (pixel == null) values else values + pixel)
     return OutgoingMail(to = row.address, subject = rendered.subject, textBody = rendered.text, htmlBody = rendered.html)
   }
 
-  private suspend fun onSent(row: Recipient, domain: String): Boolean {
-    sentCounter.increment()
-    lastTransportPause = null
-    breakerLevel = 0
-    resetStreak()
+  private suspend fun onSent(group: Group, row: OutboxRow, label: String): Boolean {
+    Counter.builder("outreach.sent").tag("mail", row.kind.dbValue).register(registry).increment()
+    group.lastTransportPause = null
+    if (group.breaker) {
+      breakerLevel = 0
+      resetStreak()
+    }
     try {
-      if (!repo.markSent(row.id)) log.error("row {} ({}): sent, but markSent changed no row", row.id, domain)
-      else log.info("row {} ({}): sent", row.id, domain)
+      if (!outbox.markSent(row.id)) log.error("row {} ({}): sent, but markSent changed no row", row.id, label)
+      else log.info("row {} ({}): sent", row.id, label)
     } catch (e: Exception) {
-      log.error("row {} ({}): sent, but markSent failed ({}); row stays sending", row.id, domain, e.javaClass.name)
+      log.error("row {} ({}): sent, but markSent failed ({}); row stays sending", row.id, label, e.javaClass.name)
     }
     return true
   }
 
-  private suspend fun onFailure(row: Recipient, domain: String, error: Throwable): Boolean {
+  private suspend fun onFailure(group: Group, row: OutboxRow, label: String, error: Throwable): Boolean {
     val e = error as? MailerException
     if (e == null) {
-      log.warn("row {} ({}): send failed with {}; marking failed/post_data", row.id, domain, error.javaClass.name)
-      markFailed(row, domain, TerminalFailure.PostData)
-      countStreakEvent(domain)
-      return !breakerTripped()
+      log.warn("row {} ({}): send failed with {}; marking failed/post_data", row.id, label, error.javaClass.name)
+      markFailed(row, label, TerminalFailure.PostData)
+      countStreakEvent(group, row)
+      return !breakerTripped(group)
     }
     log.warn(
       "row {} ({}): send failed kind={} command={} code={} enhanced={}",
-      row.id, domain, e.kind, e.command, e.code, e.enhanced,
+      row.id, label, e.kind, e.command, e.code, e.enhanced,
     )
     when (e.kind) {
-      FailureKind.Internal -> markFailed(row, domain, TerminalFailure.Internal)
+      FailureKind.Internal -> markFailed(row, label, TerminalFailure.Internal)
       FailureKind.TransportUnavailable -> {
-        revertToQueued(row, domain)
-        pauseForTransport()
+        revertToQueued(row, label)
+        pauseForTransport(group)
         return false
       }
       FailureKind.TransientBeforeData -> {
         val k = row.attempts + 1
         if (k >= config.maxAttempts) {
-          markFailed(row, domain, TerminalFailure.RetryExhausted)
+          markFailed(row, label, TerminalFailure.RetryExhausted)
         } else {
           val next = clock.millis() + backoffMillis(k)
-          if (!repo.markRetry(row.id, next)) log.error("row {} ({}): markRetry changed no row", row.id, domain)
+          if (!outbox.markRetry(row.id, next)) log.error("row {} ({}): markRetry changed no row", row.id, label)
         }
       }
       FailureKind.PermanentBeforeData -> {
-        markFailed(row, domain, TerminalFailure.PreDataPermanent)
-        if (e.enhanced?.startsWith("5.7.") == true) countStreakEvent(domain)
+        markFailed(row, label, TerminalFailure.PreDataPermanent)
+        if (e.enhanced?.startsWith("5.7.") == true) countStreakEvent(group, row)
       }
       FailureKind.AfterDataOrUnknown -> {
-        markFailed(row, domain, TerminalFailure.PostData)
+        markFailed(row, label, TerminalFailure.PostData)
         val enhanced = e.enhanced
-        if (enhanced == null || !(enhanced.startsWith("5.1.") || enhanced.startsWith("5.2."))) countStreakEvent(domain)
+        if (enhanced == null || !(enhanced.startsWith("5.1.") || enhanced.startsWith("5.2."))) countStreakEvent(group, row)
       }
     }
-    return !breakerTripped()
+    return !breakerTripped(group)
   }
 
-  private suspend fun markFailed(row: Recipient, domain: String, kind: TerminalFailure) {
-    if (!repo.markFailed(row.id, kind)) log.error("row {} ({}): markFailed({}) changed no row", row.id, domain, kind.dbValue)
-    failed(kind)
+  private suspend fun markFailed(row: OutboxRow, label: String, kind: TerminalFailure) {
+    if (!outbox.markFailed(row.id, kind)) log.error("row {} ({}): markFailed({}) changed no row", row.id, label, kind.dbValue)
+    failed(row, kind)
   }
 
-  private fun failed(kind: TerminalFailure) {
-    Counter.builder("outreach.failed").tag("kind", kind.dbValue).register(registry).increment()
+  private fun failed(row: OutboxRow, kind: TerminalFailure) {
+    Counter.builder("outreach.failed").tag("kind", kind.dbValue).tag("mail", row.kind.dbValue).register(registry).increment()
   }
 
-  private suspend fun revertToQueued(row: Recipient, domain: String) {
+  private suspend fun revertToQueued(row: OutboxRow, label: String) {
     val reverted = try {
-      repo.revertToQueued(row.id)
+      outbox.revertToQueued(row.id)
     } catch (e: Exception) {
-      log.error("row {} ({}): revertToQueued failed ({}); row stays sending", row.id, domain, e.javaClass.name)
+      log.error("row {} ({}): revertToQueued failed ({}); row stays sending", row.id, label, e.javaClass.name)
       return
     }
-    if (!reverted) log.error("row {} ({}): revertToQueued changed no row", row.id, domain)
+    if (!reverted) log.error("row {} ({}): revertToQueued changed no row", row.id, label)
   }
 
-  private fun pauseForTransport() {
-    val pause = lastTransportPause?.let { minOf(it.multipliedBy(2), MAX_TRANSPORT_PAUSE) } ?: config.transportPause
-    lastTransportPause = pause
-    transportPausedUntil = clock.millis() + pause.toMillis()
+  private fun pauseForTransport(group: Group) {
+    val pause = group.lastTransportPause?.let { minOf(it.multipliedBy(2), MAX_TRANSPORT_PAUSE) } ?: config.transportPause
+    group.lastTransportPause = pause
+    group.transportPausedUntil = clock.millis() + pause.toMillis()
     transportUnavailableCounter.increment()
     log.error("worker paused for {} s: SMTP transport unavailable (check SMTP_HOST, credentials, TLS)", pause.seconds)
   }
@@ -240,13 +277,16 @@ class OutreachWorker(
     return delay
   }
 
-  private fun countStreakEvent(domain: String) {
+  /** Only restaurant mail feeds the breaker; a failed visitor mail never does. */
+  private fun countStreakEvent(group: Group, row: OutboxRow) {
+    if (!group.breaker) return
     streakCount++
-    if (streakDomains.size < MIN_BREAKER_DOMAINS) streakDomains += domain
+    if (streakDomains.size < MIN_BREAKER_DOMAINS) streakDomains += row.address.substringAfterLast('@')
   }
 
   /** Trips the breaker when the streak reaches the threshold across enough domains. */
-  private fun breakerTripped(): Boolean {
+  private fun breakerTripped(group: Group): Boolean {
+    if (!group.breaker) return false
     if (streakCount < config.breakerThreshold || streakDomains.size < MIN_BREAKER_DOMAINS) return false
     var pause = minOf(config.breakerPause, config.breakerMaxPause)
     repeat(breakerLevel) { pause = minOf(pause.multipliedBy(2), config.breakerMaxPause) }

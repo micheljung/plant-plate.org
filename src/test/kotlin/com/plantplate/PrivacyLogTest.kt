@@ -14,7 +14,6 @@ import com.plantplate.discovery.ScrapeResult
 import com.plantplate.discovery.Suggestion
 import com.plantplate.mail.FailureKind
 import com.plantplate.outreach.OutreachWorker
-import com.plantplate.outreach.SubmitResult
 import com.plantplate.outreach.template.Placeholder
 import com.plantplate.outreach.template.TemplateRenderer
 import com.plantplate.support.CookieJar
@@ -76,15 +75,13 @@ class PrivacyLogTest {
     install(t)
     // One distinct domain per row, so the policy streak spans enough domains to trip the breaker.
     val addresses = listOf("alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta").map { "info@$it-restaurant.ch" }
-    for (a in addresses) {
-      assertEquals(SubmitResult.Queued, t.repo.submit(a, "de"))
-    }
+    for (a in addresses) t.seed.queued(a)
     val tokens = addresses.map { assertNotNull(t.repo.findByAddress(it)).upload_token }
     val pixelTokens = addresses.map { assertNotNull(assertNotNull(t.repo.findByAddress(it)).pixel_token) }
 
     // Row order is (next_attempt_at, id): the first render fails, the others are sent in order.
     var renders = 0
-    val worker = OutreachWorker(t.repo, t.mailer, t.config, t.clock, SimpleMeterRegistry()) { template, values ->
+    val worker = OutreachWorker(t.outbox, t.mailer, t.config, t.clock, SimpleMeterRegistry()) { template, values ->
       if (renders++ == 0) throw IllegalStateException("cannot render ${values[Placeholder.UPLOAD_URL]} for ${addresses[0]}")
       TemplateRenderer.render(template, values)
     }
@@ -210,7 +207,7 @@ class PrivacyLogTest {
         for (row in approved) {
           assertEquals(HttpStatusCode.OK, client.get("/o/${row.pixel_token}.gif") { header("X-Forwarded-For", ip) }.status)
         }
-        assertEquals(SubmitResult.Queued, m.repo.submit("visitor@sonnenblume.ch", "de"))
+        m.seed.queued("visitor@sonnenblume.ch")
 
         assertTrue(logs.list.any { "admin logged in" in it.formattedMessage }, "login logged")
         val secrets = buildList {

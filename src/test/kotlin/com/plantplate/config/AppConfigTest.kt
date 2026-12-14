@@ -66,6 +66,30 @@ class AppConfigTest {
     assertEquals(1800, config.suggestGlobalPerHour)
     assertEquals(Duration.ofSeconds(3), config.suggestTimeout)
     assertEquals(6, config.suggestMaxRows)
+    assertEquals(Duration.ofSeconds(60), config.restaurantMinInterval)
+    assertEquals(10, config.restaurantDailyCap)
+    assertEquals(Duration.ofSeconds(300), config.maintenanceInterval)
+  }
+
+  @Test
+  fun restaurantThrottleCapAndMaintenanceSettingsAreReadAndValidated() {
+    val config = AppConfig.fromEnv(
+      validEnv + mapOf(
+        "RESTAURANT_MIN_INTERVAL_SECONDS" to "90",
+        "RESTAURANT_DAILY_CAP" to "0",
+        "MAINTENANCE_INTERVAL_SECONDS" to "30",
+      ),
+    )
+    assertEquals(Duration.ofSeconds(90), config.restaurantMinInterval)
+    assertEquals(0, config.restaurantDailyCap, "0 = no cap")
+    assertEquals(Duration.ofSeconds(30), config.maintenanceInterval)
+    for (bad in listOf("59", "0", "-1", "x")) {
+      assertEquals(listOf("RESTAURANT_MIN_INTERVAL_SECONDS must be an integer >= 60"), problemsOf(validEnv + ("RESTAURANT_MIN_INTERVAL_SECONDS" to bad)), bad)
+    }
+    for (bad in listOf("-1", "x")) {
+      assertEquals(listOf("RESTAURANT_DAILY_CAP must be an integer >= 0"), problemsOf(validEnv + ("RESTAURANT_DAILY_CAP" to bad)), bad)
+    }
+    assertEquals(listOf("MAINTENANCE_INTERVAL_SECONDS must be an integer >= 1"), problemsOf(validEnv + ("MAINTENANCE_INTERVAL_SECONDS" to "0")))
   }
 
   @Test

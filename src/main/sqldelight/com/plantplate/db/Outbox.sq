@@ -1,0 +1,139 @@
+-- One row per outbound mail (schema v4), each with its own send state machine. kind 'restaurant' is
+-- the restaurant mail of one request (visitor, admin or legacy); 'confirm' and 'notify' go to visitors.
+-- Every row has a request; deleting an unconfirmed request deletes its rows. last_attempt_at is set by
+-- claim and cleared by revertToQueued: the per-restaurant throttle, the per-restaurant daily cap and
+-- the global daily send caps count it. All times are epoch millis UTC.
+CREATE TABLE IF NOT EXISTS outbox (
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('confirm','restaurant','notify')),
+  request_id INTEGER NOT NULL REFERENCES request(id) ON DELETE CASCADE,
+  recipient_id INTEGER REFERENCES recipient(id),
+  status TEXT NOT NULL CHECK (status IN ('queued','sending','sent','failed','skipped')),
+  failure_kind TEXT CHECK (failure_kind IN ('pre_data_permanent','retry_exhausted','post_data','interrupted','internal')),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  last_attempt_at INTEGER,
+  sent_at INTEGER
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS outbox_request_kind ON outbox(request_id, kind);
+
+CREATE INDEX IF NOT EXISTS outbox_status_kind_next_attempt ON outbox(status, kind, next_attempt_at);
+
+CREATE INDEX IF NOT EXISTS outbox_recipient_kind_last_attempt ON outbox(recipient_id, kind, last_attempt_at);
+
+CREATE INDEX IF NOT EXISTS outbox_status_updated_at ON outbox(status, updated_at);
+
+-- Migration B2 (Database.ensureSchema, only while user_version < 4): the restaurant mail of every
+-- legacy request, with the recipient's send state copied 1:1. Guarded, so a re-run inserts nothing.
+backfillLegacy:
+INSERT INTO outbox (
+  kind, request_id, recipient_id, status, failure_kind, attempts, next_attempt_at, created_at, updated_at,
+  last_attempt_at, sent_at
+)
+SELECT 'restaurant', q.id, r.id, r.status, r.failure_kind, r.attempts, r.next_attempt_at, r.created_at, r.updated_at,
+  CASE WHEN r.status <> 'queued' OR r.attempts > 0 THEN r.updated_at END, r.sent_at
+FROM recipient r JOIN request q ON q.recipient_id = r.id AND q.origin = 'legacy'
+WHERE NOT EXISTS (SELECT 1 FROM outbox o WHERE o.recipient_id = r.id);
+
+-- The restaurant mail of a confirmed, linked request; nothing once the restaurant has a submission or
+-- a pre_data_permanent restaurant mail, and nothing on a repeat (one restaurant mail per request).
+enqueueRestaurantMail:
+INSERT INTO outbox (kind, request_id, recipient_id, status, attempts, next_attempt_at, created_at, updated_at)
+SELECT 'restaurant', q.id, q.recipient_id, 'queued', 0, :now, :now, :now
+FROM request q
+WHERE q.id = :requestId AND q.confirmed_at IS NOT NULL AND q.recipient_id IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM submission s WHERE s.recipient_id = q.recipient_id)
+  AND NOT EXISTS (
+    SELECT 1 FROM outbox o
+    WHERE o.recipient_id = q.recipient_id AND o.kind = 'restaurant' AND o.failure_kind = 'pre_data_permanent'
+  )
+ON CONFLICT(request_id, kind) DO NOTHING;
+
+-- Due restaurant mails, at most one per restaurant (its oldest due row), oldest first. A restaurant is
+-- left out while throttled (a mail sending, or an attempt after :throttleSince), at :dailyCap attempts
+-- since :dayStart (0 = no cap), after a pre_data_permanent restaurant mail and once it has a submission.
+selectDueRestaurant:
+SELECT o.id, o.kind, o.status, o.attempts, o.recipient_id, q.language, r.address, r.upload_token, r.pixel_token
+FROM outbox o
+JOIN request q ON q.id = o.request_id
+JOIN recipient r ON r.id = o.recipient_id
+WHERE o.id IN (
+    SELECT min(d.id) FROM outbox d
+    WHERE d.status = 'queued' AND d.kind = 'restaurant' AND d.next_attempt_at <= :now
+    GROUP BY d.recipient_id
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM outbox s
+    WHERE s.recipient_id = o.recipient_id AND s.kind = 'restaurant'
+      AND (s.status = 'sending' OR s.last_attempt_at > :throttleSince OR s.failure_kind = 'pre_data_permanent')
+  )
+  AND (:dailyCap = 0 OR (
+    SELECT count(*) FROM outbox c
+    WHERE c.recipient_id = o.recipient_id AND c.kind = 'restaurant' AND c.last_attempt_at >= :dayStart
+  ) < :dailyCap)
+  AND NOT EXISTS (SELECT 1 FROM submission sub WHERE sub.recipient_id = o.recipient_id)
+ORDER BY o.next_attempt_at, o.id
+LIMIT :limit;
+
+-- `queued` -> `sending` in one statement; a restaurant mail re-checks the throttle, the per-restaurant
+-- daily cap, pre_data_permanent and the submission, so a racing claimer or answer cannot slip through.
+claim:
+UPDATE outbox SET status = 'sending', last_attempt_at = :now, updated_at = :now
+WHERE id = :id AND status = 'queued'
+  AND (kind <> 'restaurant' OR (
+    NOT EXISTS (
+      SELECT 1 FROM outbox s
+      WHERE s.recipient_id = outbox.recipient_id AND s.kind = 'restaurant'
+        AND (s.status = 'sending' OR s.last_attempt_at > :throttleSince OR s.failure_kind = 'pre_data_permanent')
+    )
+    AND (:dailyCap = 0 OR (
+      SELECT count(*) FROM outbox c
+      WHERE c.recipient_id = outbox.recipient_id AND c.kind = 'restaurant' AND c.last_attempt_at >= :dayStart
+    ) < :dailyCap)
+    AND NOT EXISTS (SELECT 1 FROM submission sub WHERE sub.recipient_id = outbox.recipient_id)
+  ));
+
+-- Transport pause: the attempt never reached the server, so it uses neither a cap slot nor the throttle.
+revertToQueued:
+UPDATE outbox SET status = 'queued', last_attempt_at = NULL, updated_at = :now
+WHERE id = :id AND status = 'sending';
+
+markSent:
+UPDATE outbox SET status = 'sent', sent_at = :now, updated_at = :now
+WHERE id = :id AND status = 'sending';
+
+markRetry:
+UPDATE outbox SET status = 'queued', attempts = attempts + 1, next_attempt_at = :nextAttemptAt, updated_at = :now
+WHERE id = :id AND status = 'sending';
+
+-- Also used from 'queued' for render/MIME-build failures raised before claim.
+markFailed:
+UPDATE outbox
+SET status = 'failed', failure_kind = :kind, attempts = attempts + :attemptDelta, updated_at = :now
+WHERE id = :id AND status IN ('queued','sending');
+
+failInterrupted:
+UPDATE outbox SET status = 'failed', failure_kind = 'interrupted', updated_at = :now
+WHERE status = 'sending';
+
+-- Queued restaurant mails of a restaurant that has answered (a submission of any status) are never sent.
+skipAnswered:
+UPDATE outbox SET status = 'skipped', updated_at = :now
+WHERE kind = 'restaurant' AND status = 'queued'
+  AND EXISTS (SELECT 1 FROM submission s WHERE s.recipient_id = outbox.recipient_id);
+
+-- D5: attempts of :kinds that reached DATA (or might have) since :since, by last_attempt_at.
+countSendCapSince:
+SELECT count(*) FROM outbox
+WHERE kind IN :kinds AND last_attempt_at >= :since
+  AND (
+    status IN ('sent','sending')
+    OR (status = 'failed' AND failure_kind IN ('post_data','interrupted'))
+  );
+
+-- The restaurant mails of one recipient, oldest first.
+listRestaurantMails:
+SELECT * FROM outbox WHERE recipient_id = ? AND kind = 'restaurant' ORDER BY id;

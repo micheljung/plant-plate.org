@@ -40,7 +40,7 @@ Requires JDK 25 (set via `kotlin { jvmToolchain(25) }` in `build.gradle.kts`).
 ./gradlew test           # run tests
 ./gradlew test --tests "com.plantplate.ApplicationTest"   # run a single test class
 ./gradlew run            # start the server on http://0.0.0.0:8080 (needs the env vars below)
-./gradlew inspectDb --args=data/plant-plate.db   # read-only dump: address, status, failure_kind, attempts
+./gradlew inspectDb --args=data/plant-plate.db   # read-only outbox dump: id, kind, recipient domain, status, failure_kind, attempts
 docker build -t plant-plate .                    # multi-stage image, see docs/RUNBOOK.md
 ```
 
@@ -52,7 +52,7 @@ without a language signal and returns the lookup id; `TestModule.seedPick(...)` 
 `FakePlaceSource.byId`; `suggest(q, ...)` posts to `/suggest`); tests pass
 `safeHttp = null` so they never build a real client. `support/` holds the
 shared fixtures (`TestModule`, `TestConfig`, `FakeMailer`, `ScriptedSmtpStub`, `MutableClock`,
-`FailingDriver`, `FakePlaceSource` (also `findById`), `FakeScraper`, `FakeSuggestionSource`, `FakeOidcClient`, `FakeOidcProvider` (loopback OIDC provider signing ID tokens with
+`FailingDriver` (`failAt = k` throws on the k-th call after `arm()`), `Seed` (every test seeds recipients and their restaurant mail here: `queued`, `sending`, `sent`, `failed`, `send`, `fail`, `mail`; `anotherRequest` adds a further confirmed request for one restaurant), `FakePlaceSource` (also `findById`), `FakeScraper`, `FakeSuggestionSource`, `FakeOidcClient`, `FakeOidcProvider` (loopback OIDC provider signing ID tokens with
 an in-test key), `CookieJar`, `Csp.kt` (the shared `PUBLIC_CSP` expected by `SecurityHeadersTest` and `StaticAssetsTest`)); tests call `module(..., startWorker = false)` and drive `processDue()` directly.
 There is no lint task; formatting follows `.editorconfig` (2-space indent).
 
@@ -60,20 +60,41 @@ There is no lint task; formatting follows `.editorconfig` (2-space indent).
 
 Standard Ktor plugin-module layout under `src/main/kotlin/com/plantplate/`. `Application.kt`
 reads `AppConfig.fromEnv()` (exits 1 listing all problems), starts embedded Netty (5 s grace,
-10 s timeout) and `module(config, ...)` wires everything: metrics registry, repository,
-`failInterrupted()` at start, `configure*` plugin modules, the worker, and the shutdown hook
-(cancels the outreach worker and discovery job and waits up to `SHUTDOWN_WAIT_SECONDS` for both, then closes the DB).
+10 s timeout) and `module(config, ...)` wires everything: metrics registry, repositories,
+`outbox.failInterrupted()` at start, then one synchronous `Maintenance.runOnce(startup = true)` (a
+failure is logged, the app still starts), `configure*` plugin modules, the worker and the maintenance
+loop (both only with `startWorker`), and the shutdown hook (cancels the outreach worker, the
+maintenance loop and the discovery job and waits up to `SHUTDOWN_WAIT_SECONDS` for all, then closes the DB).
 
 - `config/AppConfig.kt` — all environment variables and defaults (table in `docs/RUNBOOK.md`)
-- `db/Database.kt` + `src/main/sqldelight/.../Recipient.sq` and `Submission.sq` — SQLite via SQLDelight
-  (schema v3: business columns and `delisted_at` appended to `recipient` by ordered ALTERs, plus the
-  `submission` table; `ensureSchema` upgrades v1/v2 files). Every
+- `db/Database.kt` + `src/main/sqldelight/.../Recipient.sq`, `Submission.sq`, `Request.sq` and `Outbox.sq` — SQLite via SQLDelight
+  (schema v4: business columns and `delisted_at` appended to `recipient` by ordered ALTERs (v3), the
+  `submission` table (v3), the `request` and `outbox` tables (v4); `ensureSchema` upgrades v1/v2/v3 files
+  and, only while `user_version < 4`, backfills one `legacy` request and one `restaurant` outbox row per
+  recipient with its send state (B1, B2) and freezes queued/sending recipients as `failed/internal`
+  (B3), each guarded by `NOT EXISTS`, `user_version` set last). Every DDL is `IF NOT EXISTS`. Every
   operation is a single statement; the app uses no transactions (dedupe and daily queue cap are
-  one `INSERT ... SELECT ... ON CONFLICT DO NOTHING`)
-- `outreach/` — `EmailAddress` (normalisation and junk filter), `RecipientRepository` (also `Business`,
+  one `INSERT ... SELECT ... ON CONFLICT DO NOTHING`; an `INSERT ... SELECT ... ON CONFLICT` needs a
+  `WHERE` in its `SELECT`); inserted ids come from `RETURNING`, never `last_insert_rowid()`. `recipient`
+  is the restaurant identity (unique address, upload and pixel tokens, business, listing); its send
+  columns are frozen (new rows carry the filler `failed/internal`). Every mail is one `outbox` row
+  (`kind` `confirm`/`restaurant`/`notify`, status `queued`/`sending`/`sent`/`failed`/`skipped`), and
+  every restaurant row has a `request` (origin `visitor`/`admin`/`legacy`)
+- `outreach/` — `EmailAddress` (normalisation and junk filter), `RecipientRepository` (`submit`: the
+  deduplicating insert, then the request (`RequestRepository.insertForRecipient`) and its restaurant
+  mail; also `Business`,
   `LandingCounts` (sent, catalogue, no reaction, `replied`, and `open` = sent − replied − no reaction; the bar segments, definitions in `docs/RUNBOOK.md`), the public list queries, `listable(q)` with the recipient domain only, `delist`),
   `SubmissionRepository` (`findUploadable`, single-statement `submit`, `listPending`, `approve`/`reject`
-  from `pending` only), `OutreachWorker` (retry, daily send cap, transport pause, breaker), `template/`
+  from `pending` only; uploadable once a restaurant mail is sent or failed `post_data`/`interrupted`),
+  `OutboxRepository` (the send state machine: `selectDueRestaurant` one row per restaurant, `claim`
+  re-checking the per-restaurant throttle `RESTAURANT_MIN_INTERVAL_SECONDS`, `RESTAURANT_DAILY_CAP`,
+  `pre_data_permanent` and the submission in one statement, `revertToQueued` clearing `last_attempt_at`,
+  `skipAnswered`, `countSendCapSince(since, kinds)`; `MailKind`, `TerminalFailure`, `OutboxRow`),
+  `RequestRepository` (`insertForRecipient`, `enqueueRestaurantMail`, `reconcileConfirmed`,
+  `adoptOrphanRecipients`), `Maintenance` (the reconciles, at start and every
+  `MAINTENANCE_INTERVAL_SECONDS`; `maintenance.rows{action}`), `OutreachWorker` (per kind group: gate,
+  daily cap and transport pause; retry; a breaker fed and gating only restaurant mail; metrics
+  `outreach.sent{mail}`, `outreach.failed{kind,mail}`), `template/`
 - `mail/` — `Mailer` (`JakartaMailer`, `DisabledMailer`), `SmtpFailureClassifier`
 - `discovery/` — `PlaceSource` (`OverpassPlaceSource`), `Scraper` (`WebsiteScraper`), `SafeHttp` +
   `AddressPolicy` (SSRF guard: public addresses only, ports 80/443), `DiscoveryWorker` (one search
@@ -152,7 +173,7 @@ recommendation (a DE signal from OSM, else the website's `html lang`): after a p
 the UI language first); with a recommendation the pick is queued at once. The mail templates themselves are not UI text.
 The admin OIDC callback does not carry `?lang` (the header decides after login).
 
-Privacy rule: stored data is the address, language, status, attempts and timestamps, `pixel_token`
+Privacy rule: stored data is the address, language, the mail's status, attempts and timestamps (outbox), a request per mailed restaurant, `pixel_token`
 and `opened_at` (only with `READ_RECEIPT_ENABLED`), the business of a visitor confirm (OSM ref, name,
 city (OSM `addr:city`, else none), website by rule W; admin-queued rows store none)
 and `delisted_at`, submissions (menu URL, note, status, created and decided times; nothing about the
@@ -165,7 +186,7 @@ logged or put in metrics: client IPs, full addresses, upload tokens, pixel token
 verifiers, ID tokens, lookup ids, the lookup's posted name, typed suggestion fragments, suggestion rows and OSM refs, found candidate data, bare hosts of lookup scrapes, admin subjects, session or CSRF values and candidate names, addresses and URLs, business names,
 cities, websites and OSM refs of confirmed businesses, menu URLs and notes, and the admin Listings
 `?q=` value (`PrivacyLogTest` enforces it). Of URLs only full ones (website, menu URL, Upload-URL)
-are never logged; the recipient domain stays loggable (worker logs) and is shown on `/admin/listings`; worker logs carry only row id, recipient domain and failure
+are never logged; the recipient domain stays loggable (worker logs) and is shown on `/admin/listings`; worker logs carry only row id, mail kind, the recipient domain of a restaurant mail and failure
 kind, admin login logs only a fixed reason. Visitors never get a cookie (`VisitorCookieTest`); the
 only cookies are the admin login and session cookies, `Path=/admin`. The read receipt (`/o/<pixel_token>.gif`, `ReadReceipt.kt`) is off by default:
 only with `READ_RECEIPT_ENABLED=true` does the mail's HTML part carry the pixel and its first load

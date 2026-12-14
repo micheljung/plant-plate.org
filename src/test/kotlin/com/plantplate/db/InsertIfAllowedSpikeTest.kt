@@ -3,7 +3,8 @@ package com.plantplate.db
 import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.Test
-import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 
 class InsertIfAllowedSpikeTest {
   private val dir = Files.createTempDirectory("plant-plate-spike").toFile()
@@ -15,7 +16,8 @@ class InsertIfAllowedSpikeTest {
     dir.deleteRecursively()
   }
 
-  private fun insert(address: String, token: String, now: Long = 1_000L, queueCap: Long = 10L): Long =
+  /** The new row's id (RETURNING), or null on a conflict or at the cap. */
+  private fun insert(address: String, token: String, now: Long = 1_000L, queueCap: Long = 10L): Long? =
     db.queries.insertIfAllowed(
       address = address,
       language = "de",
@@ -28,23 +30,23 @@ class InsertIfAllowedSpikeTest {
       businessWebsite = null,
       dayStart = 0L,
       queueCap = queueCap,
-    ).value
+    ).executeAsOneOrNull()
 
   @Test
-  fun insertReturnsOneOnNewAddress() {
-    assertEquals(1L, insert("info@restaurant.ch", "t1"))
+  fun insertReturnsTheIdOfANewAddress() {
+    assertNotNull(insert("info@restaurant.ch", "t1"))
   }
 
   @Test
-  fun insertReturnsZeroOnConflict() {
-    assertEquals(1L, insert("info@restaurant.ch", "t1"))
-    assertEquals(0L, insert("info@restaurant.ch", "t2"))
+  fun insertReturnsNoRowOnConflict() {
+    assertNotNull(insert("info@restaurant.ch", "t1"))
+    assertNull(insert("info@restaurant.ch", "t2"))
   }
 
   @Test
-  fun insertReturnsZeroWhenQueueCapReached() {
-    assertEquals(1L, insert("a@restaurant.ch", "t1", queueCap = 2L))
-    assertEquals(1L, insert("b@restaurant.ch", "t2", queueCap = 2L))
-    assertEquals(0L, insert("c@restaurant.ch", "t3", queueCap = 2L))
+  fun insertReturnsNoRowWhenQueueCapReached() {
+    assertNotNull(insert("a@restaurant.ch", "t1", queueCap = 2L))
+    assertNotNull(insert("b@restaurant.ch", "t2", queueCap = 2L))
+    assertNull(insert("c@restaurant.ch", "t3", queueCap = 2L))
   }
 }

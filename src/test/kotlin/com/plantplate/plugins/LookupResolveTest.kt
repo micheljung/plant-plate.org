@@ -5,7 +5,6 @@ import com.plantplate.discovery.GlobalBudgetExhausted
 import com.plantplate.discovery.OsmPlace
 import com.plantplate.discovery.OsmRef
 import com.plantplate.discovery.ScrapeResult
-import com.plantplate.outreach.SubmitResult
 import com.plantplate.support.ALREADY_CONTACTED_TEXT
 import com.plantplate.support.QUEUED_TEXT
 import com.plantplate.support.TestModule
@@ -80,7 +79,7 @@ class LookupResolveTest {
     val id = assertNotNull(lookupIdIn(body))
     assertTrue(QUEUED_TEXT in confirm(id, language = "en").bodyAsText())
     val row = assertNotNull(t.repo.findByAddress("zq7tag@hiltl.ch"))
-    assertEquals("queued" to "en", row.status to row.language)
+    assertEquals("queued" to "en", t.seed.mail("zq7tag@hiltl.ch").status to row.language)
     assertEquals(HttpStatusCode.BadRequest, confirm(id).status)
     assertEquals(1, t.rowCount())
     assertTrue("lookup_resolve_total{outcome=\"found\"}" in metrics())
@@ -100,7 +99,7 @@ class LookupResolveTest {
     assertNull(lookupIdIn(body), "no confirm step")
     assertEquals(listOf("https://foo.ch/"), t.scraper.calls)
     val row = assertNotNull(t.repo.findByAddress("zq7kontakt@foo.ch"))
-    assertEquals("queued" to "de", row.status to row.language)
+    assertEquals("queued" to "de", t.seed.mail("zq7kontakt@foo.ch").status to row.language)
     assertEquals("https://foo.ch/", row.business_website)
     assertTrue("lookup_confirm_total{outcome=\"pick_queued\"}" in metrics())
   }
@@ -286,7 +285,7 @@ class LookupResolveTest {
   fun aFullQueueAnswersTheResolveWithoutAnOverpassCall() = testApplication {
     val t = module("DAILY_QUEUE_CAP" to "1", "ADMIN_QUEUE_RESERVE" to "0")
     install(t)
-    assertEquals(SubmitResult.Queued, t.repo.submit("other@elsewhere.ch", "de"))
+    t.seed.queued("other@elsewhere.ch")
     val response = resolve()
     assertEquals(HttpStatusCode.ServiceUnavailable, response.status)
     assertTrue("Daily limit reached" in response.bodyAsText())
@@ -298,7 +297,7 @@ class LookupResolveTest {
   fun anAlreadyContactedAddressGetsTodaysMessage() = testApplication {
     val t = module()
     install(t)
-    assertEquals(SubmitResult.Queued, t.repo.submit("zq7tag@hiltl.ch", "de"))
+    t.seed.queued("zq7tag@hiltl.ch")
     val response = confirm(assertNotNull(lookupIdIn(resolve().bodyAsText())))
     assertEquals(HttpStatusCode.OK, response.status)
     assertTrue(ALREADY_CONTACTED_TEXT in response.bodyAsText())
