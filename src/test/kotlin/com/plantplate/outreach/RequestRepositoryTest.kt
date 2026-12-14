@@ -1,5 +1,6 @@
 package com.plantplate.outreach
 
+import com.plantplate.support.testRequests
 import com.plantplate.config.Secret
 import com.plantplate.db.Database
 import com.plantplate.db.Outbox
@@ -32,8 +33,8 @@ class RequestRepositoryTest {
   private val db = Database.open(path)
   private val crypto = VisitorCrypto(Secret(TEST_VISITOR_DATA_KEY), Secret(TEST_VISITOR_HASH_KEY))
   private val outbox = OutboxRepository(db, clock, Duration.ofSeconds(60), 10)
-  private val repo = RecipientRepository(db, clock, 100)
-  private val seed = Seed(repo, outbox)
+  private val repo = RecipientRepository(db, clock)
+  private val seed = Seed(repo, outbox, testRequests(db, clock))
   private val submissions = SubmissionRepository(db, clock)
 
   @AfterTest

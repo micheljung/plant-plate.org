@@ -1,7 +1,8 @@
 package com.plantplate.plugins
 
 import com.plantplate.support.TestModule
-import com.plantplate.support.confirm
+import com.plantplate.support.confirmRequest
+import com.plantplate.support.request
 import com.plantplate.support.install
 import com.plantplate.support.lookup
 import com.plantplate.support.lookupIdIn
@@ -39,12 +40,19 @@ class NoVeganOnPublicPagesTest {
     for (lang in listOf("de", "en")) {
       val q = "?lang=$lang"
       for (path in listOf("/", "/privacy", "/impressum")) bodies["$path$q"] = client.get("$path$q")
-      // The visitor flow's status pages: no pick, a pick asking for the language, queued, resolve failed.
+      // The visitor flow's pages: no pick, the request form, check inbox, invalid address, the confirm
+      // link's page, confirmed, invalid link, resolve failed; and with the intake off below.
       bodies["no-pick $lang"] = lookup(osm = null, path = "/lookup$q")
       t.seedPick("N1", address = "info-$lang@linde.ch", name = "Linde")
       val language = lookup(osm = "N1", path = "/lookup$q")
-      bodies["language $lang"] = language
-      bodies["queued $lang"] = confirm(assertNotNull(lookupIdIn(language.bodyAsText())), path = "/confirm$q")
+      bodies["request-form $lang"] = language
+      val lookupId = assertNotNull(lookupIdIn(language.bodyAsText()))
+      bodies["invalid-address $lang"] = request(lookupId, email = "nope", path = "/request$q")
+      bodies["check-inbox $lang"] = request(lookupId, path = "/request$q")
+      val token = assertNotNull(t.lastConfirmToken())
+      bodies["confirm-page $lang"] = client.get("/request/confirm/$token$q")
+      bodies["confirmed $lang"] = confirmRequest(token, query = q)
+      bodies["confirm-invalid $lang"] = client.get("/request/confirm/bogus$q")
       t.placeSource.lockHeld = true
       bodies["resolve-failed $lang"] = lookup(osm = "N1", path = "/lookup$q")
       t.placeSource.lockHeld = false
@@ -69,6 +77,7 @@ class NoVeganOnPublicPagesTest {
     }
 
     assertEquals(HttpStatusCode.BadRequest, bodies.getValue("no-pick de").status)
+    assertTrue("Danke, deine Anfrage ist bestätigt!" in bodies.getValue("confirmed de").bodyAsText())
     assertEquals(HttpStatusCode.ServiceUnavailable, bodies.getValue("resolve-failed en").status)
     assertTrue("name=\"offer_confirmed\"" in bodies.getValue("upload-form en").bodyAsText())
     assertTrue("Linde de" in bodies.getValue("/catalogue de").bodyAsText())
@@ -77,6 +86,31 @@ class NoVeganOnPublicPagesTest {
       val body = response.bodyAsText()
       assertTrue(body.startsWith("<!DOCTYPE html>"), "$name: ${response.status}")
       assertFalse(vegan.containsMatchIn(body), "$name says vegan")
+    }
+  }
+
+  /** The intake switched off: the paused pick and the 503 pages of the request and the confirm link. */
+  @Test
+  fun noPausedPageSaysVegan() {
+    TestModule("VISITOR_MAIL_ENABLED" to "false").use { paused ->
+      testApplication {
+        install(paused)
+        paused.seedPick("N1", address = "info@linde.ch", name = "Linde")
+        for (lang in listOf("de", "en")) {
+          val q = "?lang=$lang"
+          val pick = lookup(osm = "N1", path = "/lookup$q")
+          val request = request("A".repeat(22), path = "/request$q")
+          val link = client.get("/request/confirm/${"A".repeat(22)}$q")
+          assertEquals(HttpStatusCode.ServiceUnavailable, request.status)
+          assertEquals(HttpStatusCode.ServiceUnavailable, link.status)
+          if (lang == "de") assertTrue("Anfragen sind gerade pausiert" in pick.bodyAsText())
+          for ((name, response) in listOf("pick" to pick, "request" to request, "link" to link)) {
+            val body = response.bodyAsText()
+            assertTrue(body.startsWith("<!DOCTYPE html>"), "$name $lang")
+            assertFalse(vegan.containsMatchIn(body), "paused $name $lang says vegan")
+          }
+        }
+      }
     }
   }
 }

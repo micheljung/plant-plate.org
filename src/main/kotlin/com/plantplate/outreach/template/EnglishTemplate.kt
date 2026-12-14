@@ -26,7 +26,10 @@ val EnglishTemplate = OutreachTemplate(
       Bold("We are not selling anything."),
       Text(
         " There is no company, no product and no invoice behind this message – just a " +
-          "volunteer project. This e-mail is our only request to you; we will not contact you again.",
+          "volunteer project. We are writing to you because a guest asked about plant-based dishes " +
+          "at your place through plant-plate.org – {{Anfragen}} so far. You will receive a message " +
+          "like this for every further request{{Tageslimit}} until you have replied through your link " +
+          "below; after that we will not write to you again. {{Antwort-Hinweis}}",
       ),
     ),
     Paragraph(

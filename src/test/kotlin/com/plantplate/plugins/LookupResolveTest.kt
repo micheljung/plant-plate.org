@@ -5,10 +5,10 @@ import com.plantplate.discovery.GlobalBudgetExhausted
 import com.plantplate.discovery.OsmPlace
 import com.plantplate.discovery.OsmRef
 import com.plantplate.discovery.ScrapeResult
-import com.plantplate.support.ALREADY_CONTACTED_TEXT
-import com.plantplate.support.QUEUED_TEXT
+import com.plantplate.support.CONFIRMED_TEXT
 import com.plantplate.support.TestModule
-import com.plantplate.support.confirm
+import com.plantplate.support.request
+import com.plantplate.support.requestAndConfirm
 import com.plantplate.support.install
 import com.plantplate.support.lookup
 import com.plantplate.support.lookupIdIn
@@ -24,7 +24,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** `POST /lookup` with `osm` (a picked suggestion): resolve, confirm, not-found and the 503 status page. */
+/** `POST /lookup` with `osm` (a picked suggestion): resolve, the request form, not-found and the 503 status page. */
 class LookupResolveTest {
   private val modules = mutableListOf<TestModule>()
 
@@ -58,7 +58,7 @@ class LookupResolveTest {
   ) = lookup(osm = osm, name = name, path = path, headers = headers)
 
   @Test
-  fun aPickWithoutALanguageSignalAsksOnlyForTheLanguageAndConfirmQueuesItOnce() = testApplication {
+  fun aPickWithoutALanguageSignalAsksForTheLanguageAndQueuesNothing() = testApplication {
     val t = module()
     install(t)
     val response = resolve()
@@ -66,7 +66,7 @@ class LookupResolveTest {
     assertEquals("no-store", response.headers[HttpHeaders.CacheControl])
     assertNull(response.headers[HttpHeaders.SetCookie])
     val body = response.bodyAsText()
-    assertEquals(1, Regex("""action="/confirm"""").findAll(body).count(), body)
+    assertEquals(1, Regex("""action="/request"""").findAll(body).count(), body)
     assertTrue("Which language should we write in?" in body, body)
     assertFalse("Is this the right place?" in body || "<select" in body, body)
     // One button per language, the UI language (en) first.
@@ -75,18 +75,18 @@ class LookupResolveTest {
     assertTrue("Hiltl" in body && "Sihlstrasse 28, Zürich" in body, body)
     for (secret in listOf("zq7tag", "@")) assertFalse(secret in body, secret)
     assertEquals(1, t.placeSource.findByIdCalls.get())
-    assertEquals(0, t.rowCount(), "nothing is queued before the language is chosen")
+    assertEquals(0L, t.requestCount(), "the pick stores nothing")
     val id = assertNotNull(lookupIdIn(body))
-    assertTrue(QUEUED_TEXT in confirm(id, language = "en").bodyAsText())
+    assertTrue(CONFIRMED_TEXT in requestAndConfirm(t, id, language = "en").bodyAsText())
     val row = assertNotNull(t.repo.findByAddress("zq7tag@hiltl.ch"))
     assertEquals("queued" to "en", t.seed.mail("zq7tag@hiltl.ch").status to row.language)
-    assertEquals(HttpStatusCode.BadRequest, confirm(id).status)
+    assertEquals(HttpStatusCode.BadRequest, request(id).status)
     assertEquals(1, t.rowCount())
     assertTrue("lookup_resolve_total{outcome=\"found\"}" in metrics())
   }
 
   @Test
-  fun aPickWithAWebsiteIsScrapedOnItsOwnDomainAndQueuedInItsLanguageAtOnce() = testApplication {
+  fun aPickWithAWebsiteIsScrapedOnItsOwnDomainAndItsLanguageRidesInTheForm() = testApplication {
     val t = module()
     install(t)
     t.placeSource.byId[n1] = OsmPlace("node/1", "Hiltl", "https://foo.ch", null)
@@ -94,90 +94,42 @@ class LookupResolveTest {
     val response = resolve()
     assertEquals(HttpStatusCode.OK, response.status)
     val body = response.bodyAsText()
-    assertTrue(QUEUED_TEXT in body, body)
+    assertTrue("<input type=\"hidden\" name=\"language\" value=\"de\">" in body, body)
+    assertFalse("Which language should we write in?" in body, body)
     assertFalse("zq7kontakt" in body)
-    assertNull(lookupIdIn(body), "no confirm step")
     assertEquals(listOf("https://foo.ch/"), t.scraper.calls)
+    assertEquals(0L, t.requestCount(), "nothing is stored before the request")
+    assertTrue(CONFIRMED_TEXT in requestAndConfirm(t, assertNotNull(lookupIdIn(body))).bodyAsText())
     val row = assertNotNull(t.repo.findByAddress("zq7kontakt@foo.ch"))
     assertEquals("queued" to "de", t.seed.mail("zq7kontakt@foo.ch").status to row.language)
     assertEquals("https://foo.ch/", row.business_website)
-    assertTrue("lookup_confirm_total{outcome=\"pick_queued\"}" in metrics())
   }
 
   @Test
-  fun aPickWithAGermanSignalIsQueuedOnceAndAPickAgainSaysAlreadyContacted() = testApplication {
-    val t = module()
-    install(t)
-    t.placeSource.byId[n1] = OsmPlace("node/1", "Cafe Berlin", null, "zq7tag@cafe-berlin.de", place = "Berlin", postcode = "10115")
-    assertTrue(QUEUED_TEXT in resolve().bodyAsText())
-    val again = resolve()
-    assertEquals(HttpStatusCode.OK, again.status)
-    assertTrue(ALREADY_CONTACTED_TEXT in again.bodyAsText())
-    assertEquals(1, t.rowCount())
-    assertEquals("de", assertNotNull(t.repo.findByAddress("zq7tag@cafe-berlin.de")).language)
-    assertTrue("lookup_confirm_total{outcome=\"pick_already_contacted\"}" in metrics())
-  }
-
-  @Test
-  fun aPickWithAnEnglishPageIsQueuedInEnglishAndAFrenchPageAsksForTheLanguage() = testApplication {
+  fun aPickWithAnEnglishPageCarriesEnglishAndAFrenchPageAsksForTheLanguage() = testApplication {
     val t = module()
     install(t)
     t.placeSource.byId[n1] = OsmPlace("node/1", "Hiltl", "https://foo.ch", null)
     t.scraper.results["https://foo.ch/"] = ScrapeResult("zq7kontakt@foo.ch", "en-US")
-    assertTrue(QUEUED_TEXT in resolve().bodyAsText())
-    assertEquals("en", assertNotNull(t.repo.findByAddress("zq7kontakt@foo.ch")).language)
+    assertTrue("name=\"language\" value=\"en\"" in resolve().bodyAsText())
     val n2 = OsmRef.parse("N2")!!
     t.placeSource.byId[n2] = OsmPlace("node/2", "Café Rive", "https://bar.ch", null)
     t.scraper.results["https://bar.ch/"] = ScrapeResult("zq7kontakt@bar.ch", "fr-CH")
     val body = resolve(osm = "N2").bodyAsText()
     assertTrue("Which language should we write in?" in body, body)
-    assertNull(t.repo.findByAddress("zq7kontakt@bar.ch"), "an unsupported page language is no signal")
+    assertEquals(0L, t.requestCount())
   }
 
   @Test
-  fun aPickWithAKnownLanguageButNoOriginEvidenceAsksInsteadOfQueueing() = testApplication {
+  fun aGermanSignalWithoutOriginEvidenceStillOnlyShowsTheForm() = testApplication {
     val t = module()
     install(t)
     t.placeSource.byId[n1] = OsmPlace("node/1", "Cafe Berlin", null, "zq7tag@cafe-berlin.de", place = "Berlin", postcode = "10115")
-    val bare = resolve(headers = emptyMap())
-    assertEquals(HttpStatusCode.OK, bare.status)
-    val body = bare.bodyAsText()
-    assertTrue("Which language should we write in?" in body, body)
-    assertEquals(0, t.rowCount(), "no write without positive same-origin evidence")
-    // Sec-Fetch-Site: same-origin alone is evidence too, and the no-script full page is the result page.
-    val fetched = resolve(headers = mapOf("Sec-Fetch-Site" to "same-origin"))
-    assertEquals("no-store", fetched.headers[HttpHeaders.CacheControl])
-    val page = fetched.bodyAsText()
-    assertTrue(QUEUED_TEXT in page && "<html" in page, page)
-    assertEquals(1, t.rowCount())
-  }
-
-  @Test
-  fun picksQueuedAtOnceSpendTheClientsQueueBudget() = testApplication {
-    val t = module("RATE_LIMIT_PER_HOUR" to "1")
-    install(t)
-    t.placeSource.byId[n1] = OsmPlace("node/1", "Cafe Berlin", null, "zq7tag@cafe-berlin.de", place = "Berlin", postcode = "10115")
-    t.placeSource.byId[OsmRef.parse("N2")!!] = OsmPlace("node/2", "Cafe Mitte", null, "zq7tag@cafe-mitte.de", place = "Berlin", postcode = "10117")
-    assertTrue(QUEUED_TEXT in resolve().bodyAsText())
-    assertEquals(HttpStatusCode.TooManyRequests, resolve(osm = "N2").status)
-    assertEquals(1, t.rowCount())
-    assertTrue("lookup_confirm_total{outcome=\"pick_rate_limited\"}" in metrics())
-    // A new hour, a new budget.
-    t.clock.advance(java.time.Duration.ofHours(1))
-    assertTrue(QUEUED_TEXT in resolve(osm = "N2").bodyAsText())
-    assertEquals(2, t.rowCount())
-  }
-
-  @Test
-  fun aPickWithAKnownLanguageOverTheDailyCapIsA503() = testApplication {
-    val t = module("DAILY_QUEUE_CAP" to "1", "ADMIN_QUEUE_RESERVE" to "0")
-    install(t)
-    t.placeSource.byId[n1] = OsmPlace("node/1", "Cafe Berlin", null, "zq7tag@cafe-berlin.de", place = "Berlin", postcode = "10115")
-    t.placeSource.byId[OsmRef.parse("N2")!!] = OsmPlace("node/2", "Cafe Mitte", null, "zq7tag@cafe-mitte.de", place = "Berlin", postcode = "10117")
-    assertTrue(QUEUED_TEXT in resolve().bodyAsText())
-    val full = resolve(osm = "N2")
-    assertEquals(HttpStatusCode.ServiceUnavailable, full.status)
-    assertEquals(1, t.rowCount())
+    for (headers in listOf(emptyMap(), mapOf("Sec-Fetch-Site" to "same-origin"))) {
+      val page = resolve(headers = headers).bodyAsText()
+      assertTrue("name=\"language\" value=\"de\"" in page && "<html" in page, page)
+    }
+    assertEquals(0L, t.requestCount(), "a pick never writes")
   }
 
   @Test
@@ -282,26 +234,15 @@ class LookupResolveTest {
   }
 
   @Test
-  fun aFullQueueAnswersTheResolveWithoutAnOverpassCall() = testApplication {
-    val t = module("DAILY_QUEUE_CAP" to "1", "ADMIN_QUEUE_RESERVE" to "0")
-    install(t)
-    t.seed.queued("other@elsewhere.ch")
-    val response = resolve()
-    assertEquals(HttpStatusCode.ServiceUnavailable, response.status)
-    assertTrue("Daily limit reached" in response.bodyAsText())
-    assertEquals(0, t.placeSource.findByIdCalls.get())
-    assertTrue("lookup_resolve_total{outcome=\"queue_full\"}" in metrics())
-  }
-
-  @Test
-  fun anAlreadyContactedAddressGetsTodaysMessage() = testApplication {
+  fun anAlreadyContactedAddressStillTakesARequest() = testApplication {
     val t = module()
     install(t)
     t.seed.queued("zq7tag@hiltl.ch")
-    val response = confirm(assertNotNull(lookupIdIn(resolve().bodyAsText())))
+    val response = requestAndConfirm(t, assertNotNull(lookupIdIn(resolve().bodyAsText())))
     assertEquals(HttpStatusCode.OK, response.status)
-    assertTrue(ALREADY_CONTACTED_TEXT in response.bodyAsText())
+    assertTrue(CONFIRMED_TEXT in response.bodyAsText())
     assertEquals(1, t.rowCount())
+    assertEquals(2, t.outbox.restaurantMails(t.seed.recipient("zq7tag@hiltl.ch").id).size)
   }
 
   @Test

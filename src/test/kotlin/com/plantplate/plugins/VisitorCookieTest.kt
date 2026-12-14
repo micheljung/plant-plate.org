@@ -7,7 +7,8 @@ import com.plantplate.discovery.OsmRef
 import com.plantplate.discovery.Suggestion
 import com.plantplate.support.TestModule
 import com.plantplate.support.install
-import com.plantplate.support.confirm
+import com.plantplate.support.confirmRequest
+import com.plantplate.support.request
 import com.plantplate.support.lookup
 import com.plantplate.support.lookupIdIn
 import com.plantplate.support.suggest
@@ -67,19 +68,28 @@ class VisitorCookieTest {
         t.placeSource.lockHeld = true
         responses += lookup(osm = "N1", headers = mapOf("X-VG-Fragment" to "1")) // 503 fragment
         t.placeSource.lockHeld = false
-        // Every confirm outcome.
+        // Every request outcome.
         val matches = lookup(osm = "N1")
         responses += matches
         val id = assertNotNull(lookupIdIn(matches.bodyAsText()))
-        responses += confirm(id, "9") // out of range: expired, spends the id
-        responses += confirm(id) // spent
+        responses += request(id, email = "not-an-address") // invalid address, not spent
+        responses += request(id, language = "fr") // invalid language, not spent
+        responses += request(id, email = "zq7visitor@mailbox.ch", reply = true, notify = true) // created
+        responses += request(id) // spent
         val again = assertNotNull(lookupIdIn(lookup(osm = "N1").also { responses += it }.bodyAsText()))
-        responses += confirm(again, "0") // queued
-        val last = assertNotNull(lookupIdIn(lookup(osm = "N1").also { responses += it }.bodyAsText()))
-        responses += confirm(last, "0") // already contacted
-        responses += confirm("nope")
-        responses += confirm("nope", website = "bot")
-        responses += confirm("nope", headers = mapOf("Origin" to "https://evil.example"))
+        responses += request(again, email = "zq7visitor@mailbox.ch") // the same visitor again
+        responses += request("nope")
+        responses += request("nope", website = "bot")
+        responses += request("nope", headers = mapOf("Origin" to "https://evil.example"))
+        // Every confirm link outcome: page, invalid, forbidden, confirmed, repeat.
+        val confirmToken = assertNotNull(t.lastConfirmToken())
+        responses += client.get("/request/confirm/$confirmToken")
+        responses += client.get("/request/confirm/${"A".repeat(22)}")
+        responses += client.get("/request/confirm/bogus")
+        responses += confirmRequest(confirmToken, headers = mapOf("Origin" to "https://evil.example"))
+        responses += confirmRequest(confirmToken)
+        responses += confirmRequest(confirmToken)
+        responses += confirmRequest("A".repeat(22))
         val pixel = t.repo.findByAddress("zq7tag@hiltl.ch")!!.pixel_token!!
         responses += client.get("/o/$pixel.gif")
         responses += client.get("/o/${"0".repeat(32)}.gif")

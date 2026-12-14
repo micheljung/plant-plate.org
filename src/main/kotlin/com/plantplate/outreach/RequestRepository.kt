@@ -44,6 +44,11 @@ enum class ConfirmResult {
   CapReached,
 }
 
+/** What the confirm link's page shows; [toString] holds no name. */
+class ConfirmPage(val requestId: Long, val businessName: String?, val confirmed: Boolean) {
+  override fun toString(): String = "ConfirmPage(id=$requestId, confirmed=$confirmed)"
+}
+
 /** [requestId] is set for [ConfirmResult.Confirmed] and [ConfirmResult.AlreadyConfirmed]. [toString] holds no token. */
 class Confirmation(val result: ConfirmResult, val requestId: Long?) {
   override fun toString(): String = "Confirmation($result, id=$requestId)"
@@ -98,13 +103,6 @@ class RequestRepository(
 
   private val queries = db.requestQueries
   private val outbox = db.outboxQueries
-
-  /**
-   * The request of the recipient [recipientId] just written by [RecipientRepository.submit], confirmed
-   * at once; null when [adoptOrphanRecipients] already gave the recipient one.
-   */
-  suspend fun insertForRecipient(recipientId: Long, origin: String): Long? =
-    db.io { queries.insertForRecipient(origin = origin, recipientId = recipientId).executeAsOneOrNull() }
 
   /**
    * A visitor's unconfirmed request for the restaurant [restaurantAddress], one statement: the
@@ -224,9 +222,8 @@ class RequestRepository(
    * Admin approval: an `admin` request for [address], confirmed at once, under
    * `DAILY_QUEUE_CAP - ADMIN_QUEUE_RESERVE`, then [completeConfirmed]. A known restaurant (a recipient
    * or a confirmed request) is [QueueResult.AlreadyContacted]; an unconfirmed visitor request never
-   * blocks it. Until the visitor path moves to [createUnconfirmed], a visitor's
-   * [RecipientRepository.submit] racing this on the same new address can leave the single request
-   * attributed to `admin` (the visitor's count is lost); accepted for this transition.
+   * blocks it, so a visitor confirm racing this on the same new address can rarely give the restaurant
+   * two mails (accepted, plan Open Question 19).
    */
   suspend fun createAdmin(address: String, language: String): QueueResult {
     val now = clock.millis()
@@ -251,6 +248,18 @@ class RequestRepository(
 
   /** [countRequests] by restaurant address, also before the requests are linked. */
   suspend fun countRequestsByAddress(address: String): Long = db.io { queries.countRequestsByAddress(address).executeAsOne() }
+
+  /**
+   * The confirm page of [token]: the restaurant's name (null for none) of a request that is confirmed
+   * or still unexpired; null for an unknown, expired or purged token.
+   */
+  suspend fun confirmPage(token: String): ConfirmPage? {
+    val row = db.io { queries.findConfirmPage(confirmHash(token), clock.millis()).executeAsOneOrNull() } ?: return null
+    return ConfirmPage(row.id, row.business_name, row.confirmed_at != null)
+  }
+
+  /** Unexpired unconfirmed visitor requests; an aggregate for the admin dashboard. */
+  suspend fun countUnconfirmed(): Long = db.io { queries.countUnconfirmed(clock.millis()).executeAsOne() }
 
   /** Requests confirmed since [since] (epoch millis): the `DAILY_QUEUE_CAP` count. */
   suspend fun countConfirmedSince(since: Long): Long = db.io { queries.countConfirmedSince(since).executeAsOne() }
@@ -311,12 +320,6 @@ class RequestRepository(
     }
     return enqueued
   }
-
-  /**
-   * Migration B1, also run by `Maintenance` while [RecipientRepository.submit] writes a recipient before
-   * its request: a `legacy` request for every recipient without one. Returns the number adopted.
-   */
-  suspend fun adoptOrphanRecipients(): Long = db.io { queries.adoptOrphanRecipients().value }
 
   companion object {
     /** How far back a periodic [reconcileConfirmed] looks for linked requests without a mail. */

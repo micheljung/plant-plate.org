@@ -14,6 +14,7 @@ import com.plantplate.outreach.template.GermanTemplate
 import com.plantplate.outreach.template.OutreachTemplate
 import com.plantplate.outreach.template.Placeholder
 import com.plantplate.outreach.template.RenderedMail
+import com.plantplate.outreach.template.RestaurantPhrases
 import com.plantplate.outreach.template.TemplateRenderer
 import io.micrometer.core.instrument.Counter
 import io.micrometer.core.instrument.Gauge
@@ -250,7 +251,11 @@ class OutreachWorker(
 
   private fun renderRestaurant(row: OutboxRow): OutgoingMail {
     val template = if (row.language == "en") EnglishTemplate else GermanTemplate
+    val replyTo = replyTo(row)
     val values = mapOf(
+      Placeholder.REQUEST_COUNT to RestaurantPhrases.requestCount(template.language, row.requestCount),
+      Placeholder.REPLY_NOTE to RestaurantPhrases.replyNote(template.language, toGuest = replyTo != null),
+      Placeholder.DAILY_LIMIT to RestaurantPhrases.dailyLimit(template.language, config.restaurantDailyCap),
       Placeholder.WEBSITE_URL to (config.websiteUrl ?: "${config.publicBaseUrl}/tips/${template.language}"),
       // Both derived: the catalogue is the directory, and the upload page lives on this server.
       Placeholder.DIRECTORY_URL to "${config.publicBaseUrl}/catalogue",
@@ -266,7 +271,7 @@ class OutreachWorker(
       subject = rendered.subject,
       textBody = rendered.text,
       htmlBody = rendered.html,
-      replyTo = replyTo(row),
+      replyTo = replyTo,
     )
   }
 

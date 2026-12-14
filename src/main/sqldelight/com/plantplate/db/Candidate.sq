@@ -1,5 +1,5 @@
 -- A place found by discovery. Candidates never enter the queue themselves: approval goes through
--- recipient.insertIfAllowed, so the recipient table stays the only dedupe registry. All times are
+-- RequestRepository.createAdmin (an 'admin' request), so recipient and request stay the only dedupe registry. All times are
 -- epoch millis UTC. scraped_at stays NULL until the address source is settled: set at insert when the
 -- OSM tags carry an e-mail address, otherwise by setScrapeResult once the website was scraped, or by
 -- an admin edit (so neither an in-flight scrape nor a later adoption overwrites the correction).

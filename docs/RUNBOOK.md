@@ -10,14 +10,14 @@ be >= 1 (except `LOOKUP_GLOBAL_PER_HOUR` and `SUGGEST_GLOBAL_PER_HOUR`, which ma
 
 | Variable | Default | Required | Meaning |
 |---|---|---|---|
-| `PUBLIC_BASE_URL` | none | yes | Public `https://` origin of the site (`http://` only for localhost). Used by the `Origin`/`Referer` check on `POST /lookup`, `POST /confirm` and `POST /upload/<token>`, and as the base of the mail links `{{Upload-URL}}` (`$PUBLIC_BASE_URL/upload/<token>`) and `{{Verzeichnis-URL}}` (`$PUBLIC_BASE_URL/catalogue`). |
+| `PUBLIC_BASE_URL` | none | yes | Public `https://` origin of the site (`http://` only for localhost). Used by the `Origin`/`Referer` check on `POST /lookup`, `POST /request`, `POST /request/confirm/<token>` and `POST /upload/<token>`, and as the base of the mail links `{{Upload-URL}}`, the confirmation link (`$PUBLIC_BASE_URL/upload/<token>`) and `{{Verzeichnis-URL}}` (`$PUBLIC_BASE_URL/catalogue`). |
 | `WEBSITE_URL` | `$PUBLIC_BASE_URL/tips/<lang>` | no | `{{Website-URL}}` in the e-mail. `https://` URL, used verbatim when set. Unset, each mail links the built-in tips page in its own language (`/tips/de`, `/tips/en`). |
 | `SENDER_NAME` | none | yes | `{{Absendername}}` in the e-mail. |
 | `INITIATIVE_NAME` | none | yes | `{{Initiativenname}}` in the e-mail. |
 | `PORT` | `8080` | no | HTTP port. |
 | `DB_PATH` | `./data/plant-plate.db` | no | SQLite file. The image sets `/data/plant-plate.db`. |
-| `SENDING_ENABLED` | `false` | no | `true` turns on restaurant mails. While `false`, confirmed lookups are queued and never sent. |
-| `VISITOR_MAIL_ENABLED` | `false` | no | `true` turns on visitor mails (confirmation and notification mails of visitor requests). The intake routes come in a later release; see [Visitor requests](#visitor-requests). |
+| `SENDING_ENABLED` | `false` | no | `true` turns on restaurant mails. While `false`, confirmed requests are counted and their restaurant mails stay queued. **Pass the [legal gate](#legal-gate-before-sending_enabledtrue) first.** |
+| `VISITOR_MAIL_ENABLED` | `false` | no | `true` opens the visitor intake (`POST /request`, the confirmation link) and turns on visitor mails (confirmation and notification). While `false`, a pick shows the restaurant and its count with "requests are paused", and `/request` and the link answer 503 and store nothing. See [Visitor requests](#visitor-requests). |
 | `VISITOR_DATA_KEY` | unset | if either flag | AES-256 key for visitor addresses and confirmation tokens at rest: base64 of exactly 32 bytes (`openssl rand -base64 32`). Required when `VISITOR_MAIL_ENABLED` or `SENDING_ENABLED` is `true`. |
 | `VISITOR_HASH_KEY` | unset | if either flag | HMAC key for the visitor hashes (dedupe, count, per-address limit): base64 of exactly 32 bytes, different from `VISITOR_DATA_KEY`. Required when either flag is `true`. |
 | `CONFIRM_TTL_HOURS` | `24` | no | How long a confirmation link stays valid; an unconfirmed request is purged afterwards. |
@@ -30,7 +30,7 @@ be >= 1 (except `LOOKUP_GLOBAL_PER_HOUR` and `SUGGEST_GLOBAL_PER_HOUR`, which ma
 | `SMTP_PASSWORD` | unset | no | SMTP password (masked in logs). |
 | `SMTP_FROM` | empty | if either flag | Envelope and header sender. Bounces go here and are never processed. |
 | `SMTP_SECURITY` | `starttls` | no | `starttls`, `ssl` or `none`. `none` is accepted only for a localhost `SMTP_HOST`. |
-| `RATE_LIMIT_PER_HOUR` | `5` | no | Confirms (`POST /confirm`) per client IP per hour; picks queued at once on `POST /lookup` (known mail language, positive same-origin evidence) spend a separate budget of the same size. |
+| `RATE_LIMIT_PER_HOUR` | `5` | no | Requests (`POST /request`) per client IP per hour; the confirmation link's POST and the upload POST each have their own bucket of the same size. |
 | `LOOKUP_RATE_LIMIT_PER_HOUR` | `10` | no | Lookups (`POST /lookup`) per client IP per hour. |
 | `LOOKUP_NET_RATE_LIMIT_PER_HOUR` | `30` | no | Lookups per IPv4 /24 or IPv6 /48 per hour. |
 | `LOOKUP_GLOBAL_PER_HOUR` | `120` | no | Overpass requests per hour for visitor lookups, process-wide. Integer >= 0; `0` pauses the lookup (see Pausing the lookup). |
@@ -92,8 +92,29 @@ docker run --rm -v plant-plate-data:/data -v "$PWD":/backup alpine \
 
 Sending is off until `SENDING_ENABLED=true` with `SMTP_HOST`, `SMTP_FROM` and both visitor keys set (see [Visitor requests](#visitor-requests)). Use
 `SMTP_SECURITY=starttls` (port 587) or `ssl` (port 465). Before enabling, set up SPF, DKIM and
-DMARC for the `SMTP_FROM` domain. Each address is mailed once, with no follow-ups. Start with the
-default caps and watch the first sends.
+DMARC for the `SMTP_FROM` domain. A restaurant gets one mail per confirmed visitor request (at most
+one per `RESTAURANT_MIN_INTERVAL_SECONDS` and `RESTAURANT_DAILY_CAP` a day) until it answers through
+its upload link. Start with the default caps and watch the first sends.
+
+### Legal gate before `SENDING_ENABLED=true`
+
+Do not set `SENDING_ENABLED=true` (and do not open the intake with `VISITOR_MAIL_ENABLED=true`)
+before this check is signed off here (date, who, scope):
+
+1. **Repeated business mail without an opt-out.** Each confirmed visitor request sends the
+   restaurant one more mail (bounded by the throttle and `RESTAURANT_DAILY_CAP`) until it answers.
+   Have a lawyer check this against CH (UWG Art. 3 Abs. 1 lit. o) and DE (UWG §7, GDPR for sole
+   traders) for the mail wording in `outreach/template/` (it states that the mail follows guest
+   requests, the daily limit and that we stop after a reply).
+2. **Visitor data.** The visitor's address stored encrypted until no mail needs it, the two hashes
+   (one kept as long as the confirmed request exists), the consents, the confirmation expiry, and the
+   `/privacy` text that describes them.
+3. **Reply-To.** With the visitor's consent the restaurant mail carries the visitor's address as
+   Reply-To.
+4. **Confirmation and notification mails** go only to the visitor who typed the address and
+   confirmed; they carry no advertising.
+
+Signed off: _(date, name, scope)_
 
 ## Upload page
 
@@ -102,7 +123,7 @@ that it offers clearly labelled plant-based dishes (checkbox `offer_confirmed`),
 files); the submission waits as `pending` for an admin. Only a named recipient (confirmed by a
 visitor) whose mail may have been delivered (`sent`, or `failed` with `post_data`/`interrupted`)
 and that has not submitted yet gets the form; every other link shows one neutral page. One
-submission per address. `POST` is limited per client like `POST /confirm` (`RATE_LIMIT_PER_HOUR`).
+submission per address. `POST` is limited per client like `POST /request` (`RATE_LIMIT_PER_HOUR`).
 Metric: `upload_total{outcome}` (`form`, `neutral`, `submitted`, `duplicate`, `invalid`, `forbidden`).
 
 ### Upgrade note: `UPLOAD_BASE_URL` and `DIRECTORY_URL` retired
@@ -168,8 +189,26 @@ never listed, and their upload link shows the neutral page.
 
 ## Visitor requests
 
-The backend for per-visitor requests is in place; the public intake and confirmation pages come in
-a later release. A visitor request stores the restaurant, the business, the mail language, the
+After a pick the visitor sees the restaurant and its count ("N people have asked"), enters their own
+e-mail address and may tick two consents, both off by default: (a) Reply-To, (b) notify me once the
+restaurant is listed ((b) is not offered for a restaurant already in the catalogue). `POST /request`
+answers one neutral "check your inbox" page for every accepted outcome (created, already asked, per
+address limit), so a response never tells whether an address asked before; only
+`VISITOR_MAIL_DAILY_CAP` answers 503. The confirmation mail links `PUBLIC_BASE_URL/request/confirm/<token>`;
+the link's page shows a button, and only its POST confirms (mail link scanners only GET). A repeat
+POST finishes a flow a crash interrupted and shows the same thanks page. `DAILY_QUEUE_CAP` counts
+requests confirmed per UTC day; a confirm over it answers 503 and the link stays valid until its TTL.
+
+**Flag states.**
+
+| `VISITOR_MAIL_ENABLED` | `SENDING_ENABLED` | Behaviour |
+|---|---|---|
+| `false` | `false` | Default. Picks show the count and "requests are paused"; nothing is stored or mailed. |
+| `true` | `false` | Visitors request and confirm; confirmation mails go out; counts grow; restaurant mails stay queued. |
+| `false` | `true` | No new requests; queued restaurant mails (admin approvals, earlier requests) are sent; links answer 503. |
+| `true` | `true` | Full flow. Only after the [legal gate](#legal-gate-before-sending_enabledtrue). |
+
+A visitor request stores the restaurant, the business, the mail language, the
 visitor's address encrypted with `VISITOR_DATA_KEY` (AES-GCM), a keyed hash of visitor and
 restaurant (`visitor_hash`, dedupe and count) and of the visitor alone (`rate_hash`, per-address
 limit, deleted at confirm), the two consents (Reply-To, notification) and an encrypted confirmation
@@ -211,14 +250,15 @@ for a restaurant after a `pre_data_permanent` failure.
 
 Every write is one statement; a flow stopped between two (a crash, a deploy) is finished by the
 maintenance run: at every start (right after `sending` mails become `failed/interrupted`) and every
-`MAINTENANCE_INTERVAL_SECONDS` while the app runs. It links and enqueues confirmed requests, adopts a
-recipient written without its request, and skips mails of restaurants that have answered; then it
+`MAINTENANCE_INTERVAL_SECONDS` while the app runs. It links and enqueues confirmed requests and skips
+mails of restaurants that have answered; then it
 purges expired unconfirmed requests, adds missing confirmation mails, queues notifications of listed
 restaurants, skips those of delisted ones and deletes confirmation tokens and visitor addresses that no
 mail needs any more. A failed
 start-up run is logged (`startup maintenance failed`) and the app still starts. `maintenance_rows_total{action}`
-counts what it repaired; a steady non-zero `reconcile_confirmed` or `adopt` means writes are being
-interrupted.
+counts what it repaired; a steady non-zero `reconcile_confirmed` means writes are being interrupted.
+(Adopting recipients without a request runs only inside the v4 migration: since then every
+recipient is born from a confirmed request.)
 
 ### Schema v4 upgrade and rollback
 
@@ -236,6 +276,17 @@ completed by the next start.
 - **Rollback** means restoring the backup and keeping `SENDING_ENABLED=false` until the mails sent
   since the upgrade have been reviewed (they would be sent again from the restored file). Prefer a
   forward fix.
+
+### Upgrade note: the visitor intake
+
+This release replaces "one mail per restaurant address" with "one mail per confirmed visitor
+request". `POST /confirm` is gone; a pick now leads to the request form and a picked place is never
+queued at once. Both flags stay off unless set. Before deploying: back up, set both visitor keys
+(see above), keep `VISITOR_MAIL_ENABLED=false` and `SENDING_ENABLED=false` until the
+[legal gate](#legal-gate-before-sending_enabledtrue) is signed off, then turn on
+`VISITOR_MAIL_ENABLED` first (counts grow, no restaurant mail) and `SENDING_ENABLED` last. Rollback
+to the previous release is a binary swap on the same v4 file (the schema is unchanged); unconfirmed
+requests made meanwhile simply expire.
 
 ## Admin and discovery
 
@@ -307,17 +358,18 @@ JavaScript, or while Photon is down, the site has no search.**
 For the picked place the app takes its OSM e-mail tag or reads its website. An address (OSM tag
 or scraped) counts only on the place's own website domain; an OSM e-mail tag on a foreign domain is
 ignored and the website is read instead. A tag on a place without a website cannot be checked and
-is used as is, so the daily queue cap is the only backstop there. With a known mail language (a DE
-signal from OSM, else the website's `html lang`) the pick is queued at once (the pick is the
-confirmation); otherwise the visitor only chooses the language (`POST /confirm`), which queues the
-address through the usual dedupe and daily cap. One pick confirms at most one address. There is no
+is used as is, so the daily caps are the only backstop there. The pick answers the request form (see
+[Visitor requests](#visitor-requests)) with the live count; with a known mail language (a DE
+signal from OSM, else the website's `html lang`) the form carries it, otherwise the visitor chooses
+the language with the request. One request is for at most one address. There is no
 feature flag: the lookup is always on, with or without OIDC, and **every deployment talks to
 Overpass and to restaurant websites as soon as a visitor picks a suggestion**, including a local
 `./gradlew run` without OIDC. Set `LOOKUP_GLOBAL_PER_HOUR=0` for offline development.
 
-A found address waiting for the language is held only in memory for 15 minutes; it is lost at
-restart, and nothing is stored until the confirm. `SENDING_ENABLED` is independent: with sending
-off, confirmed lookups are queued and not sent, and the lookup keeps answering.
+A found address waiting for the request is held only in memory for 15 minutes; it is lost at
+restart, and the pick stores nothing. `POST /request` stores the request until it is confirmed or
+expires. `SENDING_ENABLED` is independent: with sending off, confirmed requests are counted and not
+sent, and the lookup keeps answering.
 
 **Limits.** Per client IP (`LOOKUP_RATE_LIMIT_PER_HOUR`), per IPv4 /24 or IPv6 /48
 (`LOOKUP_NET_RATE_LIMIT_PER_HOUR`) and a global Overpass budget (`LOOKUP_GLOBAL_PER_HOUR`). The
@@ -409,7 +461,7 @@ restart") at the next start and is not resumed; searching again picks up its uns
   `X-Forwarded-For` (not pass the client's value through unchecked). The app takes the address
   `TRUSTED_PROXY_COUNT` entries from the right, so set the count to the number of proxies you run.
   A wrong setting lets clients spoof their IP and bypass the rate limit, or puts everyone behind one IP.
-- `POST /lookup` and `POST /confirm` reject a cross-origin `Origin`/`Referer` (and `Origin: null`) with 403. Only the
+- `POST /lookup`, `POST /request` and the confirmation link's POST reject a cross-origin `Origin`/`Referer` (and `Origin: null`) with 403. Only the
   host is compared with `PUBLIC_BASE_URL` (scheme and port are ignored).
 - Restrict `/metrics-micrometer` at the proxy; it is not authenticated.
 
@@ -424,19 +476,30 @@ At `/metrics-micrometer` (Prometheus format):
 - `outreach_transport_unavailable_total`: connect/TLS/auth failures.
 - `outreach_worker_paused{reason="transport"|"breaker"}`: 1 while the worker is paused.
 - `maintenance_rows_total{action}`: rows the maintenance run repaired or cleaned (`reconcile_confirmed`,
-  `adopt`, `skip_answered`, `purge_expired`, `reconcile_unconfirmed`, `enqueue_notifications`,
+  `skip_answered`, `purge_expired`, `reconcile_unconfirmed`, `enqueue_notifications`,
   `skip_notify_delisted`, `wipe_confirm_tokens`, `wipe_done`, `wipe_expired_consent`).
 - `lookup_total{outcome}`: `POST /lookup` without a pick (`no_pick` only: no JavaScript, or a submit
   that ignored the suggestion list).
-- `lookup_confirm_total{outcome}`: confirms (`queued`, `already_contacted`, `queue_full`, `expired`, `invalid` for a missing or invalid language).
+- `request_total{outcome}`: `POST /request` (`created`, `refused` for an address that already asked or
+  hit its per-address limit (the visitor sees the same page), `queue_full`, `paused`, `expired`,
+  `invalid_language`, `invalid_email`).
+- `request_confirm_total{outcome}`: the confirmation link's POST (`confirmed`, `repeat`, `duplicate`,
+  `expired`, `queue_full`, `paused`, `forbidden`).
+- `outbox_queued{mail}` and `outbox_oldest_queued_seconds{mail}`: queued mails per kind and the age of
+  the oldest. **Alert** when `outbox_oldest_queued_seconds{mail="restaurant"}` exceeds 48 h while
+  `SENDING_ENABLED=true` (throttle, caps, pause or breaker holding mails back).
+- **Alert on the visitor mail failure rate**: `outreach_failed_total{mail=~"confirm|notify"}` divided by
+  `outreach_sent_total{mail=~"confirm|notify"}` above 10 % over 24 h (bounced confirmation mails hurt
+  the same sender domain as restaurant mail). No breaker acts on it; check for abuse of the intake
+  (typo or throwaway addresses) and lower `VISITOR_MAIL_DAILY_CAP` if needed.
 - `suggest_total{outcome}`: suggestion requests (`ok`, `empty`, `invalid`, `forbidden`, `paused`
   when either budget is 0, `global_limited`, `timeout`, `error`). Alert on the share of `timeout` plus
   `error` (Photon health): without Photon the site has no search.
 - `lookup_resolve_total{outcome}`: picked suggestions resolved through `POST /lookup` (`found`,
-  `not_found`, `not_found_website`, `invalid`, `queue_full`, `unavailable`, `lock_busy`,
+  `not_found`, `not_found_website`, `invalid`, `unavailable`, `lock_busy`,
   `global_limited`, `paused`). Alert on the share of `unavailable` plus `global_limited`.
   `lock_busy` means an admin search was running; it says nothing about Overpass health.
-- `lookup_pending`: searches waiting for a confirm; bounded by `2 x LOOKUP_GLOBAL_PER_HOUR`.
+- `lookup_pending`: picks waiting for a request; bounded by `2 x LOOKUP_GLOBAL_PER_HOUR`.
 - The standard Ktor/JVM Micrometer metrics.
 
 ## Worker paused
@@ -498,7 +561,9 @@ restaurants, whose `status` column is frozen.
 - Bounces and delivery reports go to the `SMTP_FROM` mailbox and are never processed. A
   delivered-then-bounced address stays `sent` and its business appears on `/no-reaction` after 30
   days until an admin delists it.
-- Several alias mailboxes of one restaurant (`info@`, `kontakt@`) are not detected and may each be contacted once.
+- Several alias mailboxes of one restaurant (`info@`, `kontakt@`) are not detected; each is its own restaurant with its own requests.
+- Restaurant mails of admin approvals use the same wording as visitor requests (a guest asked, at
+  least 1 request) although no visitor asked; review this in the legal gate.
 - Non-ASCII local parts are rejected; IDN domains are accepted.
 
 ## Legal
@@ -509,7 +574,9 @@ and opt-out wording, is the operator's responsibility; this software does not de
 
 Before going live, replace the placeholders served at `/impressum` and `/privacy`
 (`plugins/Legal.kt`, marked `PLATZHALTER / PLACEHOLDER`) with the real Impressum and privacy
-policy, including that confirmed addresses, an upload token and the business data (OSM ref, name, city,
+policy, including the visitor data of a request (encrypted address and its deletion triggers, the
+two hashes and their retention, the consents, the confirmation expiry, what the restaurant sees),
+that restaurant addresses, an upload token and the business data (OSM ref, name, city,
 website) are stored, that submissions (menu URL, note) are stored, that `/catalogue` and
 `/no-reaction` are public lists, that typed names go to Photon and a picked place's OSM id to Overpass and the business's website is read (a found match is kept in memory for at most 15 minutes), and, depending on
 configuration, the first-open time (`READ_RECEIPT_ENABLED`) and discovered candidate data (admin).

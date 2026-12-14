@@ -19,6 +19,8 @@ import com.plantplate.i18n.uiLang
 import com.plantplate.outreach.AddressCheck
 import com.plantplate.outreach.EmailAddress
 import com.plantplate.outreach.Listable
+import com.plantplate.outreach.MailKind
+import com.plantplate.outreach.OutboxRepository
 import com.plantplate.outreach.PendingSubmission
 import com.plantplate.outreach.RecipientRepository
 import com.plantplate.outreach.SubmissionRepository
@@ -69,6 +71,7 @@ fun Route.configureAdminReview(
   config: AppConfig,
   recipients: RecipientRepository,
   requests: RequestRepository,
+  outbox: OutboxRepository,
   submissions: SubmissionRepository,
   discovery: DiscoveryRepository,
   worker: DiscoveryWorker,
@@ -98,7 +101,12 @@ fun Route.configureAdminReview(
     val room = room()
     val opened = if (config.readReceiptEnabled) recipients.countOpened() else null
     val pending = submissions.listPending(SUBMISSION_LIST_LIMIT)
-    call.respondHtml { dashboardPage(ui, call.adminSession, room, jobs, opened, pending) }
+    val queue = QueueStats(
+      queued = MailKind.entries.associateWith { outbox.countQueued(it) },
+      unconfirmed = requests.countUnconfirmed(),
+      oldestRestaurantSeconds = outbox.oldestQueuedSeconds(MailKind.Restaurant),
+    )
+    call.respondHtml { dashboardPage(ui, call.adminSession, room, jobs, opened, pending, queue) }
   }
 
   route("/submissions/{id}") {
@@ -241,6 +249,9 @@ private suspend fun ApplicationCall.seeOther(ui: UiLang, path: String) {
   respond(HttpStatusCode.SeeOther)
 }
 
+/** Send-queue aggregates for the dashboard: queued mails per kind, open intake, oldest queued restaurant mail. */
+private class QueueStats(val queued: Map<MailKind, Long>, val unconfirmed: Long, val oldestRestaurantSeconds: Long)
+
 /** Today's admin slots: [left] more approvals can be queued under `DAILY_QUEUE_CAP - ADMIN_QUEUE_RESERVE`. */
 private class Room(val left: Int, val cap: Int, val reserve: Int)
 
@@ -368,6 +379,7 @@ private fun HTML.dashboardPage(
   jobs: List<Search_job>,
   opened: Long?,
   pending: List<PendingSubmission>,
+  queue: QueueStats,
 ) =
   adminPage("Admin", ui, navEnd = { adminNav(session, ui) }) {
     h1(classes = "h2 mb-3") { +"Admin" }
@@ -377,6 +389,15 @@ private fun HTML.dashboardPage(
       if (opened != null) {
         statCard(ui.t(de = "Geöffnete Mails", en = "Opened mails"), "opened-count", opened.toString())
       }
+      statCard(ui.t(de = "Wartende Betriebs-Mails", en = "Queued business mails"), "queued-restaurant-count", queue.queued[MailKind.Restaurant].toString())
+      statCard(ui.t(de = "Wartende Bestätigungs-Mails", en = "Queued confirm mails"), "queued-confirm-count", queue.queued[MailKind.Confirm].toString())
+      statCard(ui.t(de = "Wartende Benachrichtigungen", en = "Queued notifications"), "queued-notify-count", queue.queued[MailKind.Notify].toString())
+      statCard(ui.t(de = "Unbestätigte Anfragen", en = "Unconfirmed requests"), "unconfirmed-count", queue.unconfirmed.toString())
+      statCard(
+        ui.t(de = "Älteste wartende Betriebs-Mail (h)", en = "Oldest queued business mail (h)"),
+        "oldest-queued-hours",
+        (queue.oldestRestaurantSeconds / 3600).toString(),
+      )
     }
     submissionsCard(ui, session, pending)
     div(classes = "card shadow-sm mb-4") {
@@ -592,6 +613,7 @@ private fun HTML.listingsPage(ui: UiLang, session: AdminSession, q: String?, row
             th { +"Name" }
             th { +ui.t(de = "Ort", en = "City") }
             th { +"Status" }
+            th { +ui.t(de = "Anfragen", en = "Requests") }
             th { +ui.t(de = "Domain", en = "Domain") }
             th { +ui.t(de = "Aktionen", en = "Actions") }
           }
@@ -603,6 +625,7 @@ private fun HTML.listingsPage(ui: UiLang, session: AdminSession, q: String?, row
               td(classes = "fw-semibold") { +row.name }
               td { +(row.city ?: "–") }
               td { span(classes = "badge text-bg-light border") { +listableStatusText(ui, row.status) } }
+              td { +row.requests.toString() }
               td { code { +row.domain } }
               td(classes = "vg-actions") {
                 adminPostForm(ui.href("/admin/listings/${row.id}/delist"), session) {

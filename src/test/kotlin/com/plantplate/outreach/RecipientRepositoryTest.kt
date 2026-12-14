@@ -2,6 +2,7 @@ package com.plantplate.outreach
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.plantplate.db.Database
+import com.plantplate.support.testRequests
 import com.plantplate.db.DatabaseClosedException
 import com.plantplate.support.MutableClock
 import com.plantplate.support.Seed
@@ -43,12 +44,23 @@ class RecipientRepositoryTest {
   /** The database of each repository, so [outbox] and [seed] work on the same file. */
   private val dbs = mutableMapOf<RecipientRepository, Database>()
 
-  private fun repo(db: Database = openDb(), queueCap: Int = 100) = RecipientRepository(db, clock, queueCap).also { dbs[it] = db }
+  /** The daily queue cap and admin reserve of each repository's [seed] ([RequestRepository]). */
+  private val caps = mutableMapOf<RecipientRepository, Pair<Int, Int>>()
+
+  private fun repo(db: Database = openDb(), queueCap: Int = 100, adminReserve: Int = 0) =
+    RecipientRepository(db, clock).also {
+      dbs[it] = db
+      caps[it] = queueCap to adminReserve
+    }
 
   private val RecipientRepository.outbox: OutboxRepository
     get() = OutboxRepository(dbs.getValue(this), clock, Duration.ofSeconds(60), 10)
 
-  private val RecipientRepository.seed: Seed get() = Seed(this, outbox)
+  private val RecipientRepository.seed: Seed
+    get() {
+      val (cap, reserve) = caps[this] ?: (100 to 0)
+      return Seed(this, outbox, testRequests(dbs.getValue(this), clock, cap, reserve))
+    }
 
   private fun jdbc(): Connection = DriverManager.getConnection("jdbc:sqlite:$path")
 
@@ -57,12 +69,12 @@ class RecipientRepositoryTest {
   @Test
   fun submitQueuesDedupesAndEnforcesQueueCap() = runBlocking<Unit> {
     val repo = repo(queueCap = 2)
-    assertEquals(SubmitResult.Queued, repo.seed.submit("a@restaurant.ch", "de"))
-    assertEquals(SubmitResult.AlreadyContacted, repo.seed.submit("a@restaurant.ch", "en"))
-    assertEquals(SubmitResult.Queued, repo.seed.submit("b@restaurant.ch", "en"))
-    assertEquals(SubmitResult.QueueCapReached, repo.seed.submit("c@restaurant.ch", "de"))
+    assertEquals(QueueResult.Queued, repo.seed.enqueue("a@restaurant.ch", "de"))
+    assertEquals(QueueResult.AlreadyContacted, repo.seed.enqueue("a@restaurant.ch", "en"))
+    assertEquals(QueueResult.Queued, repo.seed.enqueue("b@restaurant.ch", "en"))
+    assertEquals(QueueResult.QueueCapReached, repo.seed.enqueue("c@restaurant.ch", "de"))
     // A duplicate is still labelled as such once the cap is reached.
-    assertEquals(SubmitResult.AlreadyContacted, repo.seed.submit("a@restaurant.ch", "de"))
+    assertEquals(QueueResult.AlreadyContacted, repo.seed.enqueue("a@restaurant.ch", "de"))
     assertEquals(2L, repo.countCreatedSince(RecipientRepository.utcDayStart(clock.millis())))
 
     val row = assertNotNull(repo.findByAddress("a@restaurant.ch"))
@@ -81,14 +93,14 @@ class RecipientRepositoryTest {
 
     // The cap counts rows created since UTC midnight.
     clock.now = Instant.parse("2026-12-09T00:00:00Z")
-    assertEquals(SubmitResult.Queued, repo.seed.submit("c@restaurant.ch", "de"))
+    assertEquals(QueueResult.Queued, repo.seed.enqueue("c@restaurant.ch", "de"))
   }
 
   @Test
   fun pixelTokensAreDistinctLowercaseHex() = runBlocking<Unit> {
     val repo = repo()
     val tokens = (1..20).map { i ->
-      repo.seed.submit("r$i@restaurant.ch", "de")
+      repo.seed.enqueue("r$i@restaurant.ch", "de")
       assertNotNull(assertNotNull(repo.findByAddress("r$i@restaurant.ch")).pixel_token)
     }
     tokens.forEach { assertTrue(Regex("^[0-9a-f]{32}$").matches(it), it) }
@@ -121,14 +133,15 @@ class RecipientRepositoryTest {
   }
 
   @Test
-  fun submitWithALowerCapStopsEarlyWhileTheDefaultCapStillQueues() = runBlocking<Unit> {
-    val repo = repo(queueCap = 3)
-    assertEquals(SubmitResult.Queued, repo.seed.submit("a@restaurant.ch", "de", cap = 2))
-    assertEquals(SubmitResult.Queued, repo.seed.submit("b@restaurant.ch", "de", cap = 2))
-    assertEquals(SubmitResult.QueueCapReached, repo.seed.submit("c@restaurant.ch", "de", cap = 2))
-    assertEquals(SubmitResult.AlreadyContacted, repo.seed.submit("a@restaurant.ch", "de", cap = 2))
-    assertEquals(SubmitResult.Queued, repo.seed.submit("c@restaurant.ch", "de"))
-    assertEquals(SubmitResult.QueueCapReached, repo.seed.submit("d@restaurant.ch", "de"))
+  fun adminApprovalsStopAtTheReserveWhileVisitorConfirmsStillQueue() = runBlocking<Unit> {
+    val repo = repo(queueCap = 3, adminReserve = 1)
+    val business = Business("node/1", "C", null, null)
+    assertEquals(QueueResult.Queued, repo.seed.enqueue("a@restaurant.ch", "de"))
+    assertEquals(QueueResult.Queued, repo.seed.enqueue("b@restaurant.ch", "de"))
+    assertEquals(QueueResult.QueueCapReached, repo.seed.enqueue("c@restaurant.ch", "de"))
+    assertEquals(QueueResult.AlreadyContacted, repo.seed.enqueue("a@restaurant.ch", "de"))
+    assertEquals(QueueResult.Queued, repo.seed.enqueue("c@restaurant.ch", "de", business = business))
+    assertEquals(QueueResult.QueueCapReached, repo.seed.enqueue("d@restaurant.ch", "de", business = business))
   }
 
   @Test
@@ -138,12 +151,12 @@ class RecipientRepositoryTest {
     val results = (0 until 50).map { i ->
       async(Dispatchers.IO) {
         start.await()
-        repos[i % 2].seed.submit("info@restaurant.ch", "de")
+        repos[i % 2].seed.enqueue("info@restaurant.ch", "de")
       }
     }.also { start.countDown() }.awaitAll()
 
-    assertEquals(1, results.count { it == SubmitResult.Queued })
-    assertEquals(49, results.count { it == SubmitResult.AlreadyContacted })
+    assertEquals(1, results.count { it == QueueResult.Queued })
+    assertEquals(49, results.count { it == QueueResult.AlreadyContacted })
     assertEquals(1L, openDb().queries.healthCheck().executeAsOne())
   }
 
@@ -155,12 +168,12 @@ class RecipientRepositoryTest {
     val results = (0 until 40).map { i ->
       async(Dispatchers.IO) {
         start.await()
-        repos[i % 2].seed.submit("r$i@restaurant.ch", "de")
+        repos[i % 2].seed.enqueue("r$i@restaurant.ch", "de")
       }
     }.also { start.countDown() }.awaitAll()
 
-    assertEquals(cap, results.count { it == SubmitResult.Queued })
-    assertEquals(40 - cap, results.count { it == SubmitResult.QueueCapReached })
+    assertEquals(cap, results.count { it == QueueResult.Queued })
+    assertEquals(40 - cap, results.count { it == QueueResult.QueueCapReached })
     assertEquals(cap.toLong(), openDb().queries.healthCheck().executeAsOne())
   }
 
@@ -175,7 +188,7 @@ class RecipientRepositoryTest {
       },
     )
     val db = Database(driver).also { toClose += it }
-    return RecipientRepository(db, clock, 100).also { dbs[it] = db }
+    return RecipientRepository(db, clock).also { dbs[it] = db }
   }
 
   @Test
@@ -189,7 +202,8 @@ class RecipientRepositoryTest {
       if (tries == 2) lock.createStatement().use { it.execute("ROLLBACK") }
     }
     try {
-      assertEquals(SubmitResult.Queued, repo.seed.submit("info@restaurant.ch", "de"))
+      // A recipient write (its statements retry through this repository's hook).
+      assertFalse(repo.delist(1))
     } finally {
       lock.close()
     }
@@ -203,32 +217,32 @@ class RecipientRepositoryTest {
     repo.onBusyRetry = { retries += it }
     jdbc().use { lock ->
       lock.createStatement().use { it.execute("BEGIN IMMEDIATE") }
-      assertFailsWith<DatabaseBusyException> { repo.seed.submit("info@restaurant.ch", "de") }
+      assertFailsWith<DatabaseBusyException> { repo.delist(2) }
       assertFailsWith<DatabaseBusyException> { repo.delist(1) }
       lock.createStatement().use { it.execute("ROLLBACK") }
     }
     assertEquals(listOf(1, 2, 3, 4, 1, 2, 3, 4), retries)
-    assertEquals(SubmitResult.Queued, repo.seed.submit("info@restaurant.ch", "de"))
+    assertEquals(QueueResult.Queued, repo.seed.enqueue("info@restaurant.ch", "de"))
   }
 
   @Test
   fun reopenKeepsRows() = runBlocking<Unit> {
     val first = openDb()
-    repo(first).seed.submit("info@restaurant.ch", "en")
+    repo(first).seed.enqueue("info@restaurant.ch", "en")
     first.close()
 
     val reopened = repo(openDb())
     val row = assertNotNull(reopened.findByAddress("info@restaurant.ch"))
     assertEquals("queued", reopened.seed.mail("info@restaurant.ch").status)
     assertEquals("en", row.language)
-    assertEquals(SubmitResult.AlreadyContacted, reopened.seed.submit("info@restaurant.ch", "de"))
+    assertEquals(QueueResult.AlreadyContacted, reopened.seed.enqueue("info@restaurant.ch", "de"))
     assertEquals(4L, userVersion())
   }
 
   @Test
   fun schemaRerunCreatesMissingIndexes() = runBlocking<Unit> {
     val first = openDb()
-    repo(first).seed.submit("info@restaurant.ch", "de")
+    repo(first).seed.enqueue("info@restaurant.ch", "de")
     first.close()
     val expected = setOf(
       "recipient_status_next_attempt",
@@ -275,11 +289,11 @@ class RecipientRepositoryTest {
   fun callsAfterCloseThrowDatabaseClosedException() = runBlocking<Unit> {
     val db = openDb()
     val repo = repo(db)
-    repo.seed.submit("info@restaurant.ch", "de")
+    repo.seed.enqueue("info@restaurant.ch", "de")
     assertTrue(repo.isHealthy())
     db.close()
 
-    assertFailsWith<DatabaseClosedException> { repo.seed.submit("other@restaurant.ch", "de") }
+    assertFailsWith<DatabaseClosedException> { repo.seed.enqueue("other@restaurant.ch", "de") }
     assertFailsWith<DatabaseClosedException> { repo.countSent() }
     assertFailsWith<DatabaseClosedException> { repo.delist(1) }
     assertFalse(repo.isHealthy())
@@ -296,7 +310,7 @@ class RecipientRepositoryTest {
   @Test
   fun submitWithoutBusinessLeavesTheBusinessColumnsNull() = runBlocking<Unit> {
     val repo = repo()
-    repo.seed.submit("admin@restaurant.ch", "de")
+    repo.seed.enqueue("admin@restaurant.ch", "de")
     val row = assertNotNull(repo.findByAddress("admin@restaurant.ch"))
     assertEquals(listOf(null, null, null, null, null), listOf(row.osm_ref, row.business_name, row.business_city, row.business_website, row.delisted_at))
   }
@@ -351,7 +365,7 @@ class RecipientRepositoryTest {
     // Young, nameless, delisted, rejected, pending, silent delisted.
     assertEquals(6L, counts.open)
     assertEquals(counts.sent, counts.replied + counts.open + counts.noReaction)
-    assertEquals(listOf(Listing("Silent", "Zürich", "https://silent.ch/")), repo.noReaction(0))
+    assertEquals(listOf(Listing("Silent", "Zürich", "https://silent.ch/", requests = 1)), repo.noReaction(0))
     assertEquals(1L, repo.countNoReaction())
   }
 

@@ -1,10 +1,11 @@
 package com.plantplate.plugins
 
-import com.plantplate.support.QUEUED_TEXT
+import com.plantplate.support.CONFIRMED_TEXT
 import com.plantplate.support.PUBLIC_CSP
 import com.plantplate.support.TestModule
 import com.plantplate.support.install
-import com.plantplate.support.confirm
+import com.plantplate.support.request
+import com.plantplate.support.requestAndConfirm
 import com.plantplate.support.lookup
 import com.plantplate.support.lookupIdIn
 import io.ktor.client.request.*
@@ -50,19 +51,25 @@ class SecurityHeadersTest {
     val picked = lookup(osm = "N1")
     assertEquals(HttpStatusCode.OK, picked.status)
     assertPublicHeaders(picked)
-    val confirmed = confirm(assertNotNull(lookupIdIn(picked.bodyAsText())))
+    val confirmed = requestAndConfirm(t, assertNotNull(lookupIdIn(picked.bodyAsText())))
     assertEquals(HttpStatusCode.OK, confirmed.status)
-    assertTrue(QUEUED_TEXT in confirmed.bodyAsText())
+    assertTrue(CONFIRMED_TEXT in confirmed.bodyAsText())
     assertPublicHeaders(confirmed)
+    assertEquals("no-store", confirmed.headers[HttpHeaders.CacheControl])
+    assertEquals("same-origin", confirmed.headers["Referrer-Policy"])
+    val page = client.get("/request/confirm/" + "A".repeat(22))
+    assertPublicHeaders(page)
+    assertEquals("no-store", page.headers[HttpHeaders.CacheControl])
+    assertEquals("same-origin", page.headers["Referrer-Policy"])
     assertPublicHeaders(lookup(osm = null))
-    assertPublicHeaders(confirm("nope"))
+    assertPublicHeaders(request("nope"))
   }
 
   @Test
   fun uploadPagesCarryThePublicHeadersPlusNoStoreAndSameOriginReferrer() = testApplication {
     install(t)
     t.seedPick(address = "info@restaurant.ch")
-    confirm(assertNotNull(lookupIdIn(lookup(osm = "N1").bodyAsText())))
+    requestAndConfirm(t, assertNotNull(lookupIdIn(lookup(osm = "N1").bodyAsText())))
     val row = assertNotNull(t.repo.findByAddress("info@restaurant.ch"))
     t.seed.send("info@restaurant.ch")
     suspend fun post(vararg headers: Pair<String, String>) = client.submitForm(

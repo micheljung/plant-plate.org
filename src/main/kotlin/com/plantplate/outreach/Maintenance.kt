@@ -19,16 +19,12 @@ class Maintenance(
   private val registry: MeterRegistry,
 ) {
   /**
-   * In this order: link and enqueue confirmed requests; adopt recipients written without a request
-   * (while `RecipientRepository.submit` writes the recipient first); enqueue what adopt created; skip
-   * queued restaurant mails of restaurants that have answered; purge expired unconfirmed requests;
+   * In this order: link and enqueue confirmed requests; skip queued restaurant mails of restaurants that have answered; purge expired unconfirmed requests;
    * add missing confirm mails; queue notifications of listed restaurants; skip those of delisted
    * ones; then delete the confirm tokens and visitor addresses no mail needs any more, and addresses
    * past `NOTIFY_RETENTION_DAYS`.
    */
   suspend fun runOnce(startup: Boolean) {
-    count("reconcile_confirmed", requests.reconcileConfirmed(startup))
-    count("adopt", requests.adoptOrphanRecipients())
     count("reconcile_confirmed", requests.reconcileConfirmed(startup))
     count("skip_answered", outbox.skipAnswered())
     count("purge_expired", requests.purgeExpired())

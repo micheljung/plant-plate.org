@@ -1,5 +1,6 @@
 package com.plantplate.support
 
+import app.cash.sqldelight.db.QueryResult
 import com.plantplate.config.AppConfig
 import com.plantplate.db.Database
 import com.plantplate.discovery.DiscoveryRepository
@@ -13,6 +14,7 @@ import com.plantplate.outreach.OutboxRepository
 import com.plantplate.outreach.OutreachWorker
 import com.plantplate.outreach.RecipientRepository
 import com.plantplate.outreach.RequestRepository
+import com.plantplate.outreach.visitorCrypto
 import com.plantplate.outreach.SubmissionRepository
 import io.ktor.client.request.forms.*
 import io.ktor.client.request.*
@@ -22,6 +24,7 @@ import io.ktor.server.testing.*
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import java.nio.file.Files
 import java.time.Instant
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * A temp SQLite file, a [FakeMailer], [FakePlaceSource], [FakeScraper], [FakeSuggestionSource], [FakeOidcClient] and a fixed clock for
@@ -36,10 +39,10 @@ class TestModule(vararg overrides: Pair<String, String>) : AutoCloseable {
   val clock = MutableClock(Instant.parse("2026-12-08T10:00:00Z"))
   val mailer = FakeMailer()
   val db: Database = Database.open(path)
-  val repo = RecipientRepository(db, clock, config.dailyQueueCap)
+  val repo = RecipientRepository(db, clock)
   val outbox = OutboxRepository(db, clock, config.restaurantMinInterval, config.restaurantDailyCap)
   val requests = RequestRepository(db, clock, config)
-  val seed = Seed(repo, outbox)
+  val seed = Seed(repo, outbox, requests)
   val submissions = SubmissionRepository(db, clock)
   val placeSource = FakePlaceSource()
   val scraper = FakeScraper()
@@ -56,8 +59,8 @@ class TestModule(vararg overrides: Pair<String, String>) : AutoCloseable {
 
   /**
    * Seeds [placeSource] so a pick of [ref] finds [name] with the e-mail tag [address] and no website.
-   * [country] `DE` (`addr:country`) is a language signal, so the pick queues at once (with our own
-   * Origin); the default (none) leaves the mail language open, so the pick asks for it.
+   * [country] `DE` (`addr:country`) is a language signal, so the request form carries a hidden
+   * `language`; the default (none) leaves the mail language open, so the form asks for it.
    */
   fun seedPick(
     ref: String = "N1",
@@ -74,6 +77,27 @@ class TestModule(vararg overrides: Pair<String, String>) : AutoCloseable {
   /** Total number of recipient rows. */
   suspend fun rowCount(): Long = repo.countCreatedSince(0)
 
+  /** Total number of request rows (any origin, confirmed or not). */
+  fun requestCount(): Long = db.driver.executeQuery(
+    identifier = null,
+    sql = "SELECT count(*) FROM request",
+    mapper = { cursor -> QueryResult.Value(if (cursor.next().value) cursor.getLong(0)!! else 0L) },
+    parameters = 0,
+  ).value
+
+  /**
+   * The raw confirm token of the newest request that still carries one, decrypted from the DB with the
+   * test keys (what the confirm mail would carry); null when there is none.
+   */
+  fun lastConfirmToken(): String? {
+    val (hash, enc) = db.driver.executeQuery(
+      identifier = null,
+      sql = "SELECT confirm_hash, confirm_token_enc FROM request WHERE confirm_token_enc IS NOT NULL ORDER BY id DESC LIMIT 1",
+      mapper = { cursor -> QueryResult.Value(if (cursor.next().value) cursor.getString(0) to cursor.getString(1) else null) },
+      parameters = 0,
+    ).value ?: return null
+    return checkNotNull(config.visitorCrypto()).decrypt(checkNotNull(enc), RequestRepository.confirmAad(checkNotNull(hash)))
+  }
   /**
    * Queues [address] with a business (null [name]: a nameless row, like legacy and admin-queued ones)
    * and marks it sent at the current [clock] time; returns the row.
@@ -121,8 +145,8 @@ suspend fun ApplicationTestBuilder.lookup(
 }
 
 /**
- * Picks [osm] (seeded without a language signal, see [TestModule.seedPick]), which asks for the mail
- * language, and returns the pending lookup id its buttons post to `/confirm`.
+ * Picks [osm] (seeded with [TestModule.seedPick]), which answers the request form, and returns the
+ * pending lookup id the form posts to `/request`.
  */
 suspend fun ApplicationTestBuilder.pickForLanguage(
   osm: String = "N1",
@@ -130,7 +154,7 @@ suspend fun ApplicationTestBuilder.pickForLanguage(
   path: String = "/lookup",
 ): String {
   val body = lookup(osm = osm, headers = headers, path = path).bodyAsText()
-  return checkNotNull(lookupIdIn(body)) { "no language question: $body" }
+  return checkNotNull(lookupIdIn(body)) { "no request form: $body" }
 }
 
 /** Posts a typed name fragment to `/suggest` (or [path]); null leaves `q` out. */
@@ -145,30 +169,70 @@ suspend fun ApplicationTestBuilder.suggest(
   headers.forEach { (name, value) -> header(name, value) }
 }
 
-/** Posts the language question's form to `/confirm` (or [path]); null leaves a field out. */
-suspend fun ApplicationTestBuilder.confirm(
+private val visitorEmails = AtomicInteger()
+
+/** A fresh visitor address per call, so the per-address limit and the dedupe never meet by accident. */
+fun nextVisitorEmail(): String = "visitor${visitorEmails.incrementAndGet()}@mailbox.ch"
+
+/** Posts the request form to `/request` (or [path]); null leaves a field out, [reply]/[notify] tick the consents. */
+suspend fun ApplicationTestBuilder.request(
   lookupId: String?,
-  match: String? = "0",
+  email: String? = nextVisitorEmail(),
   language: String? = "de",
+  reply: Boolean = false,
+  notify: Boolean = false,
   website: String? = null,
   headers: Map<String, String> = emptyMap(),
-  path: String = "/confirm",
+  path: String = "/request",
 ): HttpResponse = client.submitForm(
   url = path,
   formParameters = parameters {
     lookupId?.let { append("lookup", it) }
-    match?.let { append("match", it) }
+    email?.let { append("email", it) }
     language?.let { append("language", it) }
+    if (reply) append("reply", "yes")
+    if (notify) append("notify", "yes")
     website?.let { append("website", it) }
   },
 ) {
   headers.forEach { (name, value) -> header(name, value) }
 }
 
-/** The lookup id in the language question's form, or null when the page has none. */
+/** Posts the confirm button of the link `/request/confirm/<token>` (with [query], e.g. `?lang=de`). */
+suspend fun ApplicationTestBuilder.confirmRequest(
+  token: String,
+  headers: Map<String, String> = emptyMap(),
+  query: String = "",
+): HttpResponse = client.submitForm(url = "/request/confirm/$token$query", formParameters = parameters {}) {
+  headers.forEach { (name, value) -> header(name, value) }
+}
+
+/**
+ * The whole visitor flow after a pick: posts the request form for [lookupId], then confirms the link
+ * the confirm mail would carry ([TestModule.lastConfirmToken]); returns the confirm response.
+ */
+suspend fun ApplicationTestBuilder.requestAndConfirm(
+  t: TestModule,
+  lookupId: String,
+  language: String = "de",
+  email: String = nextVisitorEmail(),
+  reply: Boolean = false,
+  notify: Boolean = false,
+  headers: Map<String, String> = emptyMap(),
+): HttpResponse {
+  val before = t.lastConfirmToken()
+  val response = request(lookupId, email = email, language = language, reply = reply, notify = notify, headers = headers)
+  check(response.status == HttpStatusCode.OK) { "request answered ${response.status}" }
+  val token = checkNotNull(t.lastConfirmToken()) { "no confirm token" }
+  check(token != before) { "no new request" }
+  return confirmRequest(token, headers = headers)
+}
+
+/** The lookup id in the request form, or null when the page has none. */
 fun lookupIdIn(body: String): String? =
   Regex("""<input[^>]*name="lookup"[^>]*value="([^"]*)"""").find(body)?.groupValues?.get(1)
 
 /** Result-page texts in the default UI language (English: the test client sends no `Accept-Language`). */
-const val QUEUED_TEXT = "Your invitation is queued. The e-mail will be sent exactly once."
-const val ALREADY_CONTACTED_TEXT = "An invitation to this address is already queued or sent."
+const val CHECK_INBOX_TEXT = "If the address can receive messages, a confirmation link is on its way."
+const val CONFIRMED_TEXT = "Thank you, your request is confirmed!"
+const val PAUSED_TEXT = "Requests are paused right now."

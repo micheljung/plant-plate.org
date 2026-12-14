@@ -4,14 +4,18 @@ import com.plantplate.discovery.DiscoveryException
 import com.plantplate.discovery.OsmPlace
 import com.plantplate.discovery.OsmRef
 import com.plantplate.discovery.ScrapeResult
-import com.plantplate.support.ALREADY_CONTACTED_TEXT
-import com.plantplate.support.QUEUED_TEXT
+import com.plantplate.outreach.Business
+import com.plantplate.support.CHECK_INBOX_TEXT
+import com.plantplate.support.CONFIRMED_TEXT
+import com.plantplate.support.PAUSED_TEXT
 import com.plantplate.support.TestModule
-import com.plantplate.support.confirm
 import com.plantplate.support.install
 import com.plantplate.support.lookup
 import com.plantplate.support.lookupIdIn
 import com.plantplate.support.pickForLanguage
+import com.plantplate.support.confirmRequest
+import com.plantplate.support.request
+import com.plantplate.support.requestAndConfirm
 import io.ktor.client.request.*
 import io.ktor.client.request.forms.*
 import io.ktor.client.statement.*
@@ -32,8 +36,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * The lookup and confirm routes with fakes: a pick without a language signal ([pickForLanguage]),
- * then `/confirm`; a submit without a pick; the Overpass budgets and the rate limits.
+ * The lookup and request routes with fakes: a pick ([pickForLanguage]) answers the request form, then
+ * `/request`; a submit without a pick; the intake flag; the Overpass budgets and the rate limits.
  */
 class LookupTest {
   private val modules = mutableListOf<TestModule>()
@@ -73,13 +77,14 @@ class LookupTest {
   private suspend fun ApplicationTestBuilder.foundId(osm: String = "N1"): String = pickForLanguage(osm)
 
   @Test
-  fun lookupAndConfirmExistWithAndWithoutOidcAndSubmitIsGone() {
+  fun lookupAndRequestExistWithAndWithoutOidcAndSubmitAndConfirmAreGone() {
     for (env in listOf(emptyArray(), oidc)) {
       val t = module(*env)
       testApplication {
         install(t)
         assertEquals(HttpStatusCode.OK, lookup(osm = "N1").status)
-        assertEquals(HttpStatusCode.BadRequest, confirm("nope").status)
+        assertEquals(HttpStatusCode.BadRequest, request("nope").status)
+        assertEquals(HttpStatusCode.NotFound, client.submitForm(url = "/confirm", formParameters = parameters { append("lookup", "x") }).status)
         assertEquals(
           HttpStatusCode.NotFound,
           client.submitForm(
@@ -144,66 +149,90 @@ class LookupTest {
   }
 
   @Test
-  fun confirmingQueuesTheChosenAddressWithTheLookupsLanguageOnce() = testApplication {
+  fun aRequestStoresTheChosenAddressWithTheChosenLanguageOnce() = testApplication {
     val t = module()
     install(t)
     val id = foundId()
-    val response = confirm(id, language = "en")
+    val response = request(id, language = "en")
     assertEquals(HttpStatusCode.OK, response.status)
     assertEquals("no-store", response.headers[HttpHeaders.CacheControl])
     val body = response.bodyAsText()
-    assertTrue(QUEUED_TEXT in body)
+    assertTrue(CHECK_INBOX_TEXT in body)
     assertFalse("zq7kontakt" in body)
+    assertEquals(1L, t.requestCount())
+    // The lookup is spent: a second request gives "expired".
+    assertEquals(HttpStatusCode.BadRequest, request(id).status)
+    assertEquals(1L, t.requestCount())
+    assertTrue(CONFIRMED_TEXT in confirmRequestOfLast(t).bodyAsText())
     val row = assertNotNull(t.repo.findByAddress("zq7kontakt@foo.ch"))
     assertEquals("queued" to "en", t.seed.mail("zq7kontakt@foo.ch").status to row.language)
-    // The lookup is spent: the same match or any other index gives "expired".
-    for (match in listOf("0", "1")) assertEquals(HttpStatusCode.BadRequest, confirm(id, match = match).status)
-    assertEquals(1, t.rowCount())
-    assertTrue("lookup_confirm_total{outcome=\"queued\"}" in metrics())
-    assertTrue("lookup_confirm_total{outcome=\"expired\"}" in metrics())
+    assertTrue("request_total{outcome=\"created\"}" in metrics())
+    assertTrue("request_total{outcome=\"expired\"}" in metrics())
+    assertTrue("request_confirm_total{outcome=\"confirmed\"}" in metrics())
   }
 
+  private suspend fun ApplicationTestBuilder.confirmRequestOfLast(t: TestModule): HttpResponse =
+    confirmRequest(assertNotNull(t.lastConfirmToken()))
+
   @Test
-  fun anOsmTagAddressIsConfirmedLikeAScrapedOne() = testApplication {
+  fun anOsmTagAddressIsRequestedLikeAScrapedOne() = testApplication {
     val t = module()
     install(t)
-    assertTrue(QUEUED_TEXT in confirm(foundId("N2")).bodyAsText())
+    assertTrue(CONFIRMED_TEXT in requestAndConfirm(t, foundId("N2")).bodyAsText())
     assertNotNull(t.repo.findByAddress("zq7tag@hiltl-akademie.ch"))
   }
 
   @Test
-  fun anAlreadyContactedAddressGetsTodaysMessage() = testApplication {
+  fun thePickShowsTheCountAndAnAlreadyContactedRestaurantStillTakesRequests() = testApplication {
     val t = module()
     install(t)
+    assertTrue("No requests yet – be the first." in lookup(osm = "N1").bodyAsText())
     t.seed.queued("zq7kontakt@foo.ch")
-    val response = confirm(foundId())
+    assertTrue("No requests yet – be the first." in lookup(osm = "N1").bodyAsText(), "an admin request counts 0")
+    val response = requestAndConfirm(t, foundId())
     assertEquals(HttpStatusCode.OK, response.status)
-    assertTrue(ALREADY_CONTACTED_TEXT in response.bodyAsText())
+    assertTrue("1 person has asked." in response.bodyAsText())
+    assertTrue("1 person has asked." in lookup(osm = "N1").bodyAsText())
+    requestAndConfirm(t, foundId())
+    assertTrue("2 people have asked." in lookup(osm = "N1").bodyAsText())
     assertEquals(1, t.rowCount())
   }
 
   @Test
-  fun aReachedCapAtConfirmGetsTheQueueFullPage() = testApplication {
-    val t = module("DAILY_QUEUE_CAP" to "1")
+  fun withTheIntakeOffThePickSaysPausedBeforeAnyEmailFieldAndRequestIs503() = testApplication {
+    val t = module("VISITOR_MAIL_ENABLED" to "false")
     install(t)
-    val id = foundId()
-    t.seed.queued("other@elsewhere.ch")
-    val response = confirm(id)
-    assertEquals(HttpStatusCode.ServiceUnavailable, response.status)
-    assertTrue("Daily limit reached" in response.bodyAsText())
-    assertEquals(1, t.rowCount())
+    for (headers in listOf(emptyMap(), mapOf("X-VG-Fragment" to "1"))) {
+      val response = lookup(osm = "N1", headers = headers)
+      assertEquals(HttpStatusCode.OK, response.status)
+      val body = response.bodyAsText()
+      assertTrue("Hiltl" in body && "No requests yet" in body && PAUSED_TEXT in body, body)
+      assertFalse("name=\"email\"" in body || "action=\"/request\"" in body || "name=\"lookup\"" in body, body)
+    }
+    assertTrue("lookup_pending 0.0" in metrics(), "nothing kept for a form that is not shown")
+    val refused = request("A".repeat(22))
+    assertEquals(HttpStatusCode.ServiceUnavailable, refused.status)
+    assertTrue("Requests paused" in refused.bodyAsText())
+    assertEquals(0L, t.requestCount())
+    assertTrue("request_total{outcome=\"paused\"}" in metrics())
   }
 
   @Test
-  fun aFullQueueAnswersTheLookupWithoutSearching() = testApplication {
-    val t = module("DAILY_QUEUE_CAP" to "1")
+  fun theRequestFormAsksForTheAddressAndTwoUncheckedConsentsWithoutAnAtSign() = testApplication {
+    val t = module()
     install(t)
-    t.seed.queued("other@elsewhere.ch")
-    val response = lookup(osm = "N1")
-    assertEquals(HttpStatusCode.ServiceUnavailable, response.status)
-    assertTrue("Daily limit reached" in response.bodyAsText())
-    assertEquals(0, t.placeSource.findByIdCalls.get())
-    assertTrue("lookup_resolve_total{outcome=\"queue_full\"}" in metrics())
+    val body = lookup(osm = "N1").bodyAsText()
+    assertTrue("type=\"email\"" in body && "name=\"email\"" in body, body)
+    assertTrue("name=\"reply\"" in body && "name=\"notify\"" in body, body)
+    assertFalse("checked" in body, "both consents start unchecked")
+    assertFalse("@" in body, "no at sign in any placeholder or text")
+    assertTrue("placeholder=\"your e-mail address\"" in body)
+    // A restaurant already in the catalogue: nothing to notify about, so (b) is not offered.
+    val row = t.seed.sent("zq7kontakt@foo.ch", business = Business("node/1", "Hiltl", null, null))
+    assertTrue(t.submissions.submit(row.upload_token, null, null))
+    t.submissions.approve(assertNotNull(t.submissions.listPending(10).single()).id)
+    val listed = lookup(osm = "N1").bodyAsText()
+    assertTrue("name=\"reply\"" in listed && "name=\"notify\"" !in listed, listed)
   }
 
   @Test
@@ -289,70 +318,68 @@ class LookupTest {
   }
 
   @Test
-  fun unknownMalformedOrExpiredIdsAndBadIndexesAre400() = testApplication {
+  fun unknownMalformedOrExpiredIdsAre400() = testApplication {
     val t = module()
     install(t)
     val id = foundId()
     for (bad in listOf(null, "", "x", id.dropLast(1), id + "A", "A".repeat(22))) {
-      val response = confirm(bad)
+      val response = request(bad)
       assertEquals(HttpStatusCode.BadRequest, response.status, bad.toString())
       assertTrue("Search expired" in response.bodyAsText())
     }
-    // A bad index spends the lookup too.
-    assertEquals(HttpStatusCode.BadRequest, confirm(id, match = "5").status)
-    assertEquals(HttpStatusCode.BadRequest, confirm(id, match = "0").status)
-    for (index in listOf(null, "-1", "x", "1")) assertEquals(HttpStatusCode.BadRequest, confirm(foundId(), match = index).status, index.toString())
     val stale = foundId()
     t.clock.advance(Duration.ofMinutes(15))
-    assertEquals(HttpStatusCode.BadRequest, confirm(stale).status)
-    assertEquals(0, t.rowCount())
+    assertEquals(HttpStatusCode.BadRequest, request(stale).status)
+    assertEquals(0L, t.requestCount())
   }
 
   @Test
-  fun twoConcurrentConfirmsOnOneIdGiveOneResultAndOne400() = testApplication {
+  fun twoConcurrentRequestsOnOneIdGiveOneResultAndOne400() = testApplication {
     val t = module()
     install(t)
     repeat(5) { round ->
-      val before = t.rowCount()
+      val before = t.requestCount()
       val id = foundId()
-      val statuses = coroutineScope { listOf("de", "en").map { language -> async { confirm(id, language = language).status } }.awaitAll() }
-      // One result page (queued, or already contacted from the second round on) and one "expired".
+      val statuses = coroutineScope { listOf("de", "en").map { language -> async { request(id, language = language).status } }.awaitAll() }
       assertEquals(listOf(HttpStatusCode.OK, HttpStatusCode.BadRequest), statuses.sortedBy { it.value }, "round $round")
-      assertTrue(t.rowCount() - before <= 1, "round $round")
+      assertEquals(before + 1, t.requestCount(), "round $round")
     }
   }
 
   @Test
-  fun theConfirmHoneypotGetsTheQueuedPageByteForByte() = testApplication {
+  fun theRequestHoneypotGetsTheNeutralPageByteForByte() = testApplication {
     val t = module()
     install(t)
-    val real = confirm(foundId()).bodyAsBytes()
-    for (args in listOf(null to null, "x" to "9", foundId() to "0")) {
-      val response = confirm(args.first, match = args.second, website = "https://spam.example")
+    val real = request(foundId()).bodyAsBytes()
+    for (args in listOf(null to null, "x" to "zq7@mailbox.ch", foundId() to "zq7@mailbox.ch")) {
+      val response = request(args.first, email = args.second, website = "https://spam.example")
       assertEquals(HttpStatusCode.OK, response.status)
       assertContentEquals(real, response.bodyAsBytes())
     }
-    assertEquals(1, t.rowCount())
+    assertEquals(1L, t.requestCount())
   }
 
   @Test
-  fun aForeignOriginOnConfirmIs403() = testApplication {
+  fun aForeignOriginOnRequestIs403() = testApplication {
     val t = module()
     install(t)
     val id = foundId()
-    assertEquals(HttpStatusCode.Forbidden, confirm(id, headers = mapOf("Origin" to "https://evil.ch")).status)
-    assertEquals(HttpStatusCode.OK, confirm(id).status, "a refused origin does not spend the lookup")
+    assertEquals(HttpStatusCode.Forbidden, request(id, headers = mapOf("Origin" to "https://evil.ch")).status)
+    assertEquals(HttpStatusCode.OK, request(id).status, "a refused origin does not spend the lookup")
   }
 
   @Test
-  fun anExplicitLanguageIsKeptThroughLookupAndConfirm() = testApplication {
+  fun anExplicitLanguageIsKeptThroughLookupRequestAndConfirm() = testApplication {
     val t = module()
     install(t)
     val body = lookup(osm = "N1", path = "/lookup?lang=de").bodyAsText()
-    assertTrue("action=\"/confirm?lang=de\"" in body, body)
+    assertTrue("action=\"/request?lang=de\"" in body, body)
     assertTrue("In welcher Sprache sollen wir schreiben?" in body)
-    val response = confirm(assertNotNull(lookupIdIn(body)), path = "/confirm?lang=de")
-    assertTrue("Deine Einladung ist vorgemerkt" in response.bodyAsText())
+    assertTrue("placeholder=\"deine E-Mail-Adresse\"" in body)
+    val response = request(assertNotNull(lookupIdIn(body)), path = "/request?lang=de")
+    assertTrue("Bitte prüfe dein Postfach" in response.bodyAsText())
+    val page = client.get("/request/confirm/${assertNotNull(t.lastConfirmToken())}?lang=de").bodyAsText()
+    assertTrue("Anfrage bestätigen" in page && "method=\"post\"" in page && "Jetzt bestätigen" in page, page)
     assertTrue("action=\"/lookup?lang=de\"" in client.get("/?lang=de").bodyAsText())
   }
 

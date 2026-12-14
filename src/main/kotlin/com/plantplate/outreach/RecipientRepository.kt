@@ -16,8 +16,6 @@ import java.util.Base64
 import java.util.HexFormat
 import kotlin.random.Random
 
-enum class SubmitResult { Queued, AlreadyContacted, QueueCapReached }
-
 /**
  * The business a visitor confirmed, stored with its recipient row: OSM ref (`node/1`), name, city and
  * website (already reduced by rule W). [toString] holds no field, so it can never reach a log.
@@ -40,16 +38,20 @@ data class LandingCounts(val sent: Long, val catalogue: Long, val noReaction: Lo
   val open: Long get() = sent - replied - noReaction
 }
 
-/** One row of a public list: business fields only ([menuUrl] in the catalogue only). [toString] holds no field. */
-data class Listing(val name: String, val city: String?, val website: String?, val menuUrl: String? = null) {
+/**
+ * One row of a public list: business fields only ([menuUrl] in the catalogue only, [requests], the
+ * public request count, on `/no-reaction` only). [toString] holds no field.
+ */
+data class Listing(val name: String, val city: String?, val website: String?, val menuUrl: String? = null, val requests: Long? = null) {
   override fun toString(): String = "Listing"
 }
 
 /**
  * One row of the admin Listings section; [status] is that of the latest restaurant mail (null: none
- * yet), [domain] the recipient domain, never the full address. [toString] holds no field.
+ * yet), [domain] the recipient domain, never the full address, [requests] the public request count.
+ * [toString] holds no field.
  */
-data class Listable(val id: Long, val name: String, val city: String?, val status: String?, val domain: String) {
+data class Listable(val id: Long, val name: String, val city: String?, val status: String?, val domain: String, val requests: Long = 0) {
   override fun toString(): String = "Listable(id=$id)"
 }
 
@@ -60,52 +62,18 @@ class DatabaseBusyException(cause: Throwable) : RuntimeException("database is bu
  * The restaurant identity (unique address, upload and pixel tokens, business, listing). Every method
  * is a single autocommit statement, or a short chain of them (no transactions, no in-process lock):
  * correctness rests on the unique address, the single-statement queue cap and conditional updates.
- * Mails are outbox rows ([OutboxRepository]). No method takes submitter data; business data comes
- * only from a visitor confirm ([submit], or [RequestRepository.upsertRecipient], which also names a
- * nameless recipient).
+ * Mails are outbox rows ([OutboxRepository]). Every recipient is born from a confirmed request
+ * ([RequestRepository.upsertRecipient], which also names a nameless recipient); no method takes
+ * submitter data.
  */
 class RecipientRepository(
   private val db: Database,
   private val clock: Clock,
-  private val dailyQueueCap: Int,
 ) {
   private val queries = db.queries
-  private val requests = RequestRepository(db, clock)
 
   /** Test seam: called with the failed try number (1-based) before each BUSY retry. */
   internal var onBusyRetry: (Int) -> Unit = {}
-
-  /**
-   * [cap] bounds the rows created today; callers other than visitors pass a lower one. [business] is
-   * stored by the same insert; an existing row keeps its own (first confirm wins). A new recipient
-   * gets its request (`visitor` with a business, `admin` without) and that request's restaurant mail,
-   * one statement each; a crash in between is finished by `Maintenance` (adopt, then
-   * [RequestRepository.reconcileConfirmed]), and so is the request adopt created first.
-   */
-  suspend fun submit(address: String, language: String, cap: Int = dailyQueueCap, business: Business? = null): SubmitResult {
-    val now = clock.millis()
-    val id = io {
-      queries.insertIfAllowed(
-        address = address,
-        language = language,
-        token = newUploadToken(),
-        pixelToken = newPixelToken(),
-        now = now,
-        osmRef = business?.osmRef,
-        businessName = business?.name,
-        businessCity = business?.city,
-        businessWebsite = business?.website,
-        dayStart = utcDayStart(now),
-        queueCap = cap.toLong(),
-      ).executeAsOneOrNull()
-    }
-    if (id == null) {
-      return if (findByAddress(address) != null) SubmitResult.AlreadyContacted else SubmitResult.QueueCapReached
-    }
-    val requestId = requests.insertForRecipient(id, if (business == null) "admin" else "visitor") ?: return SubmitResult.Queued
-    requests.enqueueRestaurantMail(requestId)
-    return SubmitResult.Queued
-  }
 
   suspend fun findByAddress(address: String): Recipient? = io { queries.findByAddress(address).executeAsOneOrNull() }
 
@@ -116,6 +84,8 @@ class RecipientRepository(
 
   suspend fun countCreatedSince(since: Long): Long = io { queries.countCreatedSince(since).executeAsOne() }
 
+  /** Whether the restaurant at [address] is in the public catalogue. */
+  suspend fun isListed(address: String): Boolean = io { queries.isListed(address).executeAsOne() }
 
   /**
    * Records the first load of the read-receipt pixel; false for an unknown token or a repeat load.
@@ -146,7 +116,7 @@ class RecipientRepository(
    */
   suspend fun noReaction(page: Int): List<Listing> = io {
     queries.listNoReaction(noReactionCutoff(), PAGE_SIZE.toLong(), page.toLong() * PAGE_SIZE).executeAsList()
-      .map { Listing(it.business_name, it.business_city, it.business_website) }
+      .map { Listing(it.business_name, it.business_city, it.business_website, requests = it.requests) }
   }
 
   suspend fun countNoReaction(): Long = io { queries.countNoReaction(noReactionCutoff()).executeAsOne() }
@@ -158,7 +128,7 @@ class RecipientRepository(
   suspend fun listable(q: String?): List<Listable> = io {
     val pattern = q?.takeIf { it.isNotBlank() }?.replace("\\", "\\\\")?.replace("%", "\\%")?.replace("_", "\\_")
     queries.listListable(pattern, PAGE_SIZE.toLong()).executeAsList()
-      .map { Listable(it.id, it.business_name, it.business_city, it.status, it.address.substringAfterLast('@')) }
+      .map { Listable(it.id, it.business_name, it.business_city, it.status, it.address.substringAfterLast('@'), it.requests) }
   }
 
   /** Removes a business from both public lists; false if unknown or already delisted. */

@@ -24,6 +24,7 @@ import com.plantplate.discovery.SuggestionSource
 import com.plantplate.mail.DisabledMailer
 import com.plantplate.mail.JakartaMailer
 import com.plantplate.mail.Mailer
+import com.plantplate.outreach.MailKind
 import com.plantplate.outreach.Maintenance
 import com.plantplate.outreach.OutboxRepository
 import com.plantplate.outreach.OutreachWorker
@@ -38,6 +39,7 @@ import com.plantplate.plugins.configureLookup
 import com.plantplate.plugins.configureMonitoring
 import com.plantplate.plugins.configureRateLimiting
 import com.plantplate.plugins.configureReadReceipt
+import com.plantplate.plugins.configureRequestConfirm
 import com.plantplate.plugins.configureRouting
 import com.plantplate.plugins.configureSuggest
 import com.plantplate.plugins.configureTemplating
@@ -126,7 +128,7 @@ fun Application.module(
 ) {
   val registry = PrometheusMeterRegistry(PrometheusConfig.DEFAULT)
   configureMonitoring(registry)
-  val repo = RecipientRepository(database, clock, config.dailyQueueCap)
+  val repo = RecipientRepository(database, clock)
   val outbox = OutboxRepository(database, clock, config.restaurantMinInterval, config.restaurantDailyCap)
   // Always, before any worker launch: a row left `sending` by a crash is never resent.
   val interrupted = runBlocking { outbox.failInterrupted() }
@@ -135,6 +137,13 @@ fun Application.module(
   // (e.g. a broken disk) is logged and the app still starts, so /health can report it.
   val requests = RequestRepository(database, clock, config)
   val maintenance = Maintenance(requests, outbox, registry)
+  // The send queue per mail kind, read at scrape time; NaN once the database is closed.
+  for (kind in MailKind.entries) {
+    Gauge.builder("outbox.queued") { runCatching { outbox.queuedNow(kind).toDouble() }.getOrDefault(Double.NaN) }
+      .tag("mail", kind.dbValue).register(registry)
+    Gauge.builder("outbox.oldest_queued_seconds") { runCatching { outbox.oldestQueuedSecondsNow(kind).toDouble() }.getOrDefault(Double.NaN) }
+      .tag("mail", kind.dbValue).register(registry)
+  }
   try {
     runBlocking { maintenance.runOnce(startup = true) }
   } catch (e: Exception) {
@@ -151,18 +160,24 @@ fun Application.module(
   val pendingLookups = PendingLookups(clock)
   Gauge.builder("lookup.pending", pendingLookups) { it.size.toDouble() }.register(registry)
   val nameLookup = NameLookup(placeSource, lookupScraper, config, GlobalBudget(config.lookupGlobalPerHour, clock))
-  configureLookup(config, repo, requests, nameLookup, pendingLookups, clock, registry)
+  configureLookup(config, repo, requests, nameLookup, pendingLookups, registry)
+  configureRequestConfirm(config, requests, registry)
   val submissions = SubmissionRepository(database, clock)
   configureUpload(config, submissions, outbox, registry)
   configureListings(repo)
   configureSuggest(config, suggestionSource, clock, registry)
   configureHealth(repo)
-  configureLegal(config.readReceiptEnabled, adminEnabled = config.admin != null)
+  configureLegal(
+    config.readReceiptEnabled,
+    adminEnabled = config.admin != null,
+    confirmHours = config.confirmTtl.toHours(),
+    notifyRetentionDays = config.notifyRetention.toDays(),
+  )
   configureTips()
   configureReadReceipt(config, repo)
   val discoveryWorker = config.admin?.let { DiscoveryWorker(discoveryRepo, placeSource, scraper, config) }
   configureAdmin(config, oidcClient, clock) {
-    discoveryWorker?.let { configureAdminReview(config, repo, requests, submissions, discoveryRepo, it, clock) }
+    discoveryWorker?.let { configureAdminReview(config, repo, requests, outbox, submissions, discoveryRepo, it, clock) }
   }
   val workerJob = if (startWorker) {
     val worker = OutreachWorker(outbox, mailer, config, clock, registry)

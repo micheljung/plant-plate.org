@@ -18,12 +18,14 @@ val LookupNetRateLimit = RateLimitName("lookup-net")
 val SuggestRateLimit = RateLimitName("suggest")
 val SuggestNetRateLimit = RateLimitName("suggest-net")
 val UploadRateLimit = RateLimitName("upload")
+val ConfirmRequestRateLimit = RateLimitName("confirm-request")
 
 /**
- * Per-client rate limits: [SubmitRateLimit] for `POST /confirm`, and for `POST /lookup`
+ * Per-client rate limits: [SubmitRateLimit] for `POST /request`, and for `POST /lookup`
  * [LookupRateLimit] per client ([clientKey]) outside [LookupNetRateLimit] per network ([networkKey]);
  * `POST /suggest` likewise with [SuggestRateLimit] outside [SuggestNetRateLimit]; [UploadRateLimit] for
- * `POST /upload/{token}`, per client with the confirm limit's number.
+ * `POST /upload/{token}` and [ConfirmRequestRateLimit] for `POST /request/confirm/{token}`, both per
+ * client with `RATE_LIMIT_PER_HOUR`.
  * The client's address lives only in the limiters' in-memory buckets: never in the DB, logs or
  * metrics. Forwarded headers are trusted only with `TRUST_FORWARDED_HEADERS=true`, and then only
  * the entry added by the outermost of `TRUSTED_PROXY_COUNT` proxies is used.
@@ -54,6 +56,10 @@ fun Application.configureRateLimiting(config: AppConfig) {
       requestKey { call -> networkKey(call.request.origin.remoteAddress) }
     }
     register(UploadRateLimit) {
+      rateLimiter(limit = config.rateLimitPerHour, refillPeriod = 1.hours)
+      requestKey { call -> clientKey(call.request.origin.remoteAddress) }
+    }
+    register(ConfirmRequestRateLimit) {
       rateLimiter(limit = config.rateLimitPerHour, refillPeriod = 1.hours)
       requestKey { call -> clientKey(call.request.origin.remoteAddress) }
     }
@@ -167,36 +173,4 @@ private fun parseIpv6(input: String): IntArray? {
     head
   }
   return IntArray(16) { i -> if (i % 2 == 0) all[i / 2] shr 8 else all[i / 2] and 0xff }
-}
-
-/**
- * A per-client hourly budget charged by hand, for a step inside a route whose other paths must not
- * pay for it (a pick queued at once on `POST /lookup`, which `/confirm`'s [SubmitRateLimit] cannot
- * cover). Fixed one-hour windows per [clientKey]; the keys live only here, in memory, like the
- * limiters' buckets, and windows older than an hour are dropped on the way.
- */
-internal class ClientBudget(private val limit: Int, private val clock: java.time.Clock) {
-  private class Window(val start: Long, var used: Int)
-
-  private val windows = java.util.concurrent.ConcurrentHashMap<String, Window>()
-
-  /** Charges one unit for [remoteAddress]; false when its budget for the current hour is spent. */
-  fun tryCharge(remoteAddress: String): Boolean {
-    val now = clock.millis()
-    windows.values.removeIf { now - it.start >= HOUR_MS }
-    var allowed = false
-    windows.compute(clientKey(remoteAddress)) { _, window ->
-      val current = window?.takeIf { now - it.start < HOUR_MS } ?: Window(now, 0)
-      allowed = current.used < limit
-      if (allowed) current.used++
-      current
-    }
-    return allowed
-  }
-
-  override fun toString(): String = "ClientBudget"
-
-  private companion object {
-    const val HOUR_MS = 3_600_000L
-  }
 }

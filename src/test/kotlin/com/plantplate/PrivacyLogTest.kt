@@ -18,7 +18,9 @@ import com.plantplate.outreach.template.Placeholder
 import com.plantplate.outreach.template.TemplateRenderer
 import com.plantplate.support.CookieJar
 import com.plantplate.support.FakeOidcProvider
-import com.plantplate.support.confirm
+import com.plantplate.support.confirmRequest
+import com.plantplate.support.request
+import com.plantplate.support.requestAndConfirm
 import com.plantplate.support.TestModule
 import com.plantplate.support.csrfOf
 import com.plantplate.support.getWith
@@ -267,10 +269,10 @@ class PrivacyLogTest {
         }
         val id = assertNotNull(lookupIdIn(pick(refs[0], HttpStatusCode.OK)))
         secrets += id
-        assertEquals(HttpStatusCode.OK, confirm(id).status)
-        assertEquals(HttpStatusCode.BadRequest, confirm(id).status)
-        assertEquals(HttpStatusCode.BadRequest, confirm("malformed-id").status)
-        assertEquals(HttpStatusCode.BadRequest, confirm(id.take(5), "x").status)
+        assertEquals(HttpStatusCode.OK, request(id).status)
+        assertEquals(HttpStatusCode.BadRequest, request(id).status)
+        assertEquals(HttpStatusCode.BadRequest, request("malformed-id").status)
+        assertEquals(HttpStatusCode.BadRequest, request(id.take(5), language = "x").status)
         pick(refs[1], HttpStatusCode.OK) // not found, the scrape failed
         pick(null, HttpStatusCode.BadRequest) // no pick
         pick("", HttpStatusCode.BadRequest) // no pick, the field empty
@@ -373,8 +375,8 @@ class PrivacyLogTest {
         assertEquals(HttpStatusCode.OK, found.status)
         val id = assertNotNull(lookupIdIn(found.bodyAsText()))
         secrets += id
-        assertEquals(HttpStatusCode.BadRequest, confirm(id, language = "fr", headers = fragment).status) // invalid language
-        assertEquals(HttpStatusCode.OK, confirm(id, language = "de", headers = fragment).status) // queued
+        assertEquals(HttpStatusCode.BadRequest, request(id, language = "fr", headers = fragment).status) // invalid language
+        assertEquals(HttpStatusCode.OK, request(id, language = "de", headers = fragment).status) // stored
         assertEquals(HttpStatusCode.OK, lookup(osm = refs[1], name = "Zq7FragName", headers = fragment).status) // not found
         m.placeSource.lockHeld = true
         assertEquals(
@@ -416,12 +418,12 @@ class PrivacyLogTest {
         // Visitor confirm: the business is stored, then mailed.
         m.placeSource.byId[OsmRef.parse("N880011")!!] = OsmPlace("node/880011", "Zq8Name", "https://zq8.ch/", "zq8info@zq8.ch", place = "Zqachtstadt")
         val id = assertNotNull(lookupIdIn(lookup(osm = "N880011", name = "Zq8Name").bodyAsText()))
-        assertEquals(HttpStatusCode.OK, confirm(id).status)
+        assertEquals(HttpStatusCode.OK, requestAndConfirm(m, id).status)
         val row = assertNotNull(m.repo.findByAddress("zq8info@zq8.ch"))
         assertEquals(listOf("node/880011", "Zq8Name", "Zqachtstadt", "https://zq8.ch/"), listOf(row.osm_ref, row.business_name, row.business_city, row.business_website))
         m.worker().processDue()
         val token = row.upload_token
-        assertTrue("/upload/$token" in m.mailer.sent.single().textBody)
+        assertTrue("/upload/$token" in m.mailer.sent.single { it.to == "zq8info@zq8.ch" }.textBody)
         secrets += listOf(token, id)
 
         // The upload page.
@@ -471,6 +473,88 @@ class PrivacyLogTest {
     for (secret in secrets) assertTrue(secret !in metrics, "metrics leak a secret")
     assertTrue(logs.list.any { "admin logged in" in it.formattedMessage }, "login logged")
     assertNoneLogged(secrets)
+  }
+
+  /**
+   * The visitor flow end to end (plan Step 4 sentinels): a pick, `POST /request` with the visitor
+   * address `zq9visitor+tag@zq9sentinel.ch` and both consents, an invalid address, a repeat of the same
+   * visitor, a confirm mail that fails with an exception carrying the address and one that is sent, the
+   * link's GET and POST, the restaurant mail with the Reply-To, and the admin dashboard. Neither the
+   * address, its local part, its domain, the confirm token, the `visitor_hash`, the `rate_hash` nor the
+   * `email_enc` value appears in any log event, in `/metrics-micrometer` or in any response body; the
+   * restaurant mail carries the address only as Reply-To.
+   */
+  @Test
+  fun noVisitorDataInAnyLogEventMetricOrResponseBody() {
+    val visitor = "zq9visitor+tag@zq9sentinel.ch"
+    val secrets = mutableListOf(visitor, "zq9visitor", "zq9sentinel.ch", "zq9sentinel")
+    val bodies = mutableListOf<String>()
+    val metrics = StringBuilder()
+    TestModule("RATE_LIMIT_PER_HOUR" to "100", "LOOKUP_RATE_LIMIT_PER_HOUR" to "100", "LOOKUP_NET_RATE_LIMIT_PER_HOUR" to "100").use { m ->
+      m.placeSource.byId[OsmRef.parse("N990011")!!] = OsmPlace("node/990011", "Zq9Gasthaus", null, "info@zq9gasthaus.ch", place = "Bern")
+      testApplication {
+        install(m)
+        suspend fun keep(response: HttpResponse): HttpResponse = response.also { bodies += it.bodyAsText() }
+        val id = assertNotNull(lookupIdIn(keep(lookup(osm = "N990011")).bodyAsText()))
+        assertEquals(HttpStatusCode.BadRequest, keep(request(id, email = "zq9visitor@@zq9sentinel.ch")).status)
+        assertEquals(HttpStatusCode.OK, keep(request(id, email = visitor, reply = true, notify = true)).status)
+        val again = assertNotNull(lookupIdIn(keep(lookup(osm = "N990011")).bodyAsText()))
+        assertEquals(HttpStatusCode.OK, keep(request(again, email = "ZQ9VISITOR+other@zq9sentinel.ch")).status)
+        val rows = (1L..2L).map { assertNotNull(m.requests.find(it)) }
+        for (row in rows) secrets += listOfNotNull(row.visitorHash, row.rateHash, row.emailEnc)
+
+        // The first confirm mail fails with an exception that names the address, the second is sent.
+        m.mailer.thenThrow(leakyException(visitor)).thenSucceed()
+        m.worker().processDue()
+        m.clock.advance(Duration.ofMinutes(10))
+        m.worker().processDue()
+        val confirmMail = m.mailer.sent.single { "/request/confirm/" in it.textBody }
+        assertEquals("zq9visitor+other@zq9sentinel.ch", confirmMail.to)
+        assertTrue("Zq9Gasthaus" !in confirmMail.textBody, "no restaurant name in a confirm mail")
+        val token = assertNotNull(Regex("/request/confirm/([A-Za-z0-9_-]{22})").find(confirmMail.textBody)).groupValues[1]
+        secrets += token
+
+        assertEquals(HttpStatusCode.OK, keep(client.get("/request/confirm/$token")).status)
+        assertEquals(HttpStatusCode.OK, keep(confirmRequest(token)).status)
+        assertEquals(HttpStatusCode.OK, keep(confirmRequest(token)).status) // repeat
+        m.clock.advance(Duration.ofMinutes(10))
+        m.worker().processDue()
+        val restaurantMail = m.mailer.sent.single { it.to == "info@zq9gasthaus.ch" }
+        assertEquals(null, restaurantMail.replyTo, "the confirming visitor gave no Reply-To consent")
+        for (secret in secrets) {
+          assertTrue(secret !in restaurantMail.textBody + restaurantMail.htmlBody + restaurantMail.subject, "the restaurant mail leaks a secret")
+        }
+        assertTrue("inzwischen 1 Anfrage." in restaurantMail.textBody.replace("\n", " "), restaurantMail.textBody)
+        metrics.append(client.get("/metrics-micrometer").bodyAsText())
+      }
+    }
+    assertTrue("request_total" in metrics && "request_confirm_total" in metrics && "outbox_queued" in metrics, "counters and gauges exist")
+    for (secret in secrets) assertTrue(secret !in metrics, "metrics leak a secret")
+    for (body in bodies) for (secret in secrets) assertTrue(secret !in body, "a response body leaks a secret")
+    assertNoneLogged(secrets)
+  }
+
+  /**
+   * A restaurant mail whose visitor consented to Reply-To: the address is the Reply-To header and in
+   * no body or subject; nothing about it is logged.
+   */
+  @Test
+  fun aReplyToConsentPutsTheAddressOnlyInTheReplyToHeader() {
+    val visitor = "zq9visitor+tag@zq9sentinel.ch"
+    TestModule("RATE_LIMIT_PER_HOUR" to "100").use { m ->
+      m.placeSource.byId[OsmRef.parse("N990012")!!] = OsmPlace("node/990012", "Zq9Bistro", null, "info@zq9bistro.ch", place = "Bern")
+      testApplication {
+        install(m)
+        val id = assertNotNull(lookupIdIn(lookup(osm = "N990012").bodyAsText()))
+        assertEquals(HttpStatusCode.OK, requestAndConfirm(m, id, email = visitor, reply = true).status)
+        m.worker().processDue()
+        val mail = m.mailer.sent.single { it.to == "info@zq9bistro.ch" }
+        assertEquals(visitor, mail.replyTo)
+        assertTrue("zq9" !in (mail.textBody + mail.htmlBody + mail.subject).replace("zq9bistro", ""), "the address only as Reply-To")
+        assertTrue("directly to the guest" in mail.textBody || "direkt den Gast" in mail.textBody, mail.textBody)
+      }
+    }
+    assertNoneLogged(listOf(visitor, "zq9visitor", "zq9sentinel"))
   }
 
   private fun assertNoneLogged(secrets: List<String>) {

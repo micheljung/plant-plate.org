@@ -39,9 +39,9 @@ CREATE INDEX IF NOT EXISTS request_rate_hash ON request(rate_hash);
 
 CREATE INDEX IF NOT EXISTS request_created_at ON request(created_at);
 
--- Migration B1, and Maintenance while a recipient can still be written before its request: a 'legacy'
--- request for every recipient that has none, neither linked nor by address (so a recipient born from a
--- request is never adopted). Confirmed at the recipient's creation.
+-- Migration B1 (Database.ensureSchema only, while user_version < 4): a 'legacy' request for every
+-- recipient that has none, neither linked nor by address (so a recipient born from a request is never
+-- adopted). Confirmed at the recipient's creation. Since v4 every recipient is born from a request.
 adoptOrphanRecipients:
 INSERT INTO request (
   origin, recipient_id, restaurant_address, language, osm_ref, business_name, business_city, business_website,
@@ -52,21 +52,6 @@ SELECT 'legacy', r.id, r.address, r.language, r.osm_ref, r.business_name, r.busi
 FROM recipient r
 WHERE NOT EXISTS (SELECT 1 FROM request q WHERE q.recipient_id = r.id)
   AND NOT EXISTS (SELECT 1 FROM request q WHERE q.restaurant_address = r.address);
-
--- The request of a recipient just written by RecipientRepository.submit, with adopt's guard: whichever
--- of the two runs first wins, so the recipient gets exactly one request. No row when adopt won.
-insertForRecipient:
-INSERT INTO request (
-  origin, recipient_id, restaurant_address, language, osm_ref, business_name, business_city, business_website,
-  confirmed_at, created_at
-)
-SELECT :origin, r.id, r.address, r.language, r.osm_ref, r.business_name, r.business_city, r.business_website,
-  r.created_at, r.created_at
-FROM recipient r
-WHERE r.id = :recipientId
-  AND NOT EXISTS (SELECT 1 FROM request q WHERE q.recipient_id = r.id)
-  AND NOT EXISTS (SELECT 1 FROM request q WHERE q.restaurant_address = r.address)
-RETURNING id;
 
 -- Confirmed requests not yet linked to their recipient (unbounded: the partial index request_unlinked).
 selectUnlinked:
@@ -89,7 +74,7 @@ WHERE q.confirmed_at >= :since AND q.recipient_id IS NOT NULL
   )
 ORDER BY q.id;
 
--- A visitor's unconfirmed request (commit 3: no route yet). One statement: the address ciphertext and
+-- A visitor's unconfirmed request (POST /request). One statement: the address ciphertext and
 -- the encrypted confirm token ride on the insert, so a crash after it loses nothing. Refused (no row)
 -- when :visitorMailDailyCap visitor requests were created today, when the address (:rateHash) has
 -- :maxUnconfirmed unexpired unconfirmed requests, or when this visitor already confirmed this
@@ -119,6 +104,16 @@ SELECT count(*) FROM request WHERE origin = 'visitor' AND confirm_hash IS NOT NU
 
 findByConfirmHash:
 SELECT id, confirmed_at, expires_at, visitor_hash FROM request WHERE confirm_hash = :confirmHash;
+
+-- The confirm page (GET /request/confirm/{token}): the restaurant's name, for a request that is
+-- confirmed or still unexpired; no row otherwise.
+findConfirmPage:
+SELECT id, business_name, confirmed_at FROM request
+WHERE confirm_hash = :confirmHash AND (confirmed_at IS NOT NULL OR expires_at > :now);
+
+-- Admin dashboard: unexpired unconfirmed visitor requests (an aggregate, no rows).
+countUnconfirmed:
+SELECT count(*) FROM request WHERE confirmed_at IS NULL AND expires_at > :now;
 
 -- Confirms an unexpired request, once. Refused while this visitor already has a confirmed request
 -- for this restaurant, and once :dailyQueueCap requests were confirmed today (visitor confirms and

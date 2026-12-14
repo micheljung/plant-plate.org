@@ -8,7 +8,7 @@ import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * One found match waiting for a confirm: the address and the business it belongs to ([osmId] like
+ * One found match waiting for its request: the address and the business it belongs to ([osmId] like
  * `node/1`, [city] possibly null, [website] already reduced by rule W, [storableUrl]). [toString]
  * holds no field, so an entry can never reach a log.
  */
@@ -22,7 +22,7 @@ class PendingLookup(val matches: List<PendingMatch>, val expiresAt: Instant) {
 }
 
 /**
- * The volatile lookup-to-confirm handoff: a random 128-bit id (22 base64url characters) per lookup
+ * The volatile lookup-to-request handoff: a random 128-bit id (22 base64url characters) per lookup
  * with matches, kept for [ttl], spent by the first [take]. Nothing is persisted; a restart drops
  * every entry. No capacity check: each [put] follows a charged Overpass request, so live entries are
  * bounded by the global budget (at most `2 x LOOKUP_GLOBAL_PER_HOUR` within one TTL). Expired

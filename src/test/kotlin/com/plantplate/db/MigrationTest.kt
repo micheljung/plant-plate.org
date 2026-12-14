@@ -1,5 +1,6 @@
 package com.plantplate.db
 
+import com.plantplate.support.testRequests
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.plantplate.outreach.Business
 import com.plantplate.outreach.LandingCounts
@@ -7,7 +8,7 @@ import com.plantplate.outreach.Listing
 import com.plantplate.outreach.OutboxRepository
 import com.plantplate.outreach.RecipientRepository
 import com.plantplate.outreach.SubmissionRepository
-import com.plantplate.outreach.SubmitResult
+import com.plantplate.outreach.QueueResult
 import com.plantplate.outreach.Uploadable
 import com.plantplate.support.MutableClock
 import com.plantplate.support.Seed
@@ -262,14 +263,14 @@ class MigrationTest {
     createV1File()
     val db = Database.open(path)
     try {
-      val repo = RecipientRepository(db, clock, 100)
+      val repo = RecipientRepository(db, clock)
       val sent = assertNotNull(repo.findByAddress("b@restaurant.ch"))
       assertNull(sent.opened_at)
       assertTrue(repo.markOpened(assertNotNull(sent.pixel_token)))
       assertEquals(clock.millis(), assertNotNull(repo.findByAddress("b@restaurant.ch")).opened_at)
-      val seed = Seed(repo, OutboxRepository(db, clock, Duration.ofSeconds(60), 10))
-      assertEquals(SubmitResult.AlreadyContacted, seed.submit("a@restaurant.ch", "de"))
-      assertEquals(SubmitResult.Queued, seed.submit("d@restaurant.ch", "de", business = Business("node/1", "Hiltl", "Zürich", null)))
+      val seed = Seed(repo, OutboxRepository(db, clock, Duration.ofSeconds(60), 10), testRequests(db, clock))
+      assertEquals(QueueResult.AlreadyContacted, seed.enqueue("a@restaurant.ch", "de"))
+      assertEquals(QueueResult.Queued, seed.enqueue("d@restaurant.ch", "de", business = Business("node/1", "Hiltl", "Zürich", null)))
       val queued = assertNotNull(repo.findByAddress("d@restaurant.ch"))
       assertEquals(listOf("node/1", "Hiltl", "Zürich", null, null), listOf(queued.osm_ref, queued.business_name, queued.business_city, queued.business_website, queued.delisted_at))
       assertEquals("queued", seed.mail("d@restaurant.ch").status)
@@ -315,11 +316,12 @@ class MigrationTest {
   private fun assertV3ValuesKept() = runBlocking<Unit> {
     val db = Database.open(path)
     try {
-      val repo = RecipientRepository(db, clock, 100)
+      val repo = RecipientRepository(db, clock)
       val submissions = SubmissionRepository(db, clock)
       assertEquals(LandingCounts(sent = 3, catalogue = 1, noReaction = 1, replied = 1), repo.landingCounts())
       assertEquals(listOf(Listing("Listed", "Bern", "https://v3.ch/", "https://l.ch/menu")), repo.catalogue(0))
-      assertEquals(listOf(Listing("Silent", "Bern", "https://v3.ch/")), repo.noReaction(0))
+      // A pre-v4 visitor confirm (a legacy request with a business) counts 1.
+      assertEquals(listOf(Listing("Silent", "Bern", "https://v3.ch/", requests = 1)), repo.noReaction(0))
       assertEquals(3L, repo.countSent())
       val pending = submissions.listPending(10).single()
       assertEquals(listOf<Any?>("Pending", "a note", null), listOf(pending.name, pending.note, pending.sentAt))
