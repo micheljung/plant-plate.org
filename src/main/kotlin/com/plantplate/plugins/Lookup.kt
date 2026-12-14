@@ -12,6 +12,7 @@ import com.plantplate.i18n.UiLang
 import com.plantplate.i18n.uiLang
 import com.plantplate.outreach.Business
 import com.plantplate.outreach.RecipientRepository
+import com.plantplate.outreach.RequestRepository
 import com.plantplate.outreach.SubmitResult
 import io.ktor.http.*
 import io.ktor.server.application.*
@@ -52,6 +53,7 @@ private val languages = mailLanguages.toSet()
 fun Application.configureLookup(
   config: AppConfig,
   repo: RecipientRepository,
+  requests: RequestRepository,
   lookup: NameLookup,
   pending: PendingLookups,
   clock: Clock,
@@ -116,7 +118,7 @@ fun Application.configureLookup(
             resolveCounted("invalid")
             return@post call.respondStatus(HttpStatusCode.BadRequest, ui, pickSuggestionView(ui))
           }
-          if (repo.countCreatedSince(RecipientRepository.utcDayStart(clock.millis())) >= config.dailyQueueCap) {
+          if (requests.countConfirmedSince(RecipientRepository.utcDayStart(clock.millis())) >= config.dailyQueueCap) {
             resolveCounted("queue_full")
             return@post call.respondStatus(HttpStatusCode.ServiceUnavailable, ui, queueFullView(ui))
           }

@@ -151,13 +151,13 @@ class LegalPagesTest {
           assertTrue("we store public OpenStreetMap details of the business: its id, name, city and website" in en, "en business")
           assertTrue("the city you typed" !in en, "en: no typed city")
           assertTrue("we store the menu link and note it entered" in en && "nothing about the person submitting" in en, "en submission")
-          assertTrue("are always public" in en && "mailed at least 30 days ago" in en, "en lists")
+          assertTrue("are always public" in en && "mailed at least 30 days ago at the request of a guest" in en, "en lists")
           assertTrue("E-mail addresses and dates are never shown." in en && "request removal" in en, "en lists")
           val de = client.get("/privacy?lang=de").bodyAsText()
           assertTrue("öffentliche Angaben aus OpenStreetMap: Kennung, Name, Ort und Website" in de, "de business")
           assertTrue("eingegebenen Ort" !in de, "de: no typed city")
           assertTrue("Speisekarten-Link, die Notiz" in de && "nichts über die einreichende Person" in de, "de submission")
-          assertTrue("vor mindestens 30 Tagen" in de && "keine Rückmeldung" in de, "de lists")
+          assertTrue("vor mindestens 30 Tagen auf Anfrage eines Gastes" in de && "keine Rückmeldung" in de, "de lists")
           assertTrue("Entfernung" in de, "de removal")
         }
       } finally {

@@ -29,6 +29,15 @@ object Placeholder {
   const val SENDER_NAME = "Absendername"
   const val INITIATIVE_NAME = "Initiativenname"
 
+  /** Confirm mail: the visitor's confirmation link. */
+  const val CONFIRM_URL = "Bestätigungs-URL"
+
+  /** Confirm mail: how many hours the link stays valid (`CONFIRM_TTL_HOURS`). */
+  const val CONFIRM_HOURS = "Gültigkeit"
+
+  /** Notify mail only: the restaurant's name as plain text (the restaurant mail stays name-free). */
+  const val RESTAURANT_NAME = "Restaurantname"
+
   /** Not used in template text: when present, [TemplateRenderer] appends a 1x1 image to the HTML part only. */
   const val PIXEL_URL = "Pixel-URL"
 }

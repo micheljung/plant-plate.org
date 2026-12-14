@@ -18,6 +18,9 @@ there are no follow-ups.
   copy is supplied.
 - Placeholders: `/impressum`, `/privacy`.
 - Sending is off by default (`SENDING_ENABLED=false`); submissions are queued and never sent.
+- In progress: per-visitor requests. The backend (encrypted visitor address, confirmation and
+  notification mails, `VISITOR_MAIL_ENABLED`, off by default) exists; the public intake does not yet.
+  Either flag requires `VISITOR_DATA_KEY` and `VISITOR_HASH_KEY` (see `docs/RUNBOOK.md`).
 - The read receipt (a first-open pixel) is opt-in (`READ_RECEIPT_ENABLED`, off by default).
 
 ## How it works

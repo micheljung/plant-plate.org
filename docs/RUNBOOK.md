@@ -16,12 +16,19 @@ be >= 1 (except `LOOKUP_GLOBAL_PER_HOUR` and `SUGGEST_GLOBAL_PER_HOUR`, which ma
 | `INITIATIVE_NAME` | none | yes | `{{Initiativenname}}` in the e-mail. |
 | `PORT` | `8080` | no | HTTP port. |
 | `DB_PATH` | `./data/plant-plate.db` | no | SQLite file. The image sets `/data/plant-plate.db`. |
-| `SENDING_ENABLED` | `false` | no | `true` turns on real sending. While `false`, confirmed lookups are queued and never sent. |
-| `SMTP_HOST` | empty | if sending | SMTP server. |
+| `SENDING_ENABLED` | `false` | no | `true` turns on restaurant mails. While `false`, confirmed lookups are queued and never sent. |
+| `VISITOR_MAIL_ENABLED` | `false` | no | `true` turns on visitor mails (confirmation and notification mails of visitor requests). The intake routes come in a later release; see [Visitor requests](#visitor-requests). |
+| `VISITOR_DATA_KEY` | unset | if either flag | AES-256 key for visitor addresses and confirmation tokens at rest: base64 of exactly 32 bytes (`openssl rand -base64 32`). Required when `VISITOR_MAIL_ENABLED` or `SENDING_ENABLED` is `true`. |
+| `VISITOR_HASH_KEY` | unset | if either flag | HMAC key for the visitor hashes (dedupe, count, per-address limit): base64 of exactly 32 bytes, different from `VISITOR_DATA_KEY`. Required when either flag is `true`. |
+| `CONFIRM_TTL_HOURS` | `24` | no | How long a confirmation link stays valid; an unconfirmed request is purged afterwards. |
+| `VISITOR_MAIL_DAILY_CAP` | `200` | no | Confirmation and notification mails per UTC day, and new visitor requests per UTC day (each costs one confirmation mail). |
+| `MAX_UNCONFIRMED_PER_ADDRESS` | `3` | no | Unexpired unconfirmed requests per visitor address (canonical form: plus tags and Gmail dots do not multiply it). |
+| `NOTIFY_RETENTION_DAYS` | `365` | no | The longest a visitor address kept for a notification waits for the restaurant to be listed; then it is deleted. |
+| `SMTP_HOST` | empty | if either flag | SMTP server. |
 | `SMTP_PORT` | `587` | no | SMTP port. |
 | `SMTP_USER` | unset | no | SMTP login. |
 | `SMTP_PASSWORD` | unset | no | SMTP password (masked in logs). |
-| `SMTP_FROM` | empty | if sending | Envelope and header sender. Bounces go here and are never processed. |
+| `SMTP_FROM` | empty | if either flag | Envelope and header sender. Bounces go here and are never processed. |
 | `SMTP_SECURITY` | `starttls` | no | `starttls`, `ssl` or `none`. `none` is accepted only for a localhost `SMTP_HOST`. |
 | `RATE_LIMIT_PER_HOUR` | `5` | no | Confirms (`POST /confirm`) per client IP per hour; picks queued at once on `POST /lookup` (known mail language, positive same-origin evidence) spend a separate budget of the same size. |
 | `LOOKUP_RATE_LIMIT_PER_HOUR` | `10` | no | Lookups (`POST /lookup`) per client IP per hour. |
@@ -36,7 +43,7 @@ be >= 1 (except `LOOKUP_GLOBAL_PER_HOUR` and `SUGGEST_GLOBAL_PER_HOUR`, which ma
 | `SUGGEST_GLOBAL_PER_HOUR` | `1800` | no | Photon requests per hour, process-wide. Integer >= 0; `0` blocks suggestions, and with them the only search (see Suggestions). Suggestions are also blocked while `LOOKUP_GLOBAL_PER_HOUR=0`. |
 | `SUGGEST_TIMEOUT_SECONDS` | `3` | no | Time budget of one suggestion request; a slower Photon answer shows "suggestions are unavailable". |
 | `SUGGEST_MAX_ROWS` | `6` | no | Suggestion rows shown (15 are asked of Photon, then filtered to CH/DE and deduplicated). |
-| `DAILY_QUEUE_CAP` | `100` | no | New addresses accepted per UTC day. |
+| `DAILY_QUEUE_CAP` | `100` | no | Requests confirmed per UTC day (visitor confirms and admin approvals; unconfirmed requests never count). |
 | `DAILY_SEND_CAP` | `50` | no | Restaurant-mail attempts that reached (or may have reached) SMTP DATA per UTC day, across all restaurants. |
 | `MAX_ATTEMPTS` | `5` | no | Attempts before `retry_exhausted`. |
 | `RETRY_BASE_SECONDS` | `300` | no | First retry delay; multiplied by 4 per attempt (5, 20, 80, 320 min with the defaults). |
@@ -83,7 +90,7 @@ docker run --rm -v plant-plate-data:/data -v "$PWD":/backup alpine \
 
 ## Enabling sending
 
-Sending is off until `SENDING_ENABLED=true` with `SMTP_HOST` and `SMTP_FROM` set. Use
+Sending is off until `SENDING_ENABLED=true` with `SMTP_HOST`, `SMTP_FROM` and both visitor keys set (see [Visitor requests](#visitor-requests)). Use
 `SMTP_SECURITY=starttls` (port 587) or `ssl` (port 465). Before enabling, set up SPF, DKIM and
 DMARC for the `SMTP_FROM` domain. Each address is mailed once, with no follow-ups. Start with the
 default caps and watch the first sends.
@@ -159,6 +166,37 @@ never listed, and their upload link shows the neutral page.
    (compare the old link bases, count `sent` rows with `inspectDb`).
 5. **Rollback**: see [Schema v4](#schema-v4-upgrade-and-rollback): never run a pre-v4 binary on a v4 file.
 
+## Visitor requests
+
+The backend for per-visitor requests is in place; the public intake and confirmation pages come in
+a later release. A visitor request stores the restaurant, the business, the mail language, the
+visitor's address encrypted with `VISITOR_DATA_KEY` (AES-GCM), a keyed hash of visitor and
+restaurant (`visitor_hash`, dedupe and count) and of the visitor alone (`rate_hash`, per-address
+limit, deleted at confirm), the two consents (Reply-To, notification) and an encrypted confirmation
+token. Only the confirmation link (a POST from its page) confirms a request; unconfirmed requests are
+purged after `CONFIRM_TTL_HOURS`. A confirmed request queues one restaurant mail; with the Reply-To
+consent that mail carries the visitor's address as Reply-To (a Reply-To that cannot be decrypted is
+dropped, never the mail: `outreach_reply_to_dropped_total`). Approving a restaurant's upload queues
+one notification mail per request with the notification consent; delisting skips it. The visitor's
+address is deleted as soon as no mail needs it (and after `NOTIFY_RETENTION_DAYS` at the latest).
+
+Confirmation and notification mails form their own worker group: `VISITOR_MAIL_ENABLED`,
+`VISITOR_MAIL_DAILY_CAP` and their own transport pause; the breaker counts and gates only restaurant
+mail. With visitor mail on and sending off, requests are confirmed and counted and restaurant mails
+stay queued.
+
+**Keys.** Generate two keys with `openssl rand -base64 32` (run it twice; they must differ) and keep
+them only in the environment. Losing `VISITOR_DATA_KEY` loses pending notifications and Reply-To
+addresses (restaurant mails are still sent, without Reply-To); losing or rotating `VISITOR_HASH_KEY`
+resets the dedupe (a visitor could ask the same restaurant once more). Rotation is manual: rotate both
+and accept the reset.
+
+### Upgrade note: visitor keys
+
+Set both keys before turning on either flag. **A deployment already running `SENDING_ENABLED=true`
+will not start after this upgrade until both `VISITOR_DATA_KEY` and `VISITOR_HASH_KEY` are set**
+(start-up lists the missing variables and exits 1). With both flags off the keys are optional.
+
 ## Outbox and maintenance
 
 Since schema v4 every outbound mail is one row of the `outbox` table with its own state
@@ -174,7 +212,10 @@ for a restaurant after a `pre_data_permanent` failure.
 Every write is one statement; a flow stopped between two (a crash, a deploy) is finished by the
 maintenance run: at every start (right after `sending` mails become `failed/interrupted`) and every
 `MAINTENANCE_INTERVAL_SECONDS` while the app runs. It links and enqueues confirmed requests, adopts a
-recipient written without its request, and skips mails of restaurants that have answered. A failed
+recipient written without its request, and skips mails of restaurants that have answered; then it
+purges expired unconfirmed requests, adds missing confirmation mails, queues notifications of listed
+restaurants, skips those of delisted ones and deletes confirmation tokens and visitor addresses that no
+mail needs any more. A failed
 start-up run is logged (`startup maintenance failed`) and the app still starts. `maintenance_rows_total{action}`
 counts what it repaired; a steady non-zero `reconcile_confirmed` or `adopt` means writes are being
 interrupted.
@@ -234,12 +275,13 @@ already queued or contacted) or `ignored`. The admin can edit the address and la
 edit is final, so a scrape still running or a later search finding the same place never replaces
 it. Candidates with a foreign-looking or missing address are listed
 apart and need a single, explicit approval; "approve all safe" queues the whole safe list. Approving
-queues the address in the `recipient` table through the same dedupe as a visitor's confirm, so an address
-that is already queued or contacted is never sent twice. The candidate status is informational; the
-`recipient` table decides what is sent. Sending still needs `SENDING_ENABLED=true`.
+creates an `admin` request, refused for an address that is already known (a restaurant, or a
+confirmed request; an unconfirmed visitor request never blocks it), so an address that is already
+queued or contacted is not approved twice. The candidate status is informational; the requests and
+the outbox decide what is sent. Sending still needs `SENDING_ENABLED=true`.
 
 **Daily cap and `ADMIN_QUEUE_RESERVE`.** Admin approvals and visitor confirms share
-`DAILY_QUEUE_CAP` per UTC day. With the default reserve of 0, a large bulk approve can use all of
+`DAILY_QUEUE_CAP` per UTC day (requests confirmed that day). With the default reserve of 0, a large bulk approve can use all of
 today's remaining slots, and visitors then see "daily limit reached" until the next UTC day. The
 admin pages show the approvals left today, and bulk approve states how many it will queue before
 it runs. Set `ADMIN_QUEUE_RESERVE` to keep slots for visitors.
@@ -375,12 +417,15 @@ restart") at the next start and is not resumed; searching again picks up its uns
 
 At `/metrics-micrometer` (Prometheus format):
 
-- `outreach_sent_total{mail}`: e-mails accepted by the SMTP server, by mail kind (`restaurant`).
+- `outreach_sent_total{mail}`: e-mails accepted by the SMTP server, by mail kind (`restaurant`, `confirm`, `notify`).
+- `outreach_reply_to_dropped_total`: restaurant mails sent without the consented Reply-To because the
+  visitor address could not be decrypted (wrong or rotated `VISITOR_DATA_KEY`).
 - `outreach_failed_total{kind,mail}`: terminal failures by `failure_kind` and mail kind.
 - `outreach_transport_unavailable_total`: connect/TLS/auth failures.
 - `outreach_worker_paused{reason="transport"|"breaker"}`: 1 while the worker is paused.
-- `maintenance_rows_total{action}`: rows the maintenance run repaired (`reconcile_confirmed`,
-  `adopt`, `skip_answered`).
+- `maintenance_rows_total{action}`: rows the maintenance run repaired or cleaned (`reconcile_confirmed`,
+  `adopt`, `skip_answered`, `purge_expired`, `reconcile_unconfirmed`, `enqueue_notifications`,
+  `skip_notify_delisted`, `wipe_confirm_tokens`, `wipe_done`, `wipe_expired_consent`).
 - `lookup_total{outcome}`: `POST /lookup` without a pick (`no_pick` only: no JavaScript, or a submit
   that ignored the suggestion list).
 - `lookup_confirm_total{outcome}`: confirms (`queued`, `already_contacted`, `queue_full`, `expired`, `invalid` for a missing or invalid language).

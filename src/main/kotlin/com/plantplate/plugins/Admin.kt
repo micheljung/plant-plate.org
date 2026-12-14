@@ -22,7 +22,8 @@ import com.plantplate.outreach.Listable
 import com.plantplate.outreach.PendingSubmission
 import com.plantplate.outreach.RecipientRepository
 import com.plantplate.outreach.SubmissionRepository
-import com.plantplate.outreach.SubmitResult
+import com.plantplate.outreach.QueueResult
+import com.plantplate.outreach.RequestRepository
 import io.ktor.http.*
 import io.ktor.server.application.*
 import io.ktor.server.html.*
@@ -57,9 +58,9 @@ private val whenFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm 'UTC'").w
  *   address), each with a delist form; `POST /admin/listings/{id}/delist` removes one from both public
  *   lists. Neither route logs anything (no `q`, no row field).
  *
- * Approval is [RecipientRepository.submit] with the admin cap `DAILY_QUEUE_CAP - ADMIN_QUEUE_RESERVE`,
- * the same path visitors use (one deduplicating insert, then the request and its restaurant mail), so
- * the recipient table stays the only dedupe registry.
+ * Approval is [RequestRepository.createAdmin]: an `admin` request under the admin cap
+ * `DAILY_QUEUE_CAP - ADMIN_QUEUE_RESERVE` (requests confirmed today), refused for a restaurant that is
+ * already known (a recipient or a confirmed request), then its recipient and restaurant mail.
  * The candidate status is written in a second statement and is informational: after a crash in
  * between, approving again yields "already contacted". Scraped and OSM text is rendered only through
  * kotlinx.html escaping; candidate websites are linked only as http(s) URLs.
@@ -67,6 +68,7 @@ private val whenFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm 'UTC'").w
 fun Route.configureAdminReview(
   config: AppConfig,
   recipients: RecipientRepository,
+  requests: RequestRepository,
   submissions: SubmissionRepository,
   discovery: DiscoveryRepository,
   worker: DiscoveryWorker,
@@ -75,17 +77,17 @@ fun Route.configureAdminReview(
   val adminCap = config.dailyQueueCap - config.adminQueueReserve
 
   suspend fun room(): Room {
-    val created = recipients.countCreatedSince(RecipientRepository.utcDayStart(clock.millis()))
-    return Room((adminCap - created).coerceAtLeast(0).toInt(), config.dailyQueueCap, config.adminQueueReserve)
+    val confirmed = requests.countConfirmedSince(RecipientRepository.utcDayStart(clock.millis()))
+    return Room((adminCap - confirmed).coerceAtLeast(0).toInt(), config.dailyQueueCap, config.adminQueueReserve)
   }
 
   /** Queues [address]; on success or a duplicate the candidate's status follows (second statement). */
-  suspend fun approve(candidate: Candidate, address: String): SubmitResult {
-    val result = recipients.submit(address, candidate.language, adminCap)
+  suspend fun approve(candidate: Candidate, address: String): QueueResult {
+    val result = requests.createAdmin(address, candidate.language)
     when (result) {
-      SubmitResult.Queued -> discovery.setStatus(candidate.id, "approved")
-      SubmitResult.AlreadyContacted -> discovery.setStatus(candidate.id, "duplicate")
-      SubmitResult.QueueCapReached -> Unit
+      QueueResult.Queued -> discovery.setStatus(candidate.id, "approved")
+      QueueResult.AlreadyContacted -> discovery.setStatus(candidate.id, "duplicate")
+      QueueResult.QueueCapReached -> Unit
     }
     return result
   }
@@ -109,6 +111,9 @@ fun Route.configureAdminReview(
         if (!decide(id)) {
           return@post call.respondHtml(HttpStatusCode.Conflict) { submissionNotPendingPage(ui, call.adminSession) }
         }
+        // An approval lists the restaurant: queue the notify mails of its consenting visitors
+        // (idempotent; Maintenance repeats it after a crash).
+        if (action == "approve") requests.enqueueNotifications()
         call.seeOther(ui, "/admin")
       }
     }
@@ -127,6 +132,8 @@ fun Route.configureAdminReview(
       ?: return@post call.respondHtml(HttpStatusCode.NotFound) { notFoundPage(ui, call.adminSession) }
     // Idempotent: an already delisted or unknown row changes nothing.
     recipients.delist(id)
+    // Queued notify mails of a delisted restaurant are skipped at once (the claim re-checks it too).
+    requests.skipNotifyDelisted()
     call.seeOther(ui, "/admin/listings")
   }
 
@@ -172,9 +179,9 @@ fun Route.configureAdminReview(
         counts.skipped++
       } else {
         when (approve(candidate, address)) {
-          SubmitResult.Queued -> counts.approved++
-          SubmitResult.AlreadyContacted -> counts.duplicate++
-          SubmitResult.QueueCapReached -> {
+          QueueResult.Queued -> counts.approved++
+          QueueResult.AlreadyContacted -> counts.duplicate++
+          QueueResult.QueueCapReached -> {
             capReached = true
             counts.skipped++
           }
@@ -781,7 +788,7 @@ private fun FlowContent.candidateActions(ui: UiLang, session: AdminSession, c: L
   }
 }
 
-private fun HTML.approveResultPage(ui: UiLang, session: AdminSession, room: Room, candidate: Candidate, result: SubmitResult?) =
+private fun HTML.approveResultPage(ui: UiLang, session: AdminSession, room: Room, candidate: Candidate, result: QueueResult?) =
   adminPage(ui.t(de = "Freigabe", en = "Approval"), ui, navEnd = { adminNav(session, ui) }) {
     h1 { +ui.t(de = "Freigabe", en = "Approval") }
     p(classes = "alert alert-secondary") {
@@ -790,9 +797,9 @@ private fun HTML.approveResultPage(ui: UiLang, session: AdminSession, room: Room
       strong {
         id = "outcome"
         +when (result) {
-          SubmitResult.Queued -> ui.t(de = "Vorgemerkt", en = "Queued")
-          SubmitResult.AlreadyContacted -> alreadyContactedText(ui)
-          SubmitResult.QueueCapReached -> ui.t(de = "Tageslimit erreicht, nicht vorgemerkt", en = "Daily limit reached, not queued")
+          QueueResult.Queued -> ui.t(de = "Vorgemerkt", en = "Queued")
+          QueueResult.AlreadyContacted -> alreadyContactedText(ui)
+          QueueResult.QueueCapReached -> ui.t(de = "Tageslimit erreicht, nicht vorgemerkt", en = "Daily limit reached, not queued")
           null -> ui.t(de = "Nicht freigebbar (ignoriert)", en = "Not eligible (ignored)")
         }
       }

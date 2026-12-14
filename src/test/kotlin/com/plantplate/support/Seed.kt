@@ -5,11 +5,15 @@ import com.plantplate.db.Database
 import com.plantplate.db.Outbox
 import com.plantplate.db.Recipient
 import com.plantplate.outreach.Business
+import com.plantplate.outreach.Confirmation
+import com.plantplate.outreach.IntakeResult
 import com.plantplate.outreach.OutboxRepository
 import com.plantplate.outreach.RecipientRepository
 import com.plantplate.outreach.RequestRepository
 import com.plantplate.outreach.SubmitResult
 import com.plantplate.outreach.TerminalFailure
+import com.plantplate.outreach.VisitorAddressCheck
+import com.plantplate.outreach.VisitorEmail
 import java.time.Clock
 
 /**
@@ -86,4 +90,33 @@ suspend fun anotherRequest(db: Database, clock: Clock, address: String): Long? {
   }.value
   if (!RequestRepository(db, clock).enqueueRestaurantMail(checkNotNull(requestId))) return null
   return db.outboxQueries.listRestaurantMails(recipient.id).executeAsList().last().id
+}
+
+/** A visitor's address, checked like the intake does; fails the test for an invalid one. */
+fun visitor(email: String): VisitorAddressCheck.Valid = VisitorEmail.check(email) as VisitorAddressCheck.Valid
+
+/**
+ * A visitor's intake through the production path: [RequestRepository.createUnconfirmed], then its
+ * confirm mail. Returns the raw confirm token, or null when the intake was refused.
+ */
+suspend fun RequestRepository.intake(
+  email: String,
+  restaurant: String,
+  business: Business? = Business("node/1", "A", "Bern", null),
+  reply: Boolean = false,
+  notify: Boolean = false,
+  language: String = "de",
+  uiLanguage: String = "en",
+): String? {
+  val created = createUnconfirmed(visitor(email), restaurant, language, uiLanguage, business, reply, notify) as? IntakeResult.Created
+    ?: return null
+  enqueueConfirmMail(created.requestId)
+  return created.token
+}
+
+/** Confirms [token] and runs the follow-ups, as `POST /request/confirm/{token}` will; returns the outcome. */
+suspend fun RequestRepository.confirmAndComplete(token: String): Confirmation {
+  val confirmation = confirm(token)
+  confirmation.requestId?.let { completeConfirmed(it) }
+  return confirmation
 }

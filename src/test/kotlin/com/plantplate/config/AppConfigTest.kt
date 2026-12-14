@@ -453,22 +453,91 @@ class AppConfigTest {
     AppConfig.fromEnv(validEnv + mapOf("SMTP_USER" to "mailer", "SMTP_PASSWORD" to "pw"))
   }
 
+  private val whenEitherFlag = "is required when VISITOR_MAIL_ENABLED or SENDING_ENABLED is true"
+  private val keys = mapOf(
+    "VISITOR_DATA_KEY" to "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    "VISITOR_HASH_KEY" to "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+  )
+  private val smtp = mapOf("SMTP_HOST" to "smtp.example.net", "SMTP_FROM" to "hi@plant-plate.org")
+
   @Test
   fun sendingEnabledRequiresSmtpHostAndFrom() {
     val problems = problemsOf(validEnv + ("SENDING_ENABLED" to "true"))
     assertEquals(
-      listOf("SMTP_HOST is required when SENDING_ENABLED=true", "SMTP_FROM is required when SENDING_ENABLED=true"),
+      listOf("SMTP_HOST", "SMTP_FROM", "VISITOR_DATA_KEY", "VISITOR_HASH_KEY").map { "$it $whenEitherFlag" },
       problems,
     )
+  }
+
+  @Test
+  fun visitorMailEnabledRequiresSmtpAndBothKeys() {
+    assertEquals(
+      listOf("SMTP_HOST", "SMTP_FROM", "VISITOR_DATA_KEY", "VISITOR_HASH_KEY").map { "$it $whenEitherFlag" },
+      problemsOf(validEnv + ("VISITOR_MAIL_ENABLED" to "true")),
+    )
+    assertEquals(
+      listOf("VISITOR_HASH_KEY $whenEitherFlag"),
+      problemsOf(validEnv + smtp + mapOf("VISITOR_MAIL_ENABLED" to "true", "VISITOR_DATA_KEY" to keys.getValue("VISITOR_DATA_KEY"))),
+    )
+    val config = AppConfig.fromEnv(validEnv + smtp + keys + ("VISITOR_MAIL_ENABLED" to "true"))
+    assertTrue(config.visitorMailEnabled)
+    assertFalse(config.sendingEnabled)
+    assertIs<JakartaMailer>(defaultMailer(config), "SMTP is built for visitor mail alone")
+  }
+
+  @Test
+  fun keysAreOptionalWithBothFlagsOff() {
+    val config = AppConfig.fromEnv(validEnv)
+    assertFalse(config.visitorMailEnabled)
+    assertNull(config.visitorDataKey)
+    assertNull(config.visitorHashKey)
+    assertEquals(Duration.ofHours(24), config.confirmTtl)
+    assertEquals(200, config.visitorMailDailyCap)
+    assertEquals(3, config.maxUnconfirmedPerAddress)
+    assertEquals(Duration.ofDays(365), config.notifyRetention)
+  }
+
+  @Test
+  fun shortEqualAndBadBase64KeysAreReportedWithoutTheirValue() {
+    val short = "AAAAAAAAAAAAAAAAAAAAAA==" // 16 bytes
+    val bad = "not base64!"
+    val problems = problemsOf(validEnv + mapOf("VISITOR_DATA_KEY" to short, "VISITOR_HASH_KEY" to bad))
+    assertEquals(
+      listOf("VISITOR_DATA_KEY must be base64 of exactly 32 bytes", "VISITOR_HASH_KEY must be base64 of exactly 32 bytes"),
+      problems,
+    )
+    val same = keys.getValue("VISITOR_DATA_KEY")
+    assertEquals(
+      listOf("VISITOR_DATA_KEY and VISITOR_HASH_KEY must differ"),
+      problemsOf(validEnv + mapOf("VISITOR_DATA_KEY" to same, "VISITOR_HASH_KEY" to same)),
+    )
+    val e = assertFailsWith<ConfigException> { AppConfig.fromEnv(validEnv + mapOf("VISITOR_DATA_KEY" to short)) }
+    assertFalse(short in e.message!!, "a key value is never echoed")
+    assertFalse(same in AppConfig.fromEnv(validEnv + keys).toString(), "keys print as ***")
+  }
+
+  @Test
+  fun visitorLimitsAreConfigurable() {
+    val config = AppConfig.fromEnv(
+      validEnv + mapOf(
+        "CONFIRM_TTL_HOURS" to "48",
+        "VISITOR_MAIL_DAILY_CAP" to "20",
+        "MAX_UNCONFIRMED_PER_ADDRESS" to "1",
+        "NOTIFY_RETENTION_DAYS" to "30",
+      ),
+    )
+    assertEquals(Duration.ofHours(48), config.confirmTtl)
+    assertEquals(20, config.visitorMailDailyCap)
+    assertEquals(1, config.maxUnconfirmedPerAddress)
+    assertEquals(Duration.ofDays(30), config.notifyRetention)
+    assertEquals(listOf("VISITOR_MAIL_DAILY_CAP must be an integer >= 1"), problemsOf(validEnv + ("VISITOR_MAIL_DAILY_CAP" to "0")))
   }
 
   @Test
   fun sendingIsDisabledUnlessExplicitlyEnabled() {
     assertSame(DisabledMailer, defaultMailer(AppConfig.fromEnv(validEnv)))
     assertSame(DisabledMailer, defaultMailer(AppConfig.fromEnv(validEnv + ("SENDING_ENABLED" to "false"))))
-    val enabled = AppConfig.fromEnv(
-      validEnv + mapOf("SENDING_ENABLED" to "true", "SMTP_HOST" to "smtp.example.net", "SMTP_FROM" to "hi@plant-plate.org"),
-    )
+    val enabled = AppConfig.fromEnv(validEnv + smtp + keys + ("SENDING_ENABLED" to "true"))
     assertTrue(enabled.sendingEnabled)
     assertIs<JakartaMailer>(defaultMailer(enabled))
   }

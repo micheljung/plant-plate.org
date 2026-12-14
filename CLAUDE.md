@@ -8,7 +8,9 @@ A Ktor 3 (Kotlin/JVM) web server for plant-plate.org. The site lets visitors sea
 restaurant by name through suggestions only (a picked suggestion is the confirmation); the app looks the address up
 (OSM tag or the restaurant's own website), never shows it, and queues the confirmed one in SQLite and a background worker
 sends that restaurant a templated request to offer a plant-based menu. Each address is contacted only
-once (unique address, at-most-once sending). Sending is off by default (`SENDING_ENABLED=false`). There is no flag for the lookup: it is
+once (unique address, at-most-once sending). Sending is off by default (`SENDING_ENABLED=false`). The visitor
+request backend (encrypted visitor address, confirm and notify mails, `VISITOR_MAIL_ENABLED`, off by default)
+exists without public routes yet. There is no flag for the lookup: it is
 always on, `LOOKUP_GLOBAL_PER_HOUR=0` pauses it.
 While the visitor types a name, a first-party script asks our server (`POST /suggest`) for
 suggestions from Photon (komoot, OSM data; the browser never contacts Photon); a pick posts its OSM
@@ -26,7 +28,8 @@ menu link or note; an admin approves or rejects it. Two public lists are always 
 `/catalogue` (approved; the public directory, `{{Verzeichnis-URL}}` = `PUBLIC_BASE_URL/catalogue`) and
 `/no-reaction` (mailed at least 30 days ago, no submission); `/` shows the sent, catalogue and
 no-reaction counts, and an admin can delist a business (`/admin/listings`). Admin-queued and legacy
-rows have no business data and are never listed. Not built yet: bounce processing. Impressum/privacy
+rows have no business data and are listed only after a visitor confirm names them; `/no-reaction`
+counts from the first visitor-requested mail. Not built yet: bounce processing. Impressum/privacy
 pages are placeholders. Operations: `docs/RUNBOOK.md` (pre-deploy requirements for the lists).
 
 Stack: Ktor 3.5.x, Kotlin 2.4.x, Gradle 9.5.x (wrapper), SQLDelight + SQLite, Angus Mail (SMTP),
@@ -90,11 +93,22 @@ maintenance loop and the discovery job and waits up to `SHUTDOWN_WAIT_SECONDS` f
   re-checking the per-restaurant throttle `RESTAURANT_MIN_INTERVAL_SECONDS`, `RESTAURANT_DAILY_CAP`,
   `pre_data_permanent` and the submission in one statement, `revertToQueued` clearing `last_attempt_at`,
   `skipAnswered`, `countSendCapSince(since, kinds)`; `MailKind`, `TerminalFailure`, `OutboxRow`),
-  `RequestRepository` (`insertForRecipient`, `enqueueRestaurantMail`, `reconcileConfirmed`,
-  `adoptOrphanRecipients`), `Maintenance` (the reconciles, at start and every
-  `MAINTENANCE_INTERVAL_SECONDS`; `maintenance.rows{action}`), `OutreachWorker` (per kind group: gate,
-  daily cap and transport pause; retry; a breaker fed and gating only restaurant mail; metrics
-  `outreach.sent{mail}`, `outreach.failed{kind,mail}`), `template/`
+  `RequestRepository` (`insertForRecipient`; visitor requests: `createUnconfirmed` (one INSERT with the
+  encrypted address and confirm token, capped by `VISITOR_MAIL_DAILY_CAP` and
+  `MAX_UNCONFIRMED_PER_ADDRESS`, neutral `Refused`), `enqueueConfirmMail`, `reconcileUnconfirmed`,
+  `confirm` (idempotent, `DAILY_QUEUE_CAP` on requests confirmed today, the unique `visitor_hash` race
+  mapped to `Duplicate`), `completeConfirmed` = `upsertRecipient` (a nameless recipient takes the first
+  visitor business) + `linkRecipient` + `enqueueRestaurantMail`; admin approval `createAdmin` (cap minus
+  `ADMIN_QUEUE_RESERVE`); `countRequests`, `countRequestsByAddress` (confirmed visitor and named legacy
+  requests), `countConfirmedSince`, `purgeExpired`, `wipeDone`, `wipeConfirmTokens`,
+  `wipeExpiredConsent`, `enqueueNotifications`, `skipNotifyDelisted`, `reconcileConfirmed`,
+  `adoptOrphanRecipients`), `VisitorEmail`/`VisitorCrypto` (canonical address, AES-GCM, HMAC hashes),
+  `Maintenance` (the reconciles, purge, notifications and wipes, at start and every
+  `MAINTENANCE_INTERVAL_SECONDS`; `maintenance.rows{action}`), `OutreachWorker` (per kind group: confirm
+  and notify mails (`VISITOR_MAIL_ENABLED`, `VISITOR_MAIL_DAILY_CAP`), then restaurant mails
+  (`SENDING_ENABLED`, `DAILY_SEND_CAP`), each with its own gate, daily cap and transport pause; retry; a
+  breaker fed and gating only restaurant mail; Reply-To only with consent, dropped (never the mail) when
+  unreadable; metrics `outreach.sent{mail}`, `outreach.failed{kind,mail}`, `outreach.reply_to.dropped`), `template/`
 - `mail/` — `Mailer` (`JakartaMailer`, `DisabledMailer`), `SmtpFailureClassifier`
 - `discovery/` — `PlaceSource` (`OverpassPlaceSource`), `Scraper` (`WebsiteScraper`), `SafeHttp` +
   `AddressPolicy` (SSRF guard: public addresses only, ports 80/443), `DiscoveryWorker` (one search
@@ -130,8 +144,8 @@ maintenance loop and the discovery job and waits up to `SHUTDOWN_WAIT_SECONDS` f
   sets `admin = true` (no `fonts.css`, which the admin CSP would block, no main nav) and passes
   `navEnd = { adminNav(session, ui) }`), `Routing.kt` (static assets at `/static`), `Templating.kt`
   (kotlinx.html DSL pages: `GET /` landing page through `page(..., wide = true)`, its sections each in their own `.container`, in this order: `#vg-hero` (eyebrow, headline with `span.vg-accent`, the name-only lookup form (name, hidden `osm`, honeypot) and the pick stage `#vg-pick-stage`), `#how` (three `li.vg-step` cards), `#numbers` (the dark band: the `sent-count`, `catalogue-count` and `no-reaction-count` tiles and the bar `div.vg-bar` (`aria-hidden`, segments `span.vg-bar-seg.vg-bar-replied|open|none.vg-pct-N`, zero segments omitted, widths from `barPercents` by largest remainder) with its legend `ul.vg-bar-legend` carrying the counts), `#vg-vision`, `#vg-invitation` (the mail preview) and `#businesses` (the mint band, links only to `/catalogue` and `/impressum`), then the script (stage and script always rendered); the result pages; no longer holds the shell), `Lookup.kt` (`POST /lookup`, with an `osm` field the resolve of a pick, which queues it at once when `Match.languageHint` is set and otherwise asks only for the mail language (two buttons posting to `/confirm`), whose failures answer 503 "temporarily unavailable" (status page or fragment, the name not echoed); without an `osm` (missing or empty) or with an unparseable one 400 "please pick a suggestion" (`lookup_total{no_pick}` resp. `lookup_resolve_total{invalid}`), nothing searched or stored; `POST /confirm`, which takes the mail `language` and validates it before spending the lookup; `POST /submit` no longer exists; both also answer an HTML fragment for the request header `X-VG-Fragment: 1` through `Fragment.kt` (`respondView`/`respondStatus`): in fragment mode `Sec-Fetch-Site` must be absent or `same-origin`, the response carries `X-VG-Fragment: 1` and `no-store`, and every response adds `Vary: X-VG-Fragment`), `Suggest.kt` (`POST /suggest`: JSON suggestions, `Cache-Control: no-store`, every refusal except 429 (400, 403, 503) answers `{"fallback":true}`; 503 `paused` when `SUGGEST_GLOBAL_PER_HOUR` or `LOOKUP_GLOBAL_PER_HOUR` is 0; 429 is the shared HTML page), `Health.kt` (`/health`), `Legal.kt` (`/impressum`,
-  `/privacy` placeholders), `Admin.kt` (`/admin` search form, job and candidate review, approve into the queue; with `READ_RECEIPT_ENABLED` the dashboard shows the opened-mail count, an aggregate only; the pending-submissions card with CSRF approve/reject (409 when not pending); `/admin/listings` with a `?q=` name filter (max 100 chars), name, city, status and recipient domain, and a CSRF delist form per row), `Tips.kt` (`/tips/en` article, `/tips/de` placeholder, the default
-  `{{Website-URL}}` target; fixed language, the switcher links to the other tips page), `ReadReceipt.kt` (`/o/<token>.gif` pixel), `Upload.kt` (`GET`/`POST /upload/{token}`: form only for a named, possibly delivered, unused token, else one neutral page; `no-store`, `Referrer-Policy: same-origin`), `Listings.kt` (`/catalogue` and `/no-reaction`, always on, 50 rows per `?page=n`, name, city and website host only, a removal line to `/impressum`), `RateLimiting.kt` (per-IP confirm and upload limits, per-IP and per-network lookup and suggest limits, forwarded headers, error
+  `/privacy` placeholders), `Admin.kt` (`/admin` search form, job and candidate review, approve into the queue (`createAdmin`; `room()` counts requests confirmed today); with `READ_RECEIPT_ENABLED` the dashboard shows the opened-mail count, an aggregate only; the pending-submissions card with CSRF approve/reject (409 when not pending; an approval runs `enqueueNotifications`); `/admin/listings` with a `?q=` name filter (max 100 chars), name, city, status and recipient domain, and a CSRF delist form per row; a delist runs `skipNotifyDelisted` at once), `Tips.kt` (`/tips/en` article, `/tips/de` placeholder, the default
+  `{{Website-URL}}` target; fixed language, the switcher links to the other tips page), `ReadReceipt.kt` (`/o/<token>.gif` pixel), `Upload.kt` (`GET`/`POST /upload/{token}`: form only for a named, possibly delivered, unused token, else one neutral page; a new submission skips the restaurant's queued mails (`skipAnswered`); `no-store`, `Referrer-Policy: same-origin`), `Listings.kt` (`/catalogue` and `/no-reaction`, always on, 50 rows per `?page=n`, name, city and website host only, a removal line to `/impressum`), `RateLimiting.kt` (per-IP confirm and upload limits, per-IP and per-network lookup and suggest limits, forwarded headers, error
   pages), `Monitoring.kt` (Micrometer + Prometheus at `/metrics-micrometer`)
 - `src/main/resources/static/` — `css/bootstrap.min.css` (vendored, byte-identical, SHA-384 pinned in
   `StaticAssetsTest`, exempt from `.editorconfig`), `css/app.css` (the design tokens `--vg-*` (paper `#F5F3EC`, ink, greens: `#1E6B3E` for buttons, links and small text, `#2F8A52` only for the logo, large text and decoration) mapped onto Bootstrap variables, shell, landing sections, the bar widths `.vg-pct-0` … `.vg-pct-100`, status, prose and suggestion-list styles),
@@ -173,7 +187,10 @@ recommendation (a DE signal from OSM, else the website's `html lang`): after a p
 the UI language first); with a recommendation the pick is queued at once. The mail templates themselves are not UI text.
 The admin OIDC callback does not carry `?lang` (the header decides after login).
 
-Privacy rule: stored data is the address, language, the mail's status, attempts and timestamps (outbox), a request per mailed restaurant, `pixel_token`
+Privacy rule: stored data is the address, language, the mail's status, attempts and timestamps (outbox), a request per mailed restaurant
+(for a visitor request also its `visitor_hash`, `rate_hash` until confirm, the AES-GCM encrypted visitor
+address while a mail or consent still needs it, the encrypted confirm token until its mail is done, the
+two consents, expiry and confirm time; unconfirmed requests are purged at expiry), `pixel_token`
 and `opened_at` (only with `READ_RECEIPT_ENABLED`), the business of a visitor confirm (OSM ref, name,
 city (OSM `addr:city`, else none), website by rule W; admin-queued rows store none)
 and `delisted_at`, submissions (menu URL, note, status, created and decided times; nothing about the
@@ -184,8 +201,9 @@ approved menu URL in the catalogue); never an address, token, pixel data or date
 posted name (`PrivacyLogTest` posts a sentinel name); suggestions store nothing (`/privacy` always discloses Photon). Never
 logged or put in metrics: client IPs, full addresses, upload tokens, pixel tokens, OIDC codes, state, nonces,
 verifiers, ID tokens, lookup ids, the lookup's posted name, typed suggestion fragments, suggestion rows and OSM refs, found candidate data, bare hosts of lookup scrapes, admin subjects, session or CSRF values and candidate names, addresses and URLs, business names,
-cities, websites and OSM refs of confirmed businesses, menu URLs and notes, and the admin Listings
-`?q=` value (`PrivacyLogTest` enforces it). Of URLs only full ones (website, menu URL, Upload-URL)
+cities, websites and OSM refs of confirmed businesses, menu URLs and notes, visitor addresses and
+their domains, confirm tokens, `visitor_hash`/`rate_hash` values, ciphertexts and per-person consent
+state, and the admin Listings `?q=` value (`PrivacyLogTest` enforces it). Of URLs only full ones (website, menu URL, Upload-URL)
 are never logged; the recipient domain stays loggable (worker logs) and is shown on `/admin/listings`; worker logs carry only row id, mail kind, the recipient domain of a restaurant mail and failure
 kind, admin login logs only a fixed reason. Visitors never get a cookie (`VisitorCookieTest`); the
 only cookies are the admin login and session cookies, `Path=/admin`. The read receipt (`/o/<pixel_token>.gif`, `ReadReceipt.kt`) is off by default:
@@ -197,10 +215,12 @@ and records nothing. The `/privacy` page states which mode is active.
 
 The outreach e-mail is data in `outreach/template/`: `GermanTemplate` (authoritative) and
 `EnglishTemplate` (faithful translation, same paragraph/part structure, checked by
-`TemplateParityTest`). `TemplateRenderer.render(template, values)` substitutes the
+`TemplateParityTest`, which also checks the visitor mails: `GermanConfirmTemplate`/`EnglishConfirmTemplate`
+(`{{Bestätigungs-URL}}`, `{{Gültigkeit}}`; no restaurant name) and `GermanNotifyTemplate`/`EnglishNotifyTemplate`
+(`{{Restaurantname}}` as plain text, at most 80 characters, control characters and braces stripped)). `TemplateRenderer.render(template, values)` substitutes the
 `{{Placeholder}}` tokens (`{{Website-URL}}`, `{{Verzeichnis-URL}}`, `{{Upload-URL}}`,
 `{{Absendername}}`, `{{Initiativenname}}`; names in `Placeholder`) and throws if any `{{` remains;
 `FlowContent.preview(template)` shows the raw tokens on the landing page. The copy is name-free
-(no `{{Restaurantname}}`). It states that the mail is a one-time,
+(no `{{Restaurantname}}`; only the notify mail names the restaurant). It states that the mail is a one-time,
 non-commercial request, so keep any sending logic consistent with that (single send per
 address, no follow-ups).

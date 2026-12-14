@@ -79,8 +79,9 @@ fun main() {
   }) { module(config) }.start(wait = true)
 }
 
+/** SMTP is built when either flag is on: restaurant mails, or visitor confirm and notify mails. */
 fun defaultMailer(config: AppConfig): Mailer =
-  if (config.sendingEnabled) JakartaMailer(config.smtp, config.senderName) else DisabledMailer
+  if (config.sendingEnabled || config.visitorMailEnabled) JakartaMailer(config.smtp, config.senderName) else DisabledMailer
 
 /**
  * The outbound HTTP client, built in every configuration: the public name lookup needs it. Tests pass
@@ -132,7 +133,8 @@ fun Application.module(
   if (interrupted > 0) log.warn("marked {} interrupted send(s) as failed", interrupted)
   // Always, right after: finish flows a stop interrupted between their statements. A failure here
   // (e.g. a broken disk) is logged and the app still starts, so /health can report it.
-  val maintenance = Maintenance(RequestRepository(database, clock), outbox, registry)
+  val requests = RequestRepository(database, clock, config)
+  val maintenance = Maintenance(requests, outbox, registry)
   try {
     runBlocking { maintenance.runOnce(startup = true) }
   } catch (e: Exception) {
@@ -149,9 +151,9 @@ fun Application.module(
   val pendingLookups = PendingLookups(clock)
   Gauge.builder("lookup.pending", pendingLookups) { it.size.toDouble() }.register(registry)
   val nameLookup = NameLookup(placeSource, lookupScraper, config, GlobalBudget(config.lookupGlobalPerHour, clock))
-  configureLookup(config, repo, nameLookup, pendingLookups, clock, registry)
+  configureLookup(config, repo, requests, nameLookup, pendingLookups, clock, registry)
   val submissions = SubmissionRepository(database, clock)
-  configureUpload(config, submissions, registry)
+  configureUpload(config, submissions, outbox, registry)
   configureListings(repo)
   configureSuggest(config, suggestionSource, clock, registry)
   configureHealth(repo)
@@ -160,7 +162,7 @@ fun Application.module(
   configureReadReceipt(config, repo)
   val discoveryWorker = config.admin?.let { DiscoveryWorker(discoveryRepo, placeSource, scraper, config) }
   configureAdmin(config, oidcClient, clock) {
-    discoveryWorker?.let { configureAdminReview(config, repo, submissions, discoveryRepo, it, clock) }
+    discoveryWorker?.let { configureAdminReview(config, repo, requests, submissions, discoveryRepo, it, clock) }
   }
   val workerJob = if (startWorker) {
     val worker = OutreachWorker(outbox, mailer, config, clock, registry)

@@ -1,5 +1,6 @@
 package com.plantplate.outreach
 
+import com.plantplate.config.AppConfig
 import com.plantplate.config.Secret
 import java.security.GeneralSecurityException
 import java.security.SecureRandom
@@ -93,4 +94,11 @@ class VisitorCrypto(dataKey: Secret, hashKey: Secret) {
       return bytes
     }
   }
+}
+
+/** The visitor crypto of [AppConfig]; null unless both keys are set (`fromEnv` has checked their format). */
+fun AppConfig.visitorCrypto(): VisitorCrypto? {
+  val data = visitorDataKey ?: return null
+  val hash = visitorHashKey ?: return null
+  return VisitorCrypto(data, hash)
 }

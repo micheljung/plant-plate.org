@@ -30,9 +30,10 @@ class Business(val osmRef: String, val name: String, val city: String?, val webs
  * The landing-page counts; [catalogue] and [noReaction] equal the row totals of their lists.
  *
  * The bar splits [sent] (restaurants with a sent restaurant mail) into three disjoint parts: [replied]
- * (approved submission, named, not delisted), [noReaction] (first mail sent 30+ days ago, named, not
- * delisted, no submission) and [open], every other mailed restaurant (younger than 30 days, a pending
- * or rejected submission, delisted, or unnamed admin-queued and legacy rows of any age). [catalogue]
+ * (approved submission, named, not delisted), [noReaction] (first visitor-requested mail sent 30+ days
+ * ago, named, not delisted, no submission) and [open], every other mailed restaurant (younger than 30
+ * days, a pending or rejected submission, delisted, unnamed admin-queued and legacy rows of any age, or
+ * ones a visitor named less than 30 days after the first mail of a visitor request). [catalogue]
  * can exceed [replied]: an approved upload after a `failed post_data` mail is listed but was never `sent`.
  */
 data class LandingCounts(val sent: Long, val catalogue: Long, val noReaction: Long, val replied: Long) {
@@ -60,7 +61,8 @@ class DatabaseBusyException(cause: Throwable) : RuntimeException("database is bu
  * is a single autocommit statement, or a short chain of them (no transactions, no in-process lock):
  * correctness rests on the unique address, the single-statement queue cap and conditional updates.
  * Mails are outbox rows ([OutboxRepository]). No method takes submitter data; business data comes
- * only from a visitor confirm ([submit]).
+ * only from a visitor confirm ([submit], or [RequestRepository.upsertRecipient], which also names a
+ * nameless recipient).
  */
 class RecipientRepository(
   private val db: Database,
@@ -138,7 +140,10 @@ class RecipientRepository(
 
   suspend fun countCatalogue(): Long = io { queries.countCatalogue().executeAsOne() }
 
-  /** Page [page] (0-based, [PAGE_SIZE] rows) of businesses first mailed at least [NO_REACTION_DAYS] ago without any submission. */
+  /**
+   * Page [page] (0-based, [PAGE_SIZE] rows) of businesses whose first visitor-requested mail was sent
+   * at least [NO_REACTION_DAYS] ago, without any submission.
+   */
   suspend fun noReaction(page: Int): List<Listing> = io {
     queries.listNoReaction(noReactionCutoff(), PAGE_SIZE.toLong(), page.toLong() * PAGE_SIZE).executeAsList()
       .map { Listing(it.business_name, it.business_city, it.business_website) }
@@ -173,16 +178,16 @@ class RecipientRepository(
 
   private fun noReactionCutoff(): Long = clock.millis() - Duration.ofDays(NO_REACTION_DAYS).toMillis()
 
-  private fun newUploadToken(): String {
-    val bytes = ByteArray(16).also(random::nextBytes)
-    return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
-  }
-
-  /** 32 lowercase hex characters, the format of the migration backfill. */
-  private fun newPixelToken(): String = HexFormat.of().formatHex(ByteArray(16).also(random::nextBytes))
-
   companion object {
     private val random = SecureRandom()
+
+    internal fun newUploadToken(): String {
+      val bytes = ByteArray(16).also(random::nextBytes)
+      return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+    }
+
+    /** 32 lowercase hex characters, the format of the migration backfill. */
+    internal fun newPixelToken(): String = HexFormat.of().formatHex(ByteArray(16).also(random::nextBytes))
     const val PAGE_SIZE = 50
     const val NO_REACTION_DAYS = 30L
 

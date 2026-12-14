@@ -5,7 +5,11 @@ import com.plantplate.mail.FailureKind
 import com.plantplate.mail.Mailer
 import com.plantplate.mail.MailerException
 import com.plantplate.mail.OutgoingMail
+import com.plantplate.outreach.template.EnglishConfirmTemplate
+import com.plantplate.outreach.template.EnglishNotifyTemplate
 import com.plantplate.outreach.template.EnglishTemplate
+import com.plantplate.outreach.template.GermanConfirmTemplate
+import com.plantplate.outreach.template.GermanNotifyTemplate
 import com.plantplate.outreach.template.GermanTemplate
 import com.plantplate.outreach.template.OutreachTemplate
 import com.plantplate.outreach.template.Placeholder
@@ -28,12 +32,18 @@ import java.time.Duration
  *
  * Rows are sent per kind group ([Group]), each with its own gate (flag), daily send cap and transport
  * pause; a closed gate skips that group only. The policy breaker counts and gates only restaurant
- * mail. Today the one group is the restaurant mail (`SENDING_ENABLED`, `DAILY_SEND_CAP`).
+ * mail. The groups, in order: confirm and notify mails to visitors (`VISITOR_MAIL_ENABLED`,
+ * `VISITOR_MAIL_DAILY_CAP`), then restaurant mails (`SENDING_ENABLED`, `DAILY_SEND_CAP`).
+ *
+ * Visitor addresses are decrypted with [crypto] only to send. A confirm or notify mail whose address
+ * or token cannot be decrypted fails as `internal`; a restaurant mail whose Reply-To cannot be
+ * decrypted is sent without it (`outreach.reply_to.dropped`): a restaurant mail is never dropped for
+ * a visitor-data problem.
  *
  * Logging rule: log lines carry only the row id, mail kind, the recipient domain of a restaurant mail,
  * [FailureKind], SMTP command verb, reply code and enhanced code; never a throwable, its message, the
- * full address, a visitor's domain, the upload token or the pixel token. Unexpected throwables are
- * logged by class name only.
+ * full address, a visitor's address or domain, a token, a hash, the upload token or the pixel token.
+ * Unexpected throwables are logged by class name only.
  */
 class OutreachWorker(
   private val outbox: OutboxRepository,
@@ -41,6 +51,7 @@ class OutreachWorker(
   private val config: AppConfig,
   private val clock: Clock,
   private val registry: MeterRegistry,
+  private val crypto: VisitorCrypto? = config.visitorCrypto(),
   private val renderer: (OutreachTemplate, Map<String, String>) -> RenderedMail = TemplateRenderer::render,
 ) {
   /** One kind group: its gate, daily cap, transport pause and whether the breaker gates it. */
@@ -63,6 +74,15 @@ class OutreachWorker(
 
   private val groups = listOf(
     Group(
+      kinds = setOf(MailKind.Confirm, MailKind.Notify),
+      enabled = config.visitorMailEnabled,
+      disabledMessage = "visitor mail disabled (VISITOR_MAIL_ENABLED is not true); queued confirm and notify mails are left untouched",
+      dailyCap = config.visitorMailDailyCap,
+      capName = "visitor mail daily cap",
+      breaker = false,
+      select = outbox::selectDueVisitor,
+    ),
+    Group(
       kinds = setOf(MailKind.Restaurant),
       enabled = config.sendingEnabled,
       disabledMessage = "sending disabled (SENDING_ENABLED is not true); queued restaurant mails are left untouched",
@@ -74,6 +94,7 @@ class OutreachWorker(
   )
 
   private val transportUnavailableCounter = Counter.builder("outreach.transport.unavailable").register(registry)
+  private val replyToDroppedCounter = Counter.builder("outreach.reply_to.dropped").register(registry)
 
   @Volatile private var breakerPausedUntil = 0L
 
@@ -167,22 +188,86 @@ class OutreachWorker(
 
   /** The row's mail kind, plus the recipient domain for a restaurant mail (never a visitor's). */
   private fun label(row: OutboxRow): String =
-    if (row.kind == MailKind.Restaurant) "${row.kind.dbValue} ${row.address.substringAfterLast('@')}" else row.kind.dbValue
+    if (row.kind == MailKind.Restaurant) "${row.kind.dbValue} ${row.address?.substringAfterLast('@')}" else row.kind.dbValue
 
-  private fun render(row: OutboxRow): OutgoingMail {
+  private fun render(row: OutboxRow): OutgoingMail = when (row.kind) {
+    MailKind.Restaurant -> renderRestaurant(row)
+    MailKind.Confirm -> renderConfirm(row)
+    MailKind.Notify -> renderNotify(row)
+  }
+
+  /** The visitor's address of a confirm or notify mail; throws (render failure, `internal`) when it cannot be decrypted. */
+  private fun visitorAddress(row: OutboxRow): String {
+    val crypto = checkNotNull(crypto) { "visitor keys are not configured" }
+    return crypto.decrypt(checkNotNull(row.emailEnc) { "no visitor address" }, RequestRepository.emailAad(checkNotNull(row.visitorHash)))
+  }
+
+  private fun renderConfirm(row: OutboxRow): OutgoingMail {
+    val crypto = checkNotNull(crypto) { "visitor keys are not configured" }
+    val confirmHash = checkNotNull(row.confirmHash)
+    val token = crypto.decrypt(checkNotNull(row.confirmTokenEnc) { "no confirm token" }, RequestRepository.confirmAad(confirmHash))
+    val template = if (row.language == "en") EnglishConfirmTemplate else GermanConfirmTemplate
+    val rendered = renderer(
+      template,
+      mapOf(
+        Placeholder.CONFIRM_URL to "${config.publicBaseUrl}/request/confirm/$token",
+        Placeholder.CONFIRM_HOURS to config.confirmTtl.toHours().toString(),
+        Placeholder.INITIATIVE_NAME to config.initiativeName,
+      ),
+    )
+    return OutgoingMail(to = visitorAddress(row), subject = rendered.subject, textBody = rendered.text, htmlBody = rendered.html)
+  }
+
+  private fun renderNotify(row: OutboxRow): OutgoingMail {
+    val template = if (row.language == "en") EnglishNotifyTemplate else GermanNotifyTemplate
+    val rendered = renderer(
+      template,
+      mapOf(
+        Placeholder.RESTAURANT_NAME to plainName(checkNotNull(row.businessName) { "no business name" }),
+        Placeholder.DIRECTORY_URL to "${config.publicBaseUrl}/catalogue",
+        Placeholder.INITIATIVE_NAME to config.initiativeName,
+      ),
+    )
+    return OutgoingMail(to = visitorAddress(row), subject = rendered.subject, textBody = rendered.text, htmlBody = rendered.html)
+  }
+
+  /**
+   * The visitor's address as Reply-To, only with consent (a) and while the ciphertext exists. A
+   * decrypt failure (or missing keys) drops the Reply-To, never the mail.
+   */
+  private fun replyTo(row: OutboxRow): String? {
+    if (!row.replyConsent) return null
+    val enc = row.emailEnc ?: return null
+    val hash = row.visitorHash
+    return try {
+      checkNotNull(crypto).decrypt(enc, RequestRepository.emailAad(checkNotNull(hash)))
+    } catch (e: Exception) {
+      replyToDroppedCounter.increment()
+      log.warn("row {} ({}): Reply-To dropped (visitor address unreadable)", row.id, label(row))
+      null
+    }
+  }
+
+  private fun renderRestaurant(row: OutboxRow): OutgoingMail {
     val template = if (row.language == "en") EnglishTemplate else GermanTemplate
     val values = mapOf(
       Placeholder.WEBSITE_URL to (config.websiteUrl ?: "${config.publicBaseUrl}/tips/${template.language}"),
       // Both derived: the catalogue is the directory, and the upload page lives on this server.
       Placeholder.DIRECTORY_URL to "${config.publicBaseUrl}/catalogue",
-      Placeholder.UPLOAD_URL to "${config.publicBaseUrl}/upload/${row.uploadToken}",
+      Placeholder.UPLOAD_URL to "${config.publicBaseUrl}/upload/${checkNotNull(row.uploadToken)}",
       Placeholder.SENDER_NAME to config.senderName,
       Placeholder.INITIATIVE_NAME to config.initiativeName,
     )
     val pixel = row.pixelToken?.takeIf { config.readReceiptEnabled }
       ?.let { Placeholder.PIXEL_URL to "${config.publicBaseUrl}/o/$it.gif" }
     val rendered = renderer(template, if (pixel == null) values else values + pixel)
-    return OutgoingMail(to = row.address, subject = rendered.subject, textBody = rendered.text, htmlBody = rendered.html)
+    return OutgoingMail(
+      to = checkNotNull(row.address),
+      subject = rendered.subject,
+      textBody = rendered.text,
+      htmlBody = rendered.html,
+      replyTo = replyTo(row),
+    )
   }
 
   private suspend fun onSent(group: Group, row: OutboxRow, label: String): Boolean {
@@ -281,7 +366,8 @@ class OutreachWorker(
   private fun countStreakEvent(group: Group, row: OutboxRow) {
     if (!group.breaker) return
     streakCount++
-    if (streakDomains.size < MIN_BREAKER_DOMAINS) streakDomains += row.address.substringAfterLast('@')
+    val domain = row.address?.substringAfterLast('@') ?: return
+    if (streakDomains.size < MIN_BREAKER_DOMAINS) streakDomains += domain
   }
 
   /** Trips the breaker when the streak reaches the threshold across enough domains. */
@@ -307,6 +393,11 @@ class OutreachWorker(
 
   companion object {
     private val log = LoggerFactory.getLogger(OutreachWorker::class.java)
+    private const val MAX_NAME_LENGTH = 80
+
+    /** A restaurant name as plain mail text: no control characters, no braces (template syntax), at most 80 characters. */
+    internal fun plainName(name: String): String =
+      name.filterNot { it.isISOControl() || it == '{' || it == '}' }.trim().take(MAX_NAME_LENGTH)
     private const val BATCH_SIZE = 10
     private const val MIN_BREAKER_DOMAINS = 3
     private val MAX_TRANSPORT_PAUSE: Duration = Duration.ofMinutes(30)

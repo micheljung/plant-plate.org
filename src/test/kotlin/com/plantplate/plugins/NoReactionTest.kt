@@ -1,9 +1,12 @@
 package com.plantplate.plugins
 
 import com.plantplate.outreach.Business
+import com.plantplate.outreach.QueueResult
 import com.plantplate.outreach.TerminalFailure
 import com.plantplate.support.TestModule
+import com.plantplate.support.confirmAndComplete
 import com.plantplate.support.install
+import com.plantplate.support.intake
 import io.ktor.client.request.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
@@ -125,5 +128,32 @@ class NoReactionTest {
     assertTrue("href=\"/no-reaction?page=1\"" in first)
     assertEquals(listOf("Place 51"), names(client.get("/no-reaction?page=1").bodyAsText()))
     assertEquals(51, landingCount(client.get("/").bodyAsText(), "no-reaction-count"))
+  }
+
+  /**
+   * AC13: an admin-queued restaurant mailed 40 days ago and named by a visitor confirm today is listed
+   * only 30 days after the first sent mail of a visitor request, never by the old admin mail.
+   */
+  @Test
+  fun aFormerlyNamelessRestaurantIsDatedByItsFirstVisitorRequestedMail() = testApplication {
+    install(t)
+    assertEquals(QueueResult.Queued, t.requests.createAdmin("zq8@named-later.ch", "de"))
+    t.seed.send("zq8@named-later.ch")
+    t.clock.advance(Duration.ofDays(40))
+    val token = checkNotNull(t.requests.intake("v@mailbox.ch", "zq8@named-later.ch", business = Business("node/5", "Named Later", "Thun", null)))
+    t.requests.confirmAndComplete(token)
+    val recipient = checkNotNull(t.repo.findByAddress("zq8@named-later.ch"))
+    assertEquals("Named Later", recipient.business_name)
+    assertEquals(emptyList(), listed(), "the 40-day-old admin mail does not date it")
+
+    val visitorMail = t.outbox.restaurantMails(recipient.id).last().id
+    t.clock.advance(Duration.ofDays(1))
+    assertTrue(t.outbox.claim(visitorMail) && t.outbox.markSent(visitorMail))
+    t.clock.advance(Duration.ofDays(29))
+    assertEquals(emptyList(), listed(), "+29d after the visitor-requested mail")
+    assertEquals(0, landingCount(client.get("/").bodyAsText(), "no-reaction-count"))
+    t.clock.advance(Duration.ofDays(1))
+    assertEquals(listOf("Named Later"), listed())
+    assertEquals(1, landingCount(client.get("/").bodyAsText(), "no-reaction-count"))
   }
 }

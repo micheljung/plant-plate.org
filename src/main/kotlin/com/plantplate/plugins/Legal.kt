@@ -60,11 +60,13 @@ private fun FlowContent.storedData(ui: UiLang, readReceiptEnabled: Boolean, admi
       +ui.t(
         de = "Öffentlich gezeigt werden zwei Listen mit Name, Ort und Website von Betrieben: das Verzeichnis der " +
           "geprüften pflanzlichen Angebote (mit Speisekarten-Link) und die Liste der Betriebe, die vor mindestens 30 Tagen " +
-          "angeschrieben wurden und keine Rückmeldung gegeben haben. Nie gezeigt werden E-Mail-Adressen und Datumsangaben. " +
+          "auf Anfrage eines Gastes angeschrieben wurden und keine Rückmeldung gegeben haben (gezählt ab der ersten so " +
+          "angefragten Nachricht). Nie gezeigt werden E-Mail-Adressen und Datumsangaben. " +
           "Betriebe können die Entfernung über das Impressum verlangen.",
         en = "Two lists with the name, city and website of businesses are always public: the directory of reviewed " +
-          "plant-based options (with the menu link) and the list of businesses mailed at least 30 days ago that have not " +
-          "replied. E-mail addresses and dates are never shown. Businesses can request removal via the legal notice.",
+          "plant-based options (with the menu link) and the list of businesses mailed at least 30 days ago at the " +
+          "request of a guest that have not replied (counted from the first such message). E-mail addresses and dates are never " +
+          "shown. Businesses can request removal via the legal notice.",
       )
     }
     li {

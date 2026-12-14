@@ -5,6 +5,7 @@ import com.plantplate.discovery.MAX_STORED_URL_LENGTH
 import com.plantplate.discovery.storableUrl
 import com.plantplate.i18n.UiLang
 import com.plantplate.i18n.uiLang
+import com.plantplate.outreach.OutboxRepository
 import com.plantplate.outreach.SubmissionRepository
 import io.ktor.http.*
 import io.ktor.server.application.*
@@ -49,7 +50,12 @@ private val UploadHeaders = createRouteScopedPlugin("UploadHeaders") {
  * Metrics carry the outcome only (`upload_total{outcome}`); nothing about the token, the business or
  * the submitted values is logged.
  */
-fun Application.configureUpload(config: AppConfig, submissions: SubmissionRepository, registry: MeterRegistry) {
+fun Application.configureUpload(
+  config: AppConfig,
+  submissions: SubmissionRepository,
+  outbox: OutboxRepository,
+  registry: MeterRegistry,
+) {
   val publicHost = URI(config.publicBaseUrl).host.lowercase()
   fun counted(outcome: String) = Counter.builder("upload").tag("outcome", outcome).register(registry).increment()
 
@@ -106,6 +112,9 @@ fun Application.configureUpload(config: AppConfig, submissions: SubmissionReposi
           // 5. One statement; false when a concurrent submit came first.
           val inserted = submissions.submit(token, menuUrl, form.note.takeIf { it.isNotEmpty() })
           counted(if (inserted) "submitted" else "duplicate")
+          // The restaurant has answered: its queued restaurant mails are never sent (the claim
+          // re-checks it, Maintenance repeats this after a crash).
+          if (inserted) outbox.skipAnswered()
           call.respondHtml { uploadThanksPage(ui) }
         }
       }
