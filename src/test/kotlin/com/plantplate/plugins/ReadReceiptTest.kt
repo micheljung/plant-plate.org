@@ -7,8 +7,6 @@ import app.cash.sqldelight.db.SqlPreparedStatement
 import com.plantplate.db.Database
 import com.plantplate.db.Recipient
 import com.plantplate.module
-import com.plantplate.outreach.RecipientRepository
-import com.plantplate.outreach.SubmitResult
 import com.plantplate.support.TestModule
 import com.plantplate.support.install
 import io.ktor.client.request.*
@@ -77,10 +75,7 @@ class ReadReceiptTest {
     }
   }
 
-  private suspend fun queued(repo: RecipientRepository, address: String = "info@restaurant.ch"): Recipient {
-    assertEquals(SubmitResult.Queued, repo.submit(address, "de"))
-    return assertNotNull(repo.findByAddress(address))
-  }
+  private suspend fun TestModule.queued(address: String = "info@restaurant.ch"): Recipient = seed.queued(address)
 
   private suspend fun ApplicationTestBuilder.assertGif(path: String) {
     val response = client.get(path)
@@ -102,7 +97,7 @@ class ReadReceiptTest {
   fun firstLoadSetsOpenedAtOnceAndChangesNothingElse() = testApplication {
     val t = testModule(readReceipt = true)
     install(t)
-    val before = queued(t.repo)
+    val before = t.queued()
     val token = assertNotNull(before.pixel_token)
 
     assertGif("/o/$token.gif")
@@ -118,7 +113,7 @@ class ReadReceiptTest {
   fun unknownAndMalformedTokensGetTheSameGifAndChangeNoRow() = testApplication {
     val t = testModule(readReceipt = true)
     install(t)
-    val before = queued(t.repo)
+    val before = t.queued()
     val token = assertNotNull(before.pixel_token)
     for (path in listOf(
       "/o/${"0".repeat(32)}.gif",
@@ -136,7 +131,7 @@ class ReadReceiptTest {
   @Test
   fun onlyAFirstLoadOfAKnownTokenWrites() = testApplication {
     val t = testModule(readReceipt = true)
-    val token = assertNotNull(queued(t.repo).pixel_token)
+    val token = assertNotNull(t.queued().pixel_token)
     val driver = CountingDriver(t.db.driver)
     application { module(t.config, t.mailer, Database(driver), t.clock, startWorker = false, safeHttp = null) }
     startApplication()
@@ -154,7 +149,7 @@ class ReadReceiptTest {
   @Test
   fun anyStorageErrorStillGivesTheGif() = testApplication {
     val t = testModule(readReceipt = true)
-    val token = assertNotNull(queued(t.repo).pixel_token)
+    val token = assertNotNull(t.queued().pixel_token)
     val driver = CountingDriver(t.db.driver)
     application { module(t.config, t.mailer, Database(driver), t.clock, startWorker = false, safeHttp = null) }
     startApplication()
@@ -168,7 +163,7 @@ class ReadReceiptTest {
   fun switchOffStillAnswersWithTheGifButRecordsNothing() = testApplication {
     val t = testModule(readReceipt = false)
     install(t)
-    val before = queued(t.repo)
+    val before = t.queued()
     assertGif("/o/${before.pixel_token}.gif")
     val after = assertNotNull(t.repo.findByAddress(before.address))
     assertNull(after.opened_at)
@@ -179,7 +174,7 @@ class ReadReceiptTest {
   fun closedDatabaseStillGivesTheGif() = testApplication {
     val t = testModule(readReceipt = true)
     install(t)
-    val token = assertNotNull(queued(t.repo).pixel_token)
+    val token = assertNotNull(t.queued().pixel_token)
     startApplication()
     t.db.close()
     assertGif("/o/$token.gif")
@@ -188,7 +183,7 @@ class ReadReceiptTest {
   @Test
   fun busyDatabaseStillGivesTheGif() = testApplication {
     val t = testModule(readReceipt = true)
-    val token = assertNotNull(queued(t.repo).pixel_token)
+    val token = assertNotNull(t.queued().pixel_token)
     val driver = BusyDriver(t.db.driver)
     application { module(t.config, t.mailer, Database(driver), t.clock, startWorker = false, safeHttp = null) }
     startApplication()

@@ -1,7 +1,6 @@
 package com.plantplate.plugins
 
 import com.plantplate.discovery.Country
-import com.plantplate.outreach.SubmitResult
 import com.plantplate.outreach.TerminalFailure
 import com.plantplate.support.SUGGEST_SCRIPT_TAG
 import com.plantplate.support.TestModule
@@ -199,12 +198,10 @@ class LandingPageTest {
     suspend fun counter() = assertNotNull(Regex("id=\"sent-count\">(\\d+)<").find(client.get("/").bodyAsText())).groupValues[1]
     assertEquals("0", counter())
 
-    for (a in listOf("a@r1.ch", "b@r2.ch", "c@r3.ch", "d@r4.ch")) assertEquals(SubmitResult.Queued, t.repo.submit(a, "de"))
-    suspend fun id(a: String) = assertNotNull(t.repo.findByAddress(a)).id
-    t.repo.claim(id("a@r1.ch")); t.repo.markSent(id("a@r1.ch"))
-    t.repo.claim(id("b@r2.ch")); t.repo.markSent(id("b@r2.ch"))
-    t.repo.claim(id("c@r3.ch")) // sending: not counted
-    t.repo.markFailed(id("d@r4.ch"), TerminalFailure.PostData) // failed: not counted
+    t.seed.sent("a@r1.ch")
+    t.seed.sent("b@r2.ch")
+    t.seed.sending("c@r3.ch") // sending: not counted
+    t.seed.failed("d@r4.ch", TerminalFailure.PostData) // failed: not counted
     assertEquals("2", counter())
     // A pixel load changes neither the status nor the counter.
     assertTrue(t.repo.markOpened(assertNotNull(t.repo.findByAddress("a@r1.ch")?.pixel_token)))

@@ -10,6 +10,7 @@ import com.plantplate.support.FakeMailer
 import com.plantplate.support.FakePlaceSource
 import com.plantplate.support.FakeScraper
 import com.plantplate.support.MutableClock
+import com.plantplate.support.Seed
 import com.plantplate.support.testConfig
 import io.ktor.server.application.ApplicationStopping
 import io.ktor.server.testing.testApplication
@@ -17,6 +18,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
+import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -42,23 +44,20 @@ class ShutdownTest {
     dir.deleteRecursively()
   }
 
-  private fun seed(address: String) = runBlocking {
+  private fun <T> withSeed(block: suspend (Seed) -> T): T = runBlocking {
     val db = Database.open(path)
     try {
-      assertEquals(SubmitResult.Queued, RecipientRepository(db, clock, 100).submit(address, "de"))
+      block(Seed(RecipientRepository(db, clock, 100), OutboxRepository(db, clock, Duration.ofSeconds(60), 10)))
     } finally {
       db.close()
     }
   }
 
-  private fun statusOf(address: String): Pair<String, String?> = runBlocking {
-    val db = Database.open(path)
-    try {
-      val row = assertNotNull(RecipientRepository(db, clock, 100).findByAddress(address))
-      row.status to row.failure_kind
-    } finally {
-      db.close()
-    }
+  private fun seed(address: String) = withSeed { it.queued(address) }
+
+  /** Status and failure kind of the restaurant mail of [address]. */
+  private fun statusOf(address: String): Pair<String, String?> = withSeed { seed ->
+    seed.mail(address).let { it.status to it.failure_kind }
   }
 
   @Test

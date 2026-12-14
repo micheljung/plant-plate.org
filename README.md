@@ -48,7 +48,7 @@ are set.
 ```mermaid
 flowchart LR
   V[Visitor] -->|pick: POST /lookup| S[Checks]
-  S --> Q[(SQLite recipient queue)]
+  S --> Q[(SQLite outbox queue)]
   A[Admin] -->|search| D[DiscoveryWorker]
   D --> C[Candidates]
   C -->|review and approve| Q
@@ -56,7 +56,7 @@ flowchart LR
   W --> M[Mailer] --> R[Restaurant]
 ```
 
-`OutreachWorker` enforces the daily send cap and handles retry, transport pause and the breaker.
+`OutreachWorker` enforces the daily send cap, the per-restaurant throttle and daily cap, and handles retry, transport pause and the breaker.
 
 ## Architecture
 
@@ -66,7 +66,7 @@ reads the configuration, starts Netty and wires the modules.
 | Package | Role |
 |---|---|
 | `config` | `AppConfig`: all environment variables, defaults and validation |
-| `db` | SQLite through SQLDelight (`Recipient.sq`, `Submission.sq`); single statements, no transactions |
+| `db` | SQLite through SQLDelight (`Recipient.sq`, `Submission.sq`, `Request.sq`, `Outbox.sq`; schema v4: one outbox row per mail); single statements, no transactions |
 | `outreach` | `EmailAddress`, `RecipientRepository`, `SubmissionRepository`, `OutreachWorker`, `template/` |
 | `mail` | `Mailer` (SMTP via Angus Mail, or disabled), SMTP failure classifier |
 | `discovery` | Overpass place source, website scraper, SSRF guard, discovery worker and repository |
@@ -121,7 +121,7 @@ rollback note.
 - Never logged or put in metrics: client IPs, full addresses, tokens, OIDC codes, state, nonces,
   verifiers, ID tokens, admin subjects, session or CSRF values, candidate names, addresses and
   URLs, business names, cities, websites and OSM refs, menu URLs and notes, and the admin listings
-  search (`PrivacyLogTest`). Worker logs carry only row id, recipient domain and failure kind.
+  search (`PrivacyLogTest`). Worker logs carry only row id, mail kind, recipient domain and failure kind.
 - Visitors never get a cookie (`VisitorCookieTest`). The only cookies are the admin login and
   session cookies with `Path=/admin`.
 - The read receipt is off by default. With it off, `/o/<token>.gif` still returns the GIF and

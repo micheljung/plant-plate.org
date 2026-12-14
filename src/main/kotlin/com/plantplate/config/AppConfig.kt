@@ -64,6 +64,12 @@ data class AppConfig(
   val breakerMaxPause: Duration,
   val workerPoll: Duration,
   val shutdownWait: Duration,
+  /** `RESTAURANT_MIN_INTERVAL_SECONDS` (at least 60): the shortest gap between two mails to one restaurant. */
+  val restaurantMinInterval: Duration,
+  /** `RESTAURANT_DAILY_CAP`: restaurant mails per restaurant per UTC day; 0 means no cap. */
+  val restaurantDailyCap: Int,
+  /** `MAINTENANCE_INTERVAL_SECONDS`: how often the reconciles run while the workers run. */
+  val maintenanceInterval: Duration,
   /** `WEBSITE_URL`; null means each mail links the tips page in its own language. */
   val websiteUrl: String?,
   val senderName: String,
@@ -226,6 +232,11 @@ data class AppConfig(
       if (admin != null && adminQueueReserve >= dailyQueueCap) {
         problems += "ADMIN_QUEUE_RESERVE ($adminQueueReserve) must be below DAILY_QUEUE_CAP ($dailyQueueCap); lower it"
       }
+      val restaurantMinInterval = Duration.ofSeconds(
+        value("RESTAURANT_MIN_INTERVAL_SECONDS")?.let { raw ->
+          raw.toLongOrNull()?.takeIf { it >= 60 } ?: 60L.also { problems += "RESTAURANT_MIN_INTERVAL_SECONDS must be an integer >= 60" }
+        } ?: 60L,
+      )
       val lookupTimeout = seconds("LOOKUP_TIMEOUT_SECONDS", 25)
       val lookupLockWait = seconds("LOOKUP_LOCK_WAIT_SECONDS", 2)
       if (lookupLockWait >= lookupTimeout) problems += "LOOKUP_LOCK_WAIT_SECONDS must be less than LOOKUP_TIMEOUT_SECONDS"
@@ -254,6 +265,9 @@ data class AppConfig(
         breakerMaxPause = seconds("BREAKER_MAX_PAUSE_SECONDS", 86400),
         workerPoll = seconds("WORKER_POLL_SECONDS", 15),
         shutdownWait = seconds("SHUTDOWN_WAIT_SECONDS", 40),
+        restaurantMinInterval = restaurantMinInterval,
+        restaurantDailyCap = nonNegativeInt("RESTAURANT_DAILY_CAP", 10),
+        maintenanceInterval = seconds("MAINTENANCE_INTERVAL_SECONDS", 300),
         websiteUrl = optionalUrl("WEBSITE_URL"),
         senderName = required("SENDER_NAME"),
         initiativeName = required("INITIATIVE_NAME"),

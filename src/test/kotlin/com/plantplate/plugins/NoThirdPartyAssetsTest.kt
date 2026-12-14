@@ -118,8 +118,7 @@ class NoThirdPartyAssetsTest {
     bodies["resolve-failed"] = resolveFailed.bodyAsText()
     // The upload pages: form, invalid form (400), neutral, thanks.
     val row = assertNotNull(t.repo.findByAddress("zq7tag@hiltl.ch"))
-    t.repo.claim(row.id)
-    t.repo.markSent(row.id)
+    t.seed.send("zq7tag@hiltl.ch")
     bodies["upload-form"] = client.get("/upload/${row.upload_token}").bodyAsText()
     bodies["upload-invalid"] = client.submitForm("/upload/${row.upload_token}", parameters { append("menu_url", "javascript:x") }).bodyAsText()
     bodies["upload-neutral"] = client.get("/upload/bogus").bodyAsText()

@@ -1,13 +1,21 @@
 package com.plantplate.db
 
+import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.plantplate.outreach.Business
+import com.plantplate.outreach.LandingCounts
+import com.plantplate.outreach.Listing
+import com.plantplate.outreach.OutboxRepository
 import com.plantplate.outreach.RecipientRepository
+import com.plantplate.outreach.SubmissionRepository
 import com.plantplate.outreach.SubmitResult
+import com.plantplate.outreach.Uploadable
 import com.plantplate.support.MutableClock
+import com.plantplate.support.Seed
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
 import java.sql.Connection
 import java.sql.DriverManager
+import java.time.Duration
 import java.time.Instant
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -17,9 +25,11 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Schema v1/v2 -> v3: the recipient table gains pixel_token and opened_at (v2), then osm_ref,
+ * Schema v1/v2/v3 -> v4: the recipient table gains pixel_token and opened_at (v2), then osm_ref,
  * business_name, business_city, business_website and delisted_at (v3), always in CREATE order; the
- * discovery tables (v2) and the submission table (v3) are added.
+ * discovery tables (v2) and the submission table (v3) are added; v4 adds `request` and `outbox` and
+ * backfills one `legacy` request and one `restaurant` mail per recipient with its send state (B1, B2),
+ * then freezes queued and sending recipients as failed/internal (B3).
  */
 class MigrationTest {
   private val dir = Files.createTempDirectory("plant-plate-migration").toFile()
@@ -120,19 +130,56 @@ class MigrationTest {
 
   private fun openAndClose() = Database.open(path).close()
 
-  private fun assertV3(rowsBefore: Map<String, List<Any?>>) {
-    assertEquals(3L, userVersion())
-    assertEquals(V3_INDEXES, indexNames())
+  private fun query(sql: String): List<List<Any?>> = jdbc().use { c ->
+    c.createStatement().use { s ->
+      s.executeQuery(sql).use { rs ->
+        val n = rs.metaData.columnCount
+        buildList { while (rs.next()) add((1..n).map { rs.getObject(it) }) }
+      }
+    }
+  }
+
+  /**
+   * The v4 state after a migration of [rowsBefore] (every v1 column by address): each recipient has
+   * exactly one `legacy` request and one `restaurant` mail carrying its former send state, and no
+   * recipient is left queued or sending (B3 freezes those as failed/internal; their mail keeps the state).
+   */
+  private fun assertV4(rowsBefore: Map<String, List<Any?>>, v3Columns: Boolean = false) {
+    assertEquals(4L, userVersion())
+    assertEquals(V4_INDEXES, indexNames())
     assertEquals(freshColumns(), columnNames("recipient"), "column order equals a fresh file's")
     assertEquals(listOf("pixel_token", "opened_at") + V3_COLUMNS, columnNames("recipient").takeLast(7))
-    assertTrue(columnNames("search_job").isNotEmpty())
-    assertTrue(columnNames("candidate").isNotEmpty())
-    assertTrue(columnNames("submission").isNotEmpty())
-    assertEquals(rowsBefore, v1Rows())
-    v3Values().values.forEach { values -> assertTrue(values.all { it == null }, values.toString()) }
+    for (table in listOf("search_job", "candidate", "submission", "request", "outbox")) assertTrue(columnNames(table).isNotEmpty(), table)
+    val frozen = rowsBefore.mapValues { (_, row) ->
+      if (row[4] in setOf("queued", "sending")) row.toMutableList().also { it[4] = "failed"; it[5] = "internal" } else row
+    }
+    assertEquals(frozen, v1Rows())
+    if (!v3Columns) v3Values().values.forEach { values -> assertTrue(values.all { it == null }, values.toString()) }
     val tokens = pixelTokens()
     tokens.values.forEach { assertTrue(Regex("^[0-9a-f]{32}$").matches(assertNotNull(it)), it) }
     assertEquals(tokens.size, tokens.values.toSet().size)
+
+    val requests = query(
+      "SELECT r.address, q.origin, q.language, q.osm_ref, q.business_name, q.confirmed_at, q.created_at, r.language, r.osm_ref, r.business_name, r.created_at " +
+        "FROM request q JOIN recipient r ON r.id = q.recipient_id",
+    )
+    assertEquals(rowsBefore.keys, requests.map { it[0] }.toSet())
+    assertEquals(rowsBefore.size, requests.size, "one request per recipient")
+    for (q in requests) {
+      assertEquals("legacy", q[1])
+      assertEquals(listOf(q[7], q[8], q[9], q[10], q[10]), listOf(q[2], q[3], q[4], q[5], q[6]), q[0].toString())
+    }
+    val mails = query(
+      "SELECT r.address, o.kind, o.status, o.failure_kind, o.attempts, o.next_attempt_at, o.sent_at, o.updated_at, o.request_id = q.id " +
+        "FROM outbox o JOIN recipient r ON r.id = o.recipient_id JOIN request q ON q.recipient_id = r.id",
+    ).associateBy { it[0] }
+    assertEquals(rowsBefore.size, query("SELECT id FROM outbox").size, "one mail per recipient")
+    for ((address, before) in rowsBefore) {
+      val mail = assertNotNull(mails[address], address)
+      // status, failure_kind, attempts, next_attempt_at, sent_at, updated_at as the recipient had them.
+      assertEquals(listOf("restaurant", before[4], before[5], before[6], before[7], before[10], before[9], 1), mail.drop(1), address)
+    }
+    assertEquals(emptyList(), query("SELECT id FROM recipient WHERE status IN ('queued','sending')"))
   }
 
   @Test
@@ -142,7 +189,7 @@ class MigrationTest {
     assertEquals(3, before.size)
 
     openAndClose()
-    assertV3(before)
+    assertV4(before)
   }
 
   @Test
@@ -152,7 +199,7 @@ class MigrationTest {
     val tokens = pixelTokens()
 
     openAndClose()
-    assertV3(before)
+    assertV4(before)
     assertEquals(tokens, pixelTokens(), "v2 pixel tokens are kept")
     jdbc().use { c ->
       c.createStatement().use { s ->
@@ -170,7 +217,7 @@ class MigrationTest {
     val columns = columnNames("recipient")
 
     openAndClose()
-    assertV3(before)
+    assertV4(before)
     assertEquals(tokens, pixelTokens())
     assertEquals(columns, columnNames("recipient"))
   }
@@ -183,7 +230,7 @@ class MigrationTest {
     exec("ALTER TABLE recipient ADD COLUMN pixel_token TEXT")
 
     openAndClose()
-    assertV3(before)
+    assertV4(before)
   }
 
   @Test
@@ -195,7 +242,7 @@ class MigrationTest {
     exec("ALTER TABLE recipient ADD COLUMN osm_ref TEXT", "ALTER TABLE recipient ADD COLUMN business_name TEXT")
 
     openAndClose()
-    assertV3(before)
+    assertV4(before)
     assertEquals(tokens, pixelTokens())
   }
 
@@ -207,7 +254,7 @@ class MigrationTest {
     assertEquals(0L, userVersion())
 
     openAndClose()
-    assertV3(before)
+    assertV4(before)
   }
 
   @Test
@@ -220,12 +267,116 @@ class MigrationTest {
       assertNull(sent.opened_at)
       assertTrue(repo.markOpened(assertNotNull(sent.pixel_token)))
       assertEquals(clock.millis(), assertNotNull(repo.findByAddress("b@restaurant.ch")).opened_at)
-      assertEquals(SubmitResult.AlreadyContacted, repo.submit("a@restaurant.ch", "de"))
-      assertEquals(SubmitResult.Queued, repo.submit("d@restaurant.ch", "de", business = Business("node/1", "Hiltl", "Zürich", null)))
+      val seed = Seed(repo, OutboxRepository(db, clock, Duration.ofSeconds(60), 10))
+      assertEquals(SubmitResult.AlreadyContacted, seed.submit("a@restaurant.ch", "de"))
+      assertEquals(SubmitResult.Queued, seed.submit("d@restaurant.ch", "de", business = Business("node/1", "Hiltl", "Zürich", null)))
       val queued = assertNotNull(repo.findByAddress("d@restaurant.ch"))
       assertEquals(listOf("node/1", "Hiltl", "Zürich", null, null), listOf(queued.osm_ref, queued.business_name, queued.business_city, queued.business_website, queued.delisted_at))
+      assertEquals("queued", seed.mail("d@restaurant.ch").status)
+      // The migrated queued row is still due, as its outbox row.
+      assertEquals("queued", seed.mail("a@restaurant.ch").status)
     } finally {
       db.close()
+    }
+  }
+
+  /**
+   * A v3 file (frozen v3 DDL): recipients queued, sending, sent (one 31 days ago, unanswered; one with
+   * an approved submission; one nameless), failed post_data (one with a pending submission).
+   */
+  private fun createV3File() {
+    val now = clock.millis()
+    val old = now - Duration.ofDays(31).toMillis()
+    fun row(address: String, status: String, name: String?, sentAt: Long? = null, failure: String? = null) =
+      "INSERT INTO recipient (address, language, upload_token, status, failure_kind, attempts, next_attempt_at, created_at, " +
+        "updated_at, sent_at, pixel_token, osm_ref, business_name, business_city, business_website) VALUES " +
+        "('$address', 'de', 'tok-$address', '$status', ${failure?.let { "'$it'" } ?: "NULL"}, " +
+        "${if (status == "queued") 0 else 1}, $old, $old, ${sentAt ?: old}, ${sentAt ?: "NULL"}, " +
+        "lower(hex(randomblob(16))), ${name?.let { "'node/${address.length}'" } ?: "NULL"}, ${name?.let { "'$it'" } ?: "NULL"}, " +
+        "${name?.let { "'Bern'" } ?: "NULL"}, ${name?.let { "'https://${address.substringAfter('@')}/'" } ?: "NULL"})"
+    exec(
+      V3_RECIPIENT_TABLE, V3_SUBMISSION_TABLE, V3_SEARCH_JOB_TABLE, V3_CANDIDATE_TABLE, *V3_INDEX_DDL.toTypedArray(),
+      row("q@v3.ch", "queued", "Queued"),
+      row("i@v3.ch", "sending", "Sending"),
+      row("s@v3.ch", "sent", "Silent", sentAt = old),
+      row("l@v3.ch", "sent", "Listed", sentAt = old),
+      row("n@v3.ch", "sent", null, sentAt = old),
+      row("f@v3.ch", "failed", "Failed", failure = "post_data"),
+      row("p@v3.ch", "failed", "Pending", failure = "post_data"),
+      "INSERT INTO submission (recipient_id, menu_url, note, status, created_at, decided_at) " +
+        "SELECT id, 'https://l.ch/menu', NULL, 'approved', $old, $old FROM recipient WHERE address = 'l@v3.ch'",
+      "INSERT INTO submission (recipient_id, menu_url, note, status, created_at) " +
+        "SELECT id, NULL, 'a note', 'pending', $old FROM recipient WHERE address = 'p@v3.ch'",
+      "PRAGMA user_version = 3",
+    )
+  }
+
+  /** The v3 file's lists and counts, as v3 code computed them from the recipient send columns. */
+  private fun assertV3ValuesKept() = runBlocking<Unit> {
+    val db = Database.open(path)
+    try {
+      val repo = RecipientRepository(db, clock, 100)
+      val submissions = SubmissionRepository(db, clock)
+      assertEquals(LandingCounts(sent = 3, catalogue = 1, noReaction = 1, replied = 1), repo.landingCounts())
+      assertEquals(listOf(Listing("Listed", "Bern", "https://v3.ch/", "https://l.ch/menu")), repo.catalogue(0))
+      assertEquals(listOf(Listing("Silent", "Bern", "https://v3.ch/")), repo.noReaction(0))
+      assertEquals(3L, repo.countSent())
+      val pending = submissions.listPending(10).single()
+      assertEquals(listOf<Any?>("Pending", "a note", null), listOf(pending.name, pending.note, pending.sentAt))
+      assertEquals(
+        listOf("Failed" to "failed", "Listed" to "sent", "Pending" to "failed", "Queued" to "queued", "Sending" to "sending", "Silent" to "sent"),
+        repo.listable(null).map { it.name to it.status },
+      )
+      // Sent and post_data rows without a submission still open the upload form.
+      assertEquals("Silent", assertNotNull<Uploadable>(submissions.findUploadable("tok-s@v3.ch")).name)
+      assertEquals("Failed", assertNotNull<Uploadable>(submissions.findUploadable("tok-f@v3.ch")).name)
+      assertNull(submissions.findUploadable("tok-q@v3.ch"))
+      assertNull(submissions.findUploadable("tok-l@v3.ch"))
+    } finally {
+      db.close()
+    }
+  }
+
+  @Test
+  fun v3FileIsBackfilledOneToOne() {
+    createV3File()
+    val before = v1Rows()
+    assertEquals(7, before.size)
+
+    openAndClose()
+    assertV4(before, v3Columns = true)
+    assertV3ValuesKept()
+  }
+
+  /**
+   * A crash after each backfill statement (user_version still 3): the next open completes the
+   * migration without a duplicate request or mail.
+   */
+  @Test
+  fun aV3MigrationInterruptedAfterEachBackfillStatementIsCompletedOnce() {
+    val steps: List<(PlantPlateDb) -> Unit> = listOf(
+      { it.requestQueries.adoptOrphanRecipients() },
+      { it.outboxQueries.backfillLegacy() },
+      { it.recipientQueries.freezeBackfilled() },
+    )
+    for (done in 1..steps.size) {
+      dir.listFiles()?.forEach { it.deleteRecursively() }
+      createV3File()
+      val before = v1Rows()
+      val driver = JdbcSqliteDriver("jdbc:sqlite:$path")
+      try {
+        PlantPlateDb.Schema.create(driver)
+        steps.take(done).forEach { it(PlantPlateDb(driver)) }
+      } finally {
+        driver.close()
+      }
+      assertEquals(3L, userVersion())
+
+      openAndClose()
+      assertV4(before, v3Columns = true)
+      openAndClose()
+      assertV4(before, v3Columns = true)
+      assertV3ValuesKept()
     }
   }
 
@@ -267,6 +418,94 @@ class MigrationTest {
       "search_job_status",
       "candidate_job",
       "submission_status",
+    )
+
+    val V4_INDEXES = V3_INDEXES + setOf(
+      "request_visitor_hash_confirmed",
+      "request_recipient_confirmed",
+      "request_confirmed_expires",
+      "request_restaurant_address",
+      "request_unlinked",
+      "request_rate_hash",
+      "request_created_at",
+      "outbox_request_kind",
+      "outbox_status_kind_next_attempt",
+      "outbox_recipient_kind_last_attempt",
+      "outbox_status_updated_at",
+    )
+
+    /** The literal v3 DDL of `Recipient.sq`. */
+    const val V3_RECIPIENT_TABLE = """CREATE TABLE IF NOT EXISTS recipient (
+  id INTEGER PRIMARY KEY,
+  address TEXT NOT NULL UNIQUE,
+  language TEXT NOT NULL CHECK (language IN ('de','en')),
+  upload_token TEXT NOT NULL UNIQUE,
+  status TEXT NOT NULL CHECK (status IN ('queued','sending','sent','failed')),
+  failure_kind TEXT CHECK (failure_kind IN ('pre_data_permanent','retry_exhausted','post_data','interrupted','internal')),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  sent_at INTEGER,
+  pixel_token TEXT,
+  opened_at INTEGER,
+  osm_ref TEXT,
+  business_name TEXT,
+  business_city TEXT,
+  business_website TEXT,
+  delisted_at INTEGER
+)"""
+
+    /** The literal v3 DDL of `Submission.sq`. */
+    const val V3_SUBMISSION_TABLE = """CREATE TABLE IF NOT EXISTS submission (
+  id INTEGER PRIMARY KEY,
+  recipient_id INTEGER NOT NULL UNIQUE REFERENCES recipient(id),
+  menu_url TEXT,
+  note TEXT,
+  status TEXT NOT NULL CHECK (status IN ('pending','approved','rejected')),
+  created_at INTEGER NOT NULL,
+  decided_at INTEGER
+)"""
+
+    /** The literal v3 DDL of `SearchJob.sq`. */
+    const val V3_SEARCH_JOB_TABLE = """CREATE TABLE IF NOT EXISTS search_job (
+  id INTEGER PRIMARY KEY,
+  country TEXT NOT NULL CHECK (country IN ('CH','DE')),
+  city TEXT NOT NULL,
+  region TEXT,
+  status TEXT NOT NULL CHECK (status IN ('queued','running','done','failed')),
+  message TEXT,
+  places_found INTEGER NOT NULL DEFAULT 0,
+  scraped INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+)"""
+
+    /** The literal v3 DDL of `Candidate.sq`. */
+    const val V3_CANDIDATE_TABLE = """CREATE TABLE IF NOT EXISTS candidate (
+  id INTEGER PRIMARY KEY,
+  job_id INTEGER NOT NULL REFERENCES search_job(id),
+  osm_id TEXT NOT NULL UNIQUE,
+  name TEXT,
+  website TEXT,
+  address TEXT,
+  language TEXT NOT NULL CHECK (language IN ('de','en')),
+  looks_safe INTEGER NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('pending','approved','duplicate','ignored')),
+  scraped_at INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+)"""
+
+    val V3_INDEX_DDL = listOf(
+      "CREATE INDEX IF NOT EXISTS recipient_status_next_attempt ON recipient(status, next_attempt_at)",
+      "CREATE INDEX IF NOT EXISTS recipient_created_at ON recipient(created_at)",
+      "CREATE INDEX IF NOT EXISTS recipient_updated_at ON recipient(updated_at)",
+      "CREATE UNIQUE INDEX IF NOT EXISTS recipient_pixel_token ON recipient(pixel_token)",
+      "CREATE INDEX IF NOT EXISTS recipient_status_sent_at ON recipient(status, sent_at)",
+      "CREATE INDEX IF NOT EXISTS search_job_status ON search_job(status, id)",
+      "CREATE INDEX IF NOT EXISTS candidate_job ON candidate(job_id, id)",
+      "CREATE INDEX IF NOT EXISTS submission_status ON submission(status, created_at)",
     )
   }
 }

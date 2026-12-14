@@ -37,7 +37,7 @@ be >= 1 (except `LOOKUP_GLOBAL_PER_HOUR` and `SUGGEST_GLOBAL_PER_HOUR`, which ma
 | `SUGGEST_TIMEOUT_SECONDS` | `3` | no | Time budget of one suggestion request; a slower Photon answer shows "suggestions are unavailable". |
 | `SUGGEST_MAX_ROWS` | `6` | no | Suggestion rows shown (15 are asked of Photon, then filtered to CH/DE and deduplicated). |
 | `DAILY_QUEUE_CAP` | `100` | no | New addresses accepted per UTC day. |
-| `DAILY_SEND_CAP` | `50` | no | Attempts that reached (or may have reached) SMTP DATA per day. |
+| `DAILY_SEND_CAP` | `50` | no | Restaurant-mail attempts that reached (or may have reached) SMTP DATA per UTC day, across all restaurants. |
 | `MAX_ATTEMPTS` | `5` | no | Attempts before `retry_exhausted`. |
 | `RETRY_BASE_SECONDS` | `300` | no | First retry delay; multiplied by 4 per attempt (5, 20, 80, 320 min with the defaults). |
 | `RETRY_MAX_SECONDS` | `21600` | no | Upper bound of the retry delay. |
@@ -46,7 +46,10 @@ be >= 1 (except `LOOKUP_GLOBAL_PER_HOUR` and `SUGGEST_GLOBAL_PER_HOUR`, which ma
 | `BREAKER_PAUSE_SECONDS` | `3600` | no | First breaker pause; doubles per consecutive trip. |
 | `BREAKER_MAX_PAUSE_SECONDS` | `86400` | no | Upper bound of the breaker pause. |
 | `WORKER_POLL_SECONDS` | `15` | no | Worker poll interval. |
-| `SHUTDOWN_WAIT_SECONDS` | `40` | no | How long shutdown waits for an in-flight send and a running discovery job together (one shared wait, not one each). |
+| `RESTAURANT_MIN_INTERVAL_SECONDS` | `60` | no | Shortest gap between two mails to one restaurant (integer >= 60). Further mails wait, oldest first; none is dropped. |
+| `RESTAURANT_DAILY_CAP` | `10` | no | Mails to one restaurant per UTC day (integer >= 0, `0` = no cap). Over-cap mails wait for the next day; none is dropped. |
+| `MAINTENANCE_INTERVAL_SECONDS` | `300` | no | How often the reconciles run (see [Outbox and maintenance](#outbox-and-maintenance)); they also run once at every start. |
+| `SHUTDOWN_WAIT_SECONDS` | `40` | no | How long shutdown waits for an in-flight send, the maintenance loop and a running discovery job together (one shared wait, not one each). |
 | `OIDC_ISSUER` | unset | with admin | Pocket ID issuer URL (`https://`). Set all four `OIDC_*` variables or none: with none, every `/admin` route returns 404 and discovery is off. |
 | `OIDC_CLIENT_ID` | unset | with admin | OIDC client id. |
 | `OIDC_CLIENT_SECRET` | unset | with admin | OIDC client secret (masked in logs). |
@@ -115,27 +118,29 @@ never listed, and their upload link shows the neutral page.
 
 - `GET /catalogue`: businesses whose submission an admin approved (name, city, website host, optional
   menu link). This is the public directory behind `{{Verzeichnis-URL}}`.
-- `GET /no-reaction`: businesses with `status='sent'`, mailed at least 30 days ago and without any
-  submission (pending, approved or rejected), under the neutral heading "Keine Rückmeldung erhalten" /
-  "No reply received". `failed` rows never appear; a rejected business is in neither list.
+- `GET /no-reaction`: businesses whose first restaurant mail was sent at least 30 days ago and that
+  have no submission (pending, approved or rejected), under the neutral heading "Keine Rückmeldung
+  erhalten" / "No reply received". A business with failed mails only never appears; a rejected
+  business is in neither list.
 - Both lists are always on (no flag), 50 rows per `?page=n`, sorted by name, without any address,
   token or date, and carry a removal-request line linking `/impressum`. `/` shows three counts: sent
-  (all `sent` rows), catalogue and no-reaction (the list totals).
+  (businesses with at least one sent restaurant mail), catalogue and no-reaction (the list totals).
 - **The bar** in the numbers band on `/` splits the sent count into three disjoint segments (one
   `landingCounts` statement, counts only):
-  - *im Verzeichnis / in the directory* (`replied`): `status='sent'`, approved submission, named, not
+  - *im Verzeichnis / in the directory* (`replied`): a sent mail, approved submission, named, not
     delisted;
-  - *keine Reaktion (30+ Tage) / no reaction (30+ days)*: the rows of `/no-reaction` (`status='sent'`,
-    mailed at least 30 days ago, named, not delisted, no submission);
-  - *noch offen / still open* (`open`): every other `sent` row, i.e. mailed less than 30 days ago, a
-    pending or rejected submission, delisted, or unnamed admin-queued and legacy rows of any age.
+  - *keine Reaktion (30+ Tage) / no reaction (30+ days)*: the rows of `/no-reaction` (first mail sent
+    at least 30 days ago, named, not delisted, no submission);
+  - *noch offen / still open* (`open`): every other mailed business, i.e. first mailed less than 30
+    days ago, a pending or rejected submission, delisted, or unnamed admin-queued and legacy rows of
+    any age.
 
-  `replied + open + no reaction = sent`. The catalogue tile can exceed `replied`: an approved upload on
-  a `failed` `post_data` row is listed but was never `sent`. Widths are whole percent by largest
+  `replied + open + no reaction = sent`. The catalogue tile can exceed `replied`: an approved upload
+  after a `failed` `post_data` mail is listed but was never `sent`. Widths are whole percent by largest
   remainder; a non-zero segment is at least 1 %.
 - **Review**: `/admin` lists pending submissions (name, city, website, menu URL, note, sent date) with
   Approve and Reject. Without OIDC nothing can be approved, so the catalogue stays empty.
-- **Delisting**: `/admin/listings` shows named, not delisted businesses (name, city, status, recipient
+- **Delisting**: `/admin/listings` shows named, not delisted businesses (name, city, status of the latest restaurant mail, recipient
   domain; at most 50; `?q=` filters by name). "Delist" sets `delisted_at`: the business leaves both
   lists and their counts for good; the sent count is unchanged and nothing is mailed. Use it for
   removal requests and bounced mails. There is no relisting from the UI.
@@ -152,7 +157,44 @@ never listed, and their upload link shows the neutral page.
    and regularly afterwards, and delist every business whose mail bounced.
 4. **Old links**: follow the [upgrade note](#upgrade-note-upload_base_url-and-directory_url-retired)
    (compare the old link bases, count `sent` rows with `inspectDb`).
-5. **Rollback**: the previous binary runs on the upgraded (v3) file, see the upgrade note.
+5. **Rollback**: see [Schema v4](#schema-v4-upgrade-and-rollback): never run a pre-v4 binary on a v4 file.
+
+## Outbox and maintenance
+
+Since schema v4 every outbound mail is one row of the `outbox` table with its own state
+(`queued`, `sending`, `sent`, `failed`, `skipped`), and every mail belongs to a `request` (origin
+`visitor`, `admin` or `legacy`). The `recipient` table is the restaurant only (unique address, upload
+and pixel tokens, business, listing); its send columns are frozen (new rows carry `failed/internal`
+as an inert filler). A restaurant gets at most one mail per `RESTAURANT_MIN_INTERVAL_SECONDS` and at
+most `RESTAURANT_DAILY_CAP` per UTC day; `DAILY_SEND_CAP` bounds all restaurant mails together. A mail
+over any cap, the throttle or a transport pause waits, oldest first, and is never dropped. Queued
+mails of a restaurant that has submitted the upload form become `skipped`, and no new mail is queued
+for a restaurant after a `pre_data_permanent` failure.
+
+Every write is one statement; a flow stopped between two (a crash, a deploy) is finished by the
+maintenance run: at every start (right after `sending` mails become `failed/interrupted`) and every
+`MAINTENANCE_INTERVAL_SECONDS` while the app runs. It links and enqueues confirmed requests, adopts a
+recipient written without its request, and skips mails of restaurants that have answered. A failed
+start-up run is logged (`startup maintenance failed`) and the app still starts. `maintenance_rows_total{action}`
+counts what it repaired; a steady non-zero `reconcile_confirmed` or `adopt` means writes are being
+interrupted.
+
+### Schema v4 upgrade and rollback
+
+The first start of this release migrates the file to `user_version` 4: each existing recipient gets one
+`legacy` request and one `restaurant` mail with exactly its former state (status, failure kind,
+attempts, due time, send time), then queued and sending recipients are frozen as `failed/internal`, so a
+pre-v4 binary on this file never mails them again. Every step is idempotent; a crashed migration is
+completed by the next start.
+
+- **Back up before deploying** (see [backup](#image-volume-backup)). Check with `inspectDb` before and
+  after: the outbox counts by status equal the former recipient counts by status.
+- **Never run a pre-v4 binary on a v4 file.** It would see every recipient as failed and new
+  restaurants as failed too, so it mails nothing, but it also misses every mail queued since the
+  upgrade.
+- **Rollback** means restoring the backup and keeping `SENDING_ENABLED=false` until the mails sent
+  since the upgrade have been reviewed (they would be sent again from the restored file). Prefer a
+  forward fix.
 
 ## Admin and discovery
 
@@ -293,8 +335,9 @@ to resume.
 ## Read receipt
 
 Off by default. With `READ_RECEIPT_ENABLED=true`, each mail's HTML part carries a 1x1 image
-`/o/<token>.gif`; its first load stores `opened_at` for that row. Nothing else is stored (no IP,
-no user agent, no count), the `status` and send caps are untouched, and unknown tokens answer
+`/o/<token>.gif`; its first load stores `opened_at` for that restaurant. Every mail to one
+restaurant carries its one token, so `opened_at` is the first open of any of them. Nothing else is
+stored (no IP, no user agent, no count), the mail status and send caps are untouched, and unknown tokens answer
 200 too. Opens are unreliable: clients that block images record nothing, and Apple Mail Privacy
 Protection pre-fetches images and records opens that never happened. For a cold mail, German
 TDDDG section 25 / ePrivacy may require consent. Get a legal check before enabling it together
@@ -309,9 +352,9 @@ because the JRE image should not be assumed to ship curl or wget.
 ## Shutdown
 
 Stop with `docker stop -t 60` (compose: `stop_grace_period: 60s`). Worst case is 10 s Netty
-shutdown plus the 40 s wait (`SHUTDOWN_WAIT_SECONDS`) plus under 1 s. The outreach worker and the
-discovery job (only when admin is configured) are cancelled together and share that one wait, so
-the budget does not grow. A send still running after the wait ends as `failed/interrupted` at the
+shutdown plus the 40 s wait (`SHUTDOWN_WAIT_SECONDS`) plus under 1 s. The outreach worker, the
+maintenance loop and the discovery job (only when admin is configured) are cancelled together and
+share that one wait, so the budget does not grow. A send still running after the wait ends as `failed/interrupted` at the
 next start and is never resent. A search job still running is marked failed ("interrupted by
 restart") at the next start and is not resumed; searching again picks up its unscraped candidates.
 
@@ -332,10 +375,12 @@ restart") at the next start and is not resumed; searching again picks up its uns
 
 At `/metrics-micrometer` (Prometheus format):
 
-- `outreach_sent_total`: e-mails accepted by the SMTP server.
-- `outreach_failed_total{kind}`: terminal failures by `failure_kind`.
+- `outreach_sent_total{mail}`: e-mails accepted by the SMTP server, by mail kind (`restaurant`).
+- `outreach_failed_total{kind,mail}`: terminal failures by `failure_kind` and mail kind.
 - `outreach_transport_unavailable_total`: connect/TLS/auth failures.
 - `outreach_worker_paused{reason="transport"|"breaker"}`: 1 while the worker is paused.
+- `maintenance_rows_total{action}`: rows the maintenance run repaired (`reconcile_confirmed`,
+  `adopt`, `skip_answered`).
 - `lookup_total{outcome}`: `POST /lookup` without a pick (`no_pick` only: no JavaScript, or a submit
   that ignored the suggestion list).
 - `lookup_confirm_total{outcome}`: confirms (`queued`, `already_contacted`, `queue_full`, `expired`, `invalid` for a missing or invalid language).
@@ -374,15 +419,15 @@ placeholder, a bad URL). Fix it, deploy, then run the requeue SQL.
 ## Requeue
 
 Stop the app first. Never requeue `post_data` or `interrupted`: the message may already have been
-delivered, and each address must be contacted only once. The statement only touches rows that
-never reached DATA:
+delivered, and each mail must be sent at most once. The statement only touches restaurant mails that
+never reached DATA (the frozen `recipient` send columns are not read by the app):
 
 ```sql
-UPDATE recipient
+UPDATE outbox
    SET status = 'queued', attempts = 0, failure_kind = NULL,
        next_attempt_at = CAST(strftime('%s','now') AS INTEGER) * 1000,
        updated_at      = CAST(strftime('%s','now') AS INTEGER) * 1000
- WHERE status = 'failed'
+ WHERE kind = 'restaurant' AND status = 'failed'
    AND failure_kind IN ('pre_data_permanent', 'retry_exhausted', 'internal');
 ```
 
@@ -397,9 +442,11 @@ The app image has no `sqlite3` CLI. From a checkout, with the app stopped or run
 ./gradlew inspectDb --args=data/plant-plate.db
 ```
 
-It prints address, status, `failure_kind` and attempts per row. To inspect a Docker volume, copy
-the file out first (`docker cp plant-plate:/data/plant-plate.db .`), or use the Alpine
-`sqlite3` container. The table is `recipient`; statuses are `queued`, `sending`, `sent`, `failed`.
+It prints id, kind, the recipient domain of a restaurant mail, status, `failure_kind` and attempts
+per outbox row (never a full address). To inspect a Docker volume, copy the file out first
+(`docker cp plant-plate:/data/plant-plate.db .`), or use the Alpine `sqlite3` container. Mails are in
+`outbox` (statuses `queued`, `sending`, `sent`, `failed`, `skipped`); `recipient` holds the
+restaurants, whose `status` column is frozen.
 
 ## Known limitations
 

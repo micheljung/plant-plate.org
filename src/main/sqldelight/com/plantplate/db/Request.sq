@@ -1,0 +1,90 @@
+-- One request to mail a restaurant (schema v4): origin 'visitor' (a visitor confirm), 'admin' (an
+-- admin approval) or 'legacy' (a pre-v4 recipient, adopted by the migration). It holds the restaurant
+-- address, mail language and business until it is linked to its recipient (recipient_id). Reconciles
+-- key on this row, the first write of every flow, never on a later one. All times are epoch millis UTC.
+CREATE TABLE IF NOT EXISTS request (
+  id INTEGER PRIMARY KEY,
+  origin TEXT NOT NULL CHECK (origin IN ('visitor','admin','legacy')),
+  recipient_id INTEGER REFERENCES recipient(id),
+  restaurant_address TEXT NOT NULL,
+  language TEXT NOT NULL CHECK (language IN ('de','en')),
+  ui_language TEXT CHECK (ui_language IN ('de','en')),
+  osm_ref TEXT,
+  business_name TEXT,
+  business_city TEXT,
+  business_website TEXT,
+  visitor_hash TEXT,
+  rate_hash TEXT,
+  email_enc TEXT,
+  confirm_token_enc TEXT,
+  reply_consent INTEGER NOT NULL DEFAULT 0,
+  notify_consent INTEGER NOT NULL DEFAULT 0,
+  confirm_hash TEXT UNIQUE,
+  expires_at INTEGER,
+  confirmed_at INTEGER,
+  created_at INTEGER NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS request_visitor_hash_confirmed ON request(visitor_hash) WHERE confirmed_at IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS request_recipient_confirmed ON request(recipient_id, confirmed_at);
+
+CREATE INDEX IF NOT EXISTS request_confirmed_expires ON request(confirmed_at, expires_at);
+
+CREATE INDEX IF NOT EXISTS request_restaurant_address ON request(restaurant_address);
+
+CREATE INDEX IF NOT EXISTS request_unlinked ON request(confirmed_at) WHERE recipient_id IS NULL;
+
+CREATE INDEX IF NOT EXISTS request_rate_hash ON request(rate_hash);
+
+CREATE INDEX IF NOT EXISTS request_created_at ON request(created_at);
+
+-- Migration B1, and Maintenance while a recipient can still be written before its request: a 'legacy'
+-- request for every recipient that has none, neither linked nor by address (so a recipient born from a
+-- request is never adopted). Confirmed at the recipient's creation.
+adoptOrphanRecipients:
+INSERT INTO request (
+  origin, recipient_id, restaurant_address, language, osm_ref, business_name, business_city, business_website,
+  confirmed_at, created_at
+)
+SELECT 'legacy', r.id, r.address, r.language, r.osm_ref, r.business_name, r.business_city, r.business_website,
+  r.created_at, r.created_at
+FROM recipient r
+WHERE NOT EXISTS (SELECT 1 FROM request q WHERE q.recipient_id = r.id)
+  AND NOT EXISTS (SELECT 1 FROM request q WHERE q.restaurant_address = r.address);
+
+-- The request of a recipient just written by RecipientRepository.submit, with adopt's guard: whichever
+-- of the two runs first wins, so the recipient gets exactly one request. No row when adopt won.
+insertForRecipient:
+INSERT INTO request (
+  origin, recipient_id, restaurant_address, language, osm_ref, business_name, business_city, business_website,
+  confirmed_at, created_at
+)
+SELECT :origin, r.id, r.address, r.language, r.osm_ref, r.business_name, r.business_city, r.business_website,
+  r.created_at, r.created_at
+FROM recipient r
+WHERE r.id = :recipientId
+  AND NOT EXISTS (SELECT 1 FROM request q WHERE q.recipient_id = r.id)
+  AND NOT EXISTS (SELECT 1 FROM request q WHERE q.restaurant_address = r.address)
+RETURNING id;
+
+-- Confirmed requests not yet linked to their recipient (unbounded: the partial index request_unlinked).
+selectUnlinked:
+SELECT id FROM request WHERE confirmed_at IS NOT NULL AND recipient_id IS NULL ORDER BY id;
+
+linkRecipient:
+UPDATE request SET recipient_id = (SELECT r.id FROM recipient r WHERE r.address = request.restaurant_address)
+WHERE id = :id AND recipient_id IS NULL AND confirmed_at IS NOT NULL;
+
+-- Linked requests confirmed since :since without a restaurant mail whose restaurant may still be mailed
+-- (the predicates of enqueueRestaurantMail, so a stopped restaurant is not retried on every run).
+selectUnenqueued:
+SELECT q.id FROM request q
+WHERE q.confirmed_at >= :since AND q.recipient_id IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.request_id = q.id AND o.kind = 'restaurant')
+  AND NOT EXISTS (SELECT 1 FROM submission s WHERE s.recipient_id = q.recipient_id)
+  AND NOT EXISTS (
+    SELECT 1 FROM outbox o
+    WHERE o.recipient_id = q.recipient_id AND o.kind = 'restaurant' AND o.failure_kind = 'pre_data_permanent'
+  )
+ORDER BY q.id;

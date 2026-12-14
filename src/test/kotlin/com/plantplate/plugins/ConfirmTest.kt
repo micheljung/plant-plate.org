@@ -54,10 +54,10 @@ class ConfirmTest {
     assertTrue("Thank you!" in body)
     assertTrue("info@restaurant.ch" !in body)
     assertTrue("href=\"/impressum\"" in body && "href=\"/privacy\"" in body)
-    val row = assertNotNull(t.repo.findByAddress("info@restaurant.ch"))
-    assertEquals("queued", row.status)
-    assertEquals(0, row.attempts)
-    assertEquals("en", row.language)
+    assertEquals("en", assertNotNull(t.repo.findByAddress("info@restaurant.ch")).language)
+    val mail = t.seed.mail("info@restaurant.ch")
+    assertEquals("queued", mail.status)
+    assertEquals(0, mail.attempts)
     assertTrue(t.mailer.attempts.isEmpty())
   }
 
@@ -78,7 +78,7 @@ class ConfirmTest {
   fun foundAddressesAreNormalisedAndDuplicateVariantsAreAlreadyContacted() = testApplication {
     install(t)
     assertTrue(QUEUED_TEXT in confirm(found(" Info@Restaurant.CH ")).bodyAsText())
-    val id = assertNotNull(t.repo.findByAddress("info@restaurant.ch")).id
+    val id = t.seed.mail("info@restaurant.ch").id
 
     suspend fun assertAlreadyContacted() {
       for (variant in listOf("info@restaurant.ch", "INFO@RESTAURANT.CH", " Info@Restaurant.CH ")) {
@@ -92,14 +92,14 @@ class ConfirmTest {
     }
 
     assertAlreadyContacted() // queued
-    t.repo.claim(id)
+    t.outbox.claim(id)
     assertAlreadyContacted() // sending
-    t.repo.markSent(id)
+    t.outbox.markSent(id)
     assertAlreadyContacted() // sent
     assertEquals("de", assertNotNull(t.repo.findByAddress("info@restaurant.ch")).language)
 
     assertTrue(QUEUED_TEXT in confirm(found("failed@restaurant.ch")).bodyAsText())
-    t.repo.markFailed(assertNotNull(t.repo.findByAddress("failed@restaurant.ch")).id, TerminalFailure.PostData)
+    t.seed.fail("failed@restaurant.ch", TerminalFailure.PostData)
     assertTrue(ALREADY_CONTACTED_TEXT in confirm(found(" Failed@Restaurant.ch")).bodyAsText())
     assertEquals(2, t.rowCount())
     assertTrue(t.mailer.attempts.isEmpty())

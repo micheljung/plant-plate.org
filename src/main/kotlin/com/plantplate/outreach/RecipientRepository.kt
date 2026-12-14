@@ -29,11 +29,11 @@ class Business(val osmRef: String, val name: String, val city: String?, val webs
 /**
  * The landing-page counts; [catalogue] and [noReaction] equal the row totals of their lists.
  *
- * The bar splits [sent] (`status='sent'`) into three disjoint parts: [replied] (approved submission,
- * named, not delisted), [noReaction] (mailed 30+ days ago, named, not delisted, no submission) and
- * [open], every other sent row (younger than 30 days, a pending or rejected submission, delisted, or
- * unnamed admin-queued and legacy rows of any age). [catalogue] can exceed [replied]: an approved
- * upload on a `failed post_data` row is listed but was never `sent`.
+ * The bar splits [sent] (restaurants with a sent restaurant mail) into three disjoint parts: [replied]
+ * (approved submission, named, not delisted), [noReaction] (first mail sent 30+ days ago, named, not
+ * delisted, no submission) and [open], every other mailed restaurant (younger than 30 days, a pending
+ * or rejected submission, delisted, or unnamed admin-queued and legacy rows of any age). [catalogue]
+ * can exceed [replied]: an approved upload after a `failed post_data` mail is listed but was never `sent`.
  */
 data class LandingCounts(val sent: Long, val catalogue: Long, val noReaction: Long, val replied: Long) {
   val open: Long get() = sent - replied - noReaction
@@ -44,26 +44,23 @@ data class Listing(val name: String, val city: String?, val website: String?, va
   override fun toString(): String = "Listing"
 }
 
-/** One row of the admin Listings section; [domain] is the recipient domain, never the full address. [toString] holds no field. */
-data class Listable(val id: Long, val name: String, val city: String?, val status: String, val domain: String) {
+/**
+ * One row of the admin Listings section; [status] is that of the latest restaurant mail (null: none
+ * yet), [domain] the recipient domain, never the full address. [toString] holds no field.
+ */
+data class Listable(val id: Long, val name: String, val city: String?, val status: String?, val domain: String) {
   override fun toString(): String = "Listable(id=$id)"
-}
-
-/** Terminal failure kinds set by the worker; `interrupted` is only set by [RecipientRepository.failInterrupted]. */
-enum class TerminalFailure(val dbValue: String) {
-  PreDataPermanent("pre_data_permanent"),
-  RetryExhausted("retry_exhausted"),
-  PostData("post_data"),
-  Internal("internal"),
 }
 
 /** SQLITE_BUSY, BUSY_SNAPSHOT or LOCKED persisted through every bounded retry. */
 class DatabaseBusyException(cause: Throwable) : RuntimeException("database is busy", cause)
 
 /**
- * Every method is a single autocommit statement (no transactions, no in-process lock):
+ * The restaurant identity (unique address, upload and pixel tokens, business, listing). Every method
+ * is a single autocommit statement, or a short chain of them (no transactions, no in-process lock):
  * correctness rests on the unique address, the single-statement queue cap and conditional updates.
- * No method takes submitter data; business data comes only from a visitor confirm ([submit]).
+ * Mails are outbox rows ([OutboxRepository]). No method takes submitter data; business data comes
+ * only from a visitor confirm ([submit]).
  */
 class RecipientRepository(
   private val db: Database,
@@ -71,34 +68,41 @@ class RecipientRepository(
   private val dailyQueueCap: Int,
 ) {
   private val queries = db.queries
+  private val requests = RequestRepository(db, clock)
 
   /** Test seam: called with the failed try number (1-based) before each BUSY retry. */
   internal var onBusyRetry: (Int) -> Unit = {}
 
   /**
    * [cap] bounds the rows created today; callers other than visitors pass a lower one. [business] is
-   * stored by the same insert; an existing row keeps its own (first confirm wins).
+   * stored by the same insert; an existing row keeps its own (first confirm wins). A new recipient
+   * gets its request (`visitor` with a business, `admin` without) and that request's restaurant mail,
+   * one statement each; a crash in between is finished by `Maintenance` (adopt, then
+   * [RequestRepository.reconcileConfirmed]), and so is the request adopt created first.
    */
-  suspend fun submit(address: String, language: String, cap: Int = dailyQueueCap, business: Business? = null): SubmitResult = io {
+  suspend fun submit(address: String, language: String, cap: Int = dailyQueueCap, business: Business? = null): SubmitResult {
     val now = clock.millis()
-    val inserted = queries.insertIfAllowed(
-      address = address,
-      language = language,
-      token = newUploadToken(),
-      pixelToken = newPixelToken(),
-      now = now,
-      osmRef = business?.osmRef,
-      businessName = business?.name,
-      businessCity = business?.city,
-      businessWebsite = business?.website,
-      dayStart = utcDayStart(now),
-      queueCap = cap.toLong(),
-    ).value
-    when {
-      inserted == 1L -> SubmitResult.Queued
-      queries.findByAddress(address).executeAsOneOrNull() != null -> SubmitResult.AlreadyContacted
-      else -> SubmitResult.QueueCapReached
+    val id = io {
+      queries.insertIfAllowed(
+        address = address,
+        language = language,
+        token = newUploadToken(),
+        pixelToken = newPixelToken(),
+        now = now,
+        osmRef = business?.osmRef,
+        businessName = business?.name,
+        businessCity = business?.city,
+        businessWebsite = business?.website,
+        dayStart = utcDayStart(now),
+        queueCap = cap.toLong(),
+      ).executeAsOneOrNull()
     }
+    if (id == null) {
+      return if (findByAddress(address) != null) SubmitResult.AlreadyContacted else SubmitResult.QueueCapReached
+    }
+    val requestId = requests.insertForRecipient(id, if (business == null) "admin" else "visitor") ?: return SubmitResult.Queued
+    requests.enqueueRestaurantMail(requestId)
+    return SubmitResult.Queued
   }
 
   suspend fun findByAddress(address: String): Recipient? = io { queries.findByAddress(address).executeAsOneOrNull() }
@@ -110,40 +114,6 @@ class RecipientRepository(
 
   suspend fun countCreatedSince(since: Long): Long = io { queries.countCreatedSince(since).executeAsOne() }
 
-  /** D5 daily send-cap count since [since] (epoch millis), by `updated_at`. */
-  suspend fun countSendCapSince(since: Long): Long = io { queries.countSendCapSince(since).executeAsOne() }
-
-  suspend fun selectDue(limit: Int): List<Recipient> =
-    io { queries.selectDue(now = clock.millis(), limit = limit.toLong()).executeAsList() }
-
-  /** `queued` -> `sending`; false if another claimer won or the row is no longer queued. */
-  suspend fun claim(id: Long): Boolean = io { queries.claim(now = clock.millis(), id = id).value == 1L }
-
-  /** `sending` -> `queued`, attempts unchanged (transport pause). */
-  suspend fun revertToQueued(id: Long): Boolean =
-    io { queries.revertToQueued(now = clock.millis(), id = id).value == 1L }
-
-  suspend fun markSent(id: Long): Boolean = io {
-    val now = clock.millis()
-    queries.markSent(now = now, id = id).value == 1L
-  }
-
-  /** `sending` -> `queued`, attempts + 1, due at [nextAttemptAt]. */
-  suspend fun markRetry(id: Long, nextAttemptAt: Long): Boolean =
-    io { queries.markRetry(nextAttemptAt = nextAttemptAt, now = clock.millis(), id = id).value == 1L }
-
-  /**
-   * `queued` or `sending` -> `failed`. An [TerminalFailure.Internal] failure happens before any
-   * connection, so it does not count as an attempt; every other kind does.
-   */
-  suspend fun markFailed(id: Long, kind: TerminalFailure): Boolean = io {
-    queries.markFailed(
-      kind = kind.dbValue,
-      attemptDelta = if (kind == TerminalFailure.Internal) 0L else 1L,
-      now = clock.millis(),
-      id = id,
-    ).value == 1L
-  }
 
   /**
    * Records the first load of the read-receipt pixel; false for an unknown token or a repeat load.
@@ -168,7 +138,7 @@ class RecipientRepository(
 
   suspend fun countCatalogue(): Long = io { queries.countCatalogue().executeAsOne() }
 
-  /** Page [page] (0-based, [PAGE_SIZE] rows) of businesses mailed at least [NO_REACTION_DAYS] ago without any submission. */
+  /** Page [page] (0-based, [PAGE_SIZE] rows) of businesses first mailed at least [NO_REACTION_DAYS] ago without any submission. */
   suspend fun noReaction(page: Int): List<Listing> = io {
     queries.listNoReaction(noReactionCutoff(), PAGE_SIZE.toLong(), page.toLong() * PAGE_SIZE).executeAsList()
       .map { Listing(it.business_name, it.business_city, it.business_website) }
@@ -188,9 +158,6 @@ class RecipientRepository(
 
   /** Removes a business from both public lists; false if unknown or already delisted. */
   suspend fun delist(id: Long): Boolean = io { queries.delist(now = clock.millis(), id = id).value == 1L }
-
-  /** Startup: every `sending` row becomes `failed/interrupted` and is never resent. */
-  suspend fun failInterrupted(): Long = io { queries.failInterrupted(now = clock.millis()).value }
 
   suspend fun isHealthy(): Boolean = withContext(Dispatchers.IO) {
     try {

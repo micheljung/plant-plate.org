@@ -9,10 +9,11 @@ import com.plantplate.discovery.OsmRef
 import com.plantplate.module
 import com.plantplate.db.Recipient
 import com.plantplate.outreach.Business
+import com.plantplate.outreach.OutboxRepository
 import com.plantplate.outreach.OutreachWorker
 import com.plantplate.outreach.RecipientRepository
+import com.plantplate.outreach.RequestRepository
 import com.plantplate.outreach.SubmissionRepository
-import com.plantplate.outreach.SubmitResult
 import io.ktor.client.request.forms.*
 import io.ktor.client.request.*
 import io.ktor.client.statement.*
@@ -36,6 +37,9 @@ class TestModule(vararg overrides: Pair<String, String>) : AutoCloseable {
   val mailer = FakeMailer()
   val db: Database = Database.open(path)
   val repo = RecipientRepository(db, clock, config.dailyQueueCap)
+  val outbox = OutboxRepository(db, clock, config.restaurantMinInterval, config.restaurantDailyCap)
+  val requests = RequestRepository(db, clock)
+  val seed = Seed(repo, outbox)
   val submissions = SubmissionRepository(db, clock)
   val placeSource = FakePlaceSource()
   val scraper = FakeScraper()
@@ -46,7 +50,7 @@ class TestModule(vararg overrides: Pair<String, String>) : AutoCloseable {
   val oidc = FakeOidcClient()
   val discoveryRepo = DiscoveryRepository(db, clock)
 
-  fun worker(): OutreachWorker = OutreachWorker(repo, mailer, config, clock, SimpleMeterRegistry())
+  fun worker(): OutreachWorker = OutreachWorker(outbox, mailer, config, clock, SimpleMeterRegistry())
 
   fun discoveryWorker(): DiscoveryWorker = DiscoveryWorker(discoveryRepo, placeSource, scraper, config)
 
@@ -74,13 +78,8 @@ class TestModule(vararg overrides: Pair<String, String>) : AutoCloseable {
    * Queues [address] with a business (null [name]: a nameless row, like legacy and admin-queued ones)
    * and marks it sent at the current [clock] time; returns the row.
    */
-  suspend fun sentBusiness(address: String, name: String?, city: String? = "Zürich", website: String? = "https://example.org/"): Recipient {
-    val business = name?.let { Business("node/${address.hashCode()}", it, city, website) }
-    check(repo.submit(address, "de", business = business) == SubmitResult.Queued)
-    val row = checkNotNull(repo.findByAddress(address))
-    check(repo.claim(row.id) && repo.markSent(row.id))
-    return checkNotNull(repo.findByAddress(address))
-  }
+  suspend fun sentBusiness(address: String, name: String?, city: String? = "Zürich", website: String? = "https://example.org/"): Recipient =
+    seed.sent(address, business = name?.let { Business("node/${address.hashCode()}", it, city, website) })
 
   override fun close() {
     db.close()

@@ -64,8 +64,7 @@ class SecurityHeadersTest {
     t.seedPick(address = "info@restaurant.ch")
     confirm(assertNotNull(lookupIdIn(lookup(osm = "N1").bodyAsText())))
     val row = assertNotNull(t.repo.findByAddress("info@restaurant.ch"))
-    t.repo.claim(row.id)
-    t.repo.markSent(row.id)
+    t.seed.send("info@restaurant.ch")
     suspend fun post(vararg headers: Pair<String, String>) = client.submitForm(
       "/upload/${row.upload_token}",
       parameters { append("offer_confirmed", "yes") },

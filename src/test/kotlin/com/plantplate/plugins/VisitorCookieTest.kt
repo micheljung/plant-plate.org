@@ -85,8 +85,7 @@ class VisitorCookieTest {
         responses += client.get("/o/${"0".repeat(32)}.gif")
         // Every upload outcome: form, neutral, invalid, forbidden, honeypot, submitted, resubmit.
         val upload = t.repo.findByAddress("zq7tag@hiltl.ch")!!
-        t.repo.claim(upload.id)
-        t.repo.markSent(upload.id)
+        t.seed.send("zq7tag@hiltl.ch")
         val token = upload.upload_token
         responses += client.get("/upload/$token")
         responses += client.get("/upload/${"A".repeat(22)}")
