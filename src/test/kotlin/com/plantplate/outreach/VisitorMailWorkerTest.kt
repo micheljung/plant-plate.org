@@ -220,6 +220,31 @@ class VisitorMailWorkerTest {
   }
 
   @Test
+  fun aWipedOrUnreadableAddressWithConsentNeverSaysTheGuestDidNotShareAndWithoutConsentItDoes() = runBlocking<Unit> {
+    module("VISITOR_MAIL_ENABLED" to "false")
+    val requests = requests()
+    val notShared = Regex("nicht freigegeben|did not share")
+    for ((language, restaurant) in listOf("de" to "info@de-wipe.ch", "en" to "info@en-wipe.ch")) {
+      val token = assertNotNull(requests.intake("v@mailbox.ch", restaurant, language = language, reply = true))
+      requests.confirmAndComplete(token)
+      execute("UPDATE request SET email_enc = NULL WHERE id = ${id(token)}")
+      val noConsent = assertNotNull(requests.intake("w@mailbox.ch", "info@$language-no.ch", language = language, reply = false))
+      requests.confirmAndComplete(noConsent)
+    }
+    worker().processDue()
+    for (language in listOf("de", "en")) {
+      val wiped = t.mailer.sent.single { it.to == "info@$language-wipe.ch" }
+      assertNull(wiped.replyTo)
+      for (part in listOf(wiped.textBody, wiped.htmlBody)) assertFalse(notShared.containsMatchIn(part), part)
+      val neutral = if (language == "de") "Eine Antwort auf diese Mail erreicht nur uns." else "A reply to this e-mail reaches only us."
+      assertTrue(neutral in wiped.textBody.replace("\n", " "), wiped.textBody)
+      val declined = t.mailer.sent.single { it.to == "info@$language-no.ch" }
+      assertNull(declined.replyTo)
+      for (part in listOf(declined.textBody, declined.htmlBody)) assertTrue(notShared.containsMatchIn(part), part)
+    }
+  }
+
+  @Test
   fun anUnreadableConfirmMailFailsAsInternal() = runBlocking<Unit> {
     val requests = requests()
     val good = assertNotNull(requests.intake("v@mailbox.ch", "info@a.ch"))

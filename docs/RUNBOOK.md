@@ -134,7 +134,7 @@ Before deploying, compare the old `UPLOAD_BASE_URL` with `$PUBLIC_BASE_URL/uploa
 `DIRECTORY_URL` with `$PUBLIC_BASE_URL/catalogue`, and count the `sent` rows with
 `./gradlew inspectDb --args=<db>`: mails already sent keep their old links (and the old photo
 wording) and are not reissued, so their links work only if the old values matched exactly.
-Rollback: the previous binary runs on the new database file (it skips migration and ignores the
+Rollback (pre-v4 upgrades only): the previous binary runs on the new database file (it skips migration and ignores the
 new columns and the `submission` table) but needs `UPLOAD_BASE_URL` and `DIRECTORY_URL` set again.
 
 ## Catalogue and non-responders

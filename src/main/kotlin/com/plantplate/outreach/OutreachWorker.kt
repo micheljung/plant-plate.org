@@ -254,7 +254,12 @@ class OutreachWorker(
     val replyTo = replyTo(row)
     val values = mapOf(
       Placeholder.REASON to RestaurantPhrases.reason(template.language, row.guestRequested, row.requestCount),
-      Placeholder.REPLY_NOTE to RestaurantPhrases.replyNote(template.language, toGuest = replyTo != null, row.guestRequested),
+      Placeholder.REPLY_NOTE to RestaurantPhrases.replyNote(
+        template.language,
+        toGuest = replyTo != null,
+        // "Did not share" only when no consent was given; consent without a readable address stays neutral.
+        guestRequested = row.guestRequested && !row.replyConsent,
+      ),
       Placeholder.DAILY_LIMIT to RestaurantPhrases.dailyLimit(template.language, config.restaurantDailyCap),
       Placeholder.WEBSITE_URL to (config.websiteUrl ?: "${config.publicBaseUrl}/tips/${template.language}"),
       // Both derived: the catalogue is the directory, and the upload page lives on this server.
