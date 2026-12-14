@@ -7,7 +7,7 @@ import com.plantplate.outreach.template.Inline.Text
 
 /**
  * Faithful English translation of [GermanTemplate]: same paragraphs, same part kinds, same links
- * and the same promises (nothing for sale, a single request, no follow-up).
+ * and the same promises (nothing for sale, one message per further request until a reply, none after it).
  */
 val EnglishTemplate = OutreachTemplate(
   language = "en",
@@ -26,8 +26,7 @@ val EnglishTemplate = OutreachTemplate(
       Bold("We are not selling anything."),
       Text(
         " There is no company, no product and no invoice behind this message – just a " +
-          "volunteer project. We are writing to you because a guest asked about plant-based dishes " +
-          "at your place through plant-plate.org – {{Anfragen}} so far. You will receive a message " +
+          "volunteer project. {{Anlass}} You will receive a message " +
           "like this for every further request{{Tageslimit}} until you have replied through your link " +
           "below; after that we will not write to you again. {{Antwort-Hinweis}}",
       ),

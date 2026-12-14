@@ -511,6 +511,15 @@ class AppConfigTest {
       listOf("VISITOR_DATA_KEY and VISITOR_HASH_KEY must differ"),
       problemsOf(validEnv + mapOf("VISITOR_DATA_KEY" to same, "VISITOR_HASH_KEY" to same)),
     )
+    // Two spellings of the same 32 bytes (padding omitted, unused trailing bits set) are the same key.
+    val zeros = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+    for (respelled in listOf(zeros.trimEnd('='), "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB=")) {
+      assertEquals(
+        listOf("VISITOR_DATA_KEY and VISITOR_HASH_KEY must differ"),
+        problemsOf(validEnv + mapOf("VISITOR_DATA_KEY" to zeros, "VISITOR_HASH_KEY" to respelled)),
+        "a respelled key",
+      )
+    }
     val e = assertFailsWith<ConfigException> { AppConfig.fromEnv(validEnv + mapOf("VISITOR_DATA_KEY" to short)) }
     assertFalse(short in e.message!!, "a key value is never echoed")
     assertFalse(same in AppConfig.fromEnv(validEnv + keys).toString(), "keys print as ***")

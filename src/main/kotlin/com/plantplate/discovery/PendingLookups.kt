@@ -9,10 +9,19 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * One found match waiting for its request: the address and the business it belongs to ([osmId] like
- * `node/1`, [city] possibly null, [website] already reduced by rule W, [storableUrl]). [toString]
- * holds no field, so an entry can never reach a log.
+ * `node/1`, [city] possibly null, [website] already reduced by rule W, [storableUrl]), plus [street]
+ * and [websiteHost], only to show the place again with the request form after an invalid post.
+ * [toString] holds no field, so an entry can never reach a log.
  */
-class PendingMatch(val address: String, val osmId: String, val name: String, val city: String?, val website: String?) {
+class PendingMatch(
+  val address: String,
+  val osmId: String,
+  val name: String,
+  val city: String?,
+  val website: String?,
+  val street: String? = null,
+  val websiteHost: String? = null,
+) {
   override fun toString(): String = "PendingMatch"
 }
 
@@ -56,6 +65,12 @@ class PendingLookups(
     if (id == null || !idFormat.matches(id)) return null
     val entry = entries.remove(id) ?: return null
     return entry.takeIf { clock.instant().isBefore(it.expiresAt) }
+  }
+
+  /** The live entry for [id] without spending it (an invalid request post shows the form again); null like [take]. */
+  fun peek(id: String?): PendingLookup? {
+    if (id == null || !idFormat.matches(id)) return null
+    return entries[id]?.takeIf { clock.instant().isBefore(it.expiresAt) }
   }
 
   private fun newId(): String {

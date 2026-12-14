@@ -284,9 +284,9 @@ request". `POST /confirm` is gone; a pick now leads to the request form and a pi
 queued at once. Both flags stay off unless set. Before deploying: back up, set both visitor keys
 (see above), keep `VISITOR_MAIL_ENABLED=false` and `SENDING_ENABLED=false` until the
 [legal gate](#legal-gate-before-sending_enabledtrue) is signed off, then turn on
-`VISITOR_MAIL_ENABLED` first (counts grow, no restaurant mail) and `SENDING_ENABLED` last. Rollback
-to the previous release is a binary swap on the same v4 file (the schema is unchanged); unconfirmed
-requests made meanwhile simply expire.
+`VISITOR_MAIL_ENABLED` first (counts grow, no restaurant mail) and `SENDING_ENABLED` last. For a
+rollback see [Schema v4 upgrade and rollback](#schema-v4-upgrade-and-rollback): never run a pre-v4
+binary on the v4 file.
 
 ## Admin and discovery
 
@@ -562,8 +562,6 @@ restaurants, whose `status` column is frozen.
   delivered-then-bounced address stays `sent` and its business appears on `/no-reaction` after 30
   days until an admin delists it.
 - Several alias mailboxes of one restaurant (`info@`, `kontakt@`) are not detected; each is its own restaurant with its own requests.
-- Restaurant mails of admin approvals use the same wording as visitor requests (a guest asked, at
-  least 1 request) although no visitor asked; review this in the legal gate.
 - Non-ASCII local parts are rejected; IDN domains are accepted.
 
 ## Legal

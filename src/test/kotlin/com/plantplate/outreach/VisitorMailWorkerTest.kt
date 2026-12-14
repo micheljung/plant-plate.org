@@ -4,6 +4,7 @@ import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import com.plantplate.mail.FailureKind
+import com.plantplate.outreach.template.RestaurantPhrases
 import com.plantplate.support.TestModule
 import com.plantplate.support.confirmAndComplete
 import com.plantplate.support.intake
@@ -63,6 +64,44 @@ class VisitorMailWorkerTest {
     assertFalse("info@a.ch" in mail.textBody || "info@a.ch" in mail.htmlBody)
     assertEquals("sent", t.outbox.mailsOfRequest(id(token)).single().status)
     assertEquals(1.0, counter("outreach.sent", "mail", "confirm"))
+  }
+
+  @Test
+  fun anAdminRequestNeverClaimsAGuestAndALaterVisitorRequestDoes() = runBlocking<Unit> {
+    val guest = Regex("""\b(ein|einen|der|den|dem|des) Gast\b|\b(a|the) guest\b""", RegexOption.IGNORE_CASE)
+    for ((language, ownInitiative, guestAsked) in listOf(
+      Triple("de", "Wir schreiben Ihnen aus eigener Initiative.", "weil ein Gast über plant-plate.org nach pflanzlichen Gerichten bei Ihnen gefragt hat – inzwischen 1 Anfrage."),
+      Triple("en", "We are writing to you on our own initiative.", "because a guest asked about plant-based dishes at your place through plant-plate.org – 1 request so far."),
+    )) {
+      val address = "info@$language-admin.ch"
+      t.seed.queued(address, language)
+      val requests = requests()
+      assertEquals(0, requests.countRequests(t.seed.recipient(address).id), "an admin request is no visitor request")
+      worker().processDue()
+      val admin = t.mailer.sent.last()
+      assertEquals(address, admin.to)
+      for (body in listOf(admin.textBody, admin.htmlBody)) {
+        val text = body.replace("\n", " ")
+        assertTrue(ownInitiative in text, text)
+        assertFalse(guest.containsMatchIn(text), "$language: $text")
+        assertFalse(Regex("""\b\d+ (Anfrage|Anfragen|request|requests)\b""").containsMatchIn(text), "$language: no count: $text")
+        assertFalse("Gast" in text.replace("Gastronomien", ""), "$language: $text")
+        assertFalse("guest who" in text || "guest did" in text, "$language: $text")
+      }
+      assertTrue(RestaurantPhrases.replyNote(language, toGuest = false, guestRequested = false) in admin.textBody.replace("\n", " "))
+
+      // A visitor confirms later: that request's restaurant mail says a guest asked.
+      val token = assertNotNull(requests.intake("v-$language@mailbox.ch", address, language = language))
+      worker().processDue()
+      requests.confirmAndComplete(token)
+      t.clock.advance(Duration.ofMinutes(1))
+      worker().processDue()
+      val visitorMail = t.mailer.sent.last()
+      assertEquals(address, visitorMail.to)
+      val text = visitorMail.textBody.replace("\n", " ")
+      assertTrue(guestAsked in text, text)
+      assertFalse(ownInitiative in text, text)
+    }
   }
 
   @Test

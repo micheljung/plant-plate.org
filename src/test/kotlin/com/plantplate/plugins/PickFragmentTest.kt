@@ -323,12 +323,25 @@ class PickFragmentTest {
     val t = module()
     install(t)
     val id = pickedId()
+    // The form comes back with the place, an inline message and the same, unspent lookup id: no re-pick.
+    fun assertFormAgain(body: String, message: String) {
+      assertTrue("<h1" in body && "Hiltl" in body && "Sihlstrasse 28, Zürich" in body, body)
+      assertTrue(Regex("""<p class="alert alert-danger" id="vg-request-error" role="alert">\s*${Regex.escape(message)}""").containsMatchIn(body), body)
+      assertTrue("""name="lookup" value="$id"""" in body, body)
+      assertTrue("""name="email"""" in body, body)
+      assertFalse("zq7tag" in body, "the address is never shown")
+    }
     for (language in listOf("fr", null)) {
       val body = assertFragment(request(id, language = language, headers = fragment), HttpStatusCode.BadRequest)
-      assertTrue("Language missing" in body, body)
+      assertFormAgain(body, "Please choose the language of the e-mail and send the request again.")
+      assertTrue(listOf("de", "en").all { Regex("""<button name="language" type="submit"[^>]* value="$it"""").containsMatchIn(body) }, "both language buttons: $body")
     }
-    val body = assertFragment(request(id, email = "not-an-address", headers = fragment), HttpStatusCode.BadRequest)
-    assertTrue("Check the e-mail address" in body && "not-an-address" !in body, body)
+    val body = assertFragment(request(id, email = "not-an-address", language = "en", headers = fragment), HttpStatusCode.BadRequest)
+    assertFormAgain(body, "We can't use this address.")
+    assertTrue("not-an-address" !in body, body)
+    assertTrue("""type="hidden" name="language" value="en"""" in body, "the valid language is kept: $body")
+    // Without the header the status page stays (no script: the browser's back button keeps the form).
+    assertTrue("Check the e-mail address" in request(id, email = "not-an-address").bodyAsText())
     assertEquals(0L, t.requestCount())
     assertTrue(CHECK_INBOX_TEXT in assertFragment(request(id, language = "en", headers = fragment)))
     assertEquals(1, t.placeSource.findByIdCalls.get())

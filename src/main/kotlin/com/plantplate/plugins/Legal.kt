@@ -70,13 +70,15 @@ private fun FlowContent.storedData(
       +ui.t(
         de = "Ihre E-Mail-Adresse, wenn Sie eine Anfrage stellen: verschlüsselt gespeichert und nur zum Versand gelesen. " +
           "Wir löschen sie, sobald keine Nachricht sie mehr braucht: nach der Bestätigungs-Mail; haben Sie die " +
-          "Antwortadresse erlaubt, nach der Nachricht an den Betrieb; haben Sie die Benachrichtigung gewünscht, nach " +
-          "dieser, spätestens nach $notifyRetentionDays Tagen. Eine unbestätigte Anfrage löschen wir samt Adresse nach " +
+          "Antwortadresse erlaubt, nach der Nachricht an den Betrieb (solange der Versand an Betriebe ruht, bleibt sie " +
+          "bis dahin gespeichert); haben Sie die Benachrichtigung gewünscht, nach dieser. In jedem Fall löschen wir sie " +
+          "spätestens $notifyRetentionDays Tage nach der Anfrage. Eine unbestätigte Anfrage löschen wir samt Adresse nach " +
           "$confirmHours Stunden.",
         en = "Your e-mail address when you make a request: stored encrypted and read only to send. We delete it as soon " +
           "as no message needs it any more: after the confirmation e-mail; if you allowed the reply-to address, after " +
-          "the message to the business; if you asked to be notified, after that notification, at the latest after " +
-          "$notifyRetentionDays days. An unconfirmed request is deleted with its address after $confirmHours hours.",
+          "the message to the business (while sending to businesses is paused, it is kept until then); if you asked to " +
+          "be notified, after that notification. In every case we delete it at the latest $notifyRetentionDays days " +
+          "after the request. An unconfirmed request is deleted with its address after $confirmHours hours.",
       )
     }
     li {
