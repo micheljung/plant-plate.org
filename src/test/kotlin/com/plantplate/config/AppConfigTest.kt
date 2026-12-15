@@ -122,6 +122,30 @@ class AppConfigTest {
   }
 
   @Test
+  fun tilesBaseUrlIsOptionalHttpsWithoutCredentialsQueryOrFragment() {
+    assertEquals(null, AppConfig.fromEnv(validEnv).tilesBaseUrl)
+    assertEquals(
+      "https://tiles.example.org/plant-plate",
+      AppConfig.fromEnv(validEnv + ("TILES_BASE_URL" to "https://tiles.example.org/plant-plate/")).tilesBaseUrl,
+    )
+    for (bad in listOf(
+      "http://tiles.example.org",
+      "https://user@tiles.example.org",
+      "https://user:secret@tiles.example.org/x",
+      "https://tiles.example.org/x?key=1",
+      "https://tiles.example.org/x#f",
+      "https://tiles.example.org:8443",
+      "not a url",
+    )) {
+      assertEquals(
+        listOf("TILES_BASE_URL must be an https:// URL on port 443 without user, password, query or fragment"),
+        problemsOf(validEnv + ("TILES_BASE_URL" to bad)),
+        bad,
+      )
+    }
+  }
+
+  @Test
   fun photonUrlFollowsTheOverpassRules() {
     for (bad in listOf(
       "http://photon.example.org/api",

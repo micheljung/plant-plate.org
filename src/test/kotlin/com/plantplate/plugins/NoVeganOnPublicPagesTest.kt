@@ -89,6 +89,21 @@ class NoVeganOnPublicPagesTest {
     }
   }
 
+  /** The landing page with the hero map: its strings (legend, panel, ask button) in both languages. */
+  @Test
+  fun heroMapDoesNotSayVegan() {
+    TestModule("TILES_BASE_URL" to "https://tiles.example.org/plant-plate").use { tiles ->
+      testApplication {
+        install(tiles)
+        for (lang in listOf("de", "en")) {
+          val body = client.get("/?lang=$lang").bodyAsText()
+          assertTrue("id=\"vg-map\"" in body, lang)
+          assertFalse(vegan.containsMatchIn(body), "map $lang says vegan")
+        }
+      }
+    }
+  }
+
   /** The intake switched off: the paused pick and the 503 pages of the request and the confirm link. */
   @Test
   fun noPausedPageSaysVegan() {

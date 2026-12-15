@@ -2,6 +2,7 @@ package com.plantplate.plugins
 
 import com.plantplate.discovery.Country
 import com.plantplate.outreach.TerminalFailure
+import com.plantplate.support.MAP_SCRIPT_TAGS
 import com.plantplate.support.SUGGEST_SCRIPT_TAG
 import com.plantplate.support.TestModule
 import com.plantplate.support.install
@@ -92,6 +93,8 @@ class LandingPageTest {
     assertTrue("data-vg-msg-pick=\"Type the name and choose the place from the suggestion list.\"" in body, body)
     assertTrue("data-vg-msg-unavailable=\"Suggestions are unavailable right now. Please try again later.\"" in body, body)
     assertTrue("data-vg-msg-pick=\"Tippe den Namen und wähle den Betrieb aus der Vorschlagsliste.\"" in german, german)
+    assertTrue("data-vg-msg-busy=\"One moment, the previous pick is still loading.\"" in body, body)
+    assertTrue("data-vg-msg-busy=\"Bitte einen Moment warten, die Auswahl wird noch geladen.\"" in german, german)
     assertFalse("JavaScript" in body || "JavaScript" in german, "only the no-script page says it")
   }
 
@@ -112,7 +115,7 @@ class LandingPageTest {
         Country.entries.forEach { add(prefix + it.iso.lowercase()) }
       }
     }
-    assertTrue("data-vg-suggest" in keys && "data-vg-country-ch" in keys && "data-vg-msg-results" in keys && "data-vg-msg-error" in keys, keys.toString())
+    assertTrue("data-vg-suggest" in keys && "data-vg-country-ch" in keys && "data-vg-msg-results" in keys && "data-vg-msg-error" in keys && "data-vg-msg-busy" in keys, keys.toString())
     val stageKeys = Regex("""stage\.getAttribute\("(data-vg-[a-z-]*[a-z])"\)""").findAll(js).map { it.groupValues[1] }.toSet()
     assertEquals(setOf("data-vg-pick-timeout-ms"), stageKeys)
     for (path in listOf("/?lang=en", "/?lang=de")) {
@@ -167,6 +170,65 @@ class LandingPageTest {
           assertTrue(SUGGEST_SCRIPT_TAG in body, body)
           assertTrue("id=\"vg-pick-stage\"" in body, env.toList().toString())
           tag(body, "input", "osm")
+          // Without TILES_BASE_URL the hero has no map: no container, no map script or stylesheet.
+          for (absent in listOf("vg-map", "maplibre", "pmtiles", "js/map.js", "data-vg-tiles")) assertFalse(absent in body, absent)
+        }
+      }
+    }
+  }
+
+  /**
+   * With `TILES_BASE_URL` the hero carries the map after the form and the pick stage: hidden until the
+   * script runs, a labelled region with the tile base, the counts and style URLs and every string
+   * `map.js` reads, in the UI language; the legend and the attribution as plain HTML; the map
+   * stylesheet and, after `suggest.js`, the three map scripts in order.
+   */
+  @Test
+  fun heroMapRendersOnlyWithTilesBaseUrlInBothLanguages() {
+    TestModule("TILES_BASE_URL" to "https://tiles.example.org/plant-plate").use { module ->
+      testApplication {
+        install(module)
+        val js = assertNotNull(javaClass.classLoader.getResourceAsStream("static/js/map.js")).use { String(it.readBytes(), Charsets.UTF_8) }
+        val keys = Regex("""\btext\("([a-z0-9-]+)"\)""").findAll(js).map { "data-vg-msg-" + it.groupValues[1] }.toSet() +
+          Regex("""root\.getAttribute\("(data-vg-[a-z-]*[a-z])"\)""").findAll(js).map { it.groupValues[1] }.toSet()
+        assertTrue(keys.containsAll(listOf("data-vg-tiles", "data-vg-counts", "data-vg-style", "data-vg-worker", "data-vg-msg-ask", "data-vg-msg-count-n")), keys.toString())
+        for ((path, strings) in listOf(
+          "/?lang=en" to listOf(
+            "aria-label=\"Map of places\"", "data-vg-msg-ask=\"Ask for plant-based dishes\"", "data-vg-msg-count-0=\"No requests yet – be the first.\"",
+            "data-vg-msg-count-1=\"1 person has asked.\"", "data-vg-msg-count-n=\"{n} people have asked.\"", "data-vg-catalogue=\"/catalogue?lang=en\"",
+          ),
+          "/?lang=de" to listOf(
+            "aria-label=\"Karte der Betriebe\"", "data-vg-msg-ask=\"Pflanzliche Gerichte anfragen\"", "data-vg-msg-count-0=\"Noch keine Anfrage – sei die erste Person.\"",
+            "data-vg-msg-count-1=\"1 Person hat schon gefragt.\"", "data-vg-msg-count-n=\"{n} Personen haben schon gefragt.\"", "data-vg-catalogue=\"/catalogue?lang=de\"",
+          ),
+        )) {
+          val body = client.get(path).bodyAsText()
+          val map = assertNotNull(Regex("<div\\b[^>]*id=\"vg-map\"[^>]*>").find(body), path).value
+          for (attribute in listOf(
+            "class=\"vg-map\"", "hidden", "role=\"region\"", "data-vg-tiles=\"https://tiles.example.org/plant-plate\"",
+            "data-vg-counts=\"/map/counts.json\"", "data-vg-style=\"${StaticAssets.url("map/style.json")}\"",
+            "data-vg-worker=\"${StaticAssets.url("vendor/maplibre-gl-csp-worker.js")}\"",
+          ) + strings) {
+            assertTrue(attribute in map, "$path: $attribute in $map")
+          }
+          for (key in keys) assertTrue(Regex("\\s${Regex.escape(key)}=\"[^\"]+\"").containsMatchIn(map), "$path: $key missing on $map")
+          for (text in Regex("\\sdata-vg-msg-[a-z0-9-]+=\"([^\"]*)\"").findAll(map).map { it.groupValues[1] }) {
+            for (forbidden in listOf("estaurant", "@", "null", "/tips/", "<", "vegan")) assertFalse(forbidden in text.lowercase(), "$path: $forbidden in $text")
+          }
+          // In the hero, after the form and the pick stage; the canvas, legend, status and hidden panel inside.
+          val hero = body.substringAfter("id=\"vg-hero\"").substringBefore("id=\"how\"")
+          assertTrue(hero.indexOf("id=\"vg-map\"") > hero.indexOf("id=\"vg-pick-stage\""), path)
+          val inside = body.substringAfter(map).substringBefore("</section>")
+          for (part in listOf("id=\"vg-map-canvas\"", "class=\"vg-map-legend\"", "id=\"vg-map-status\"")) assertTrue(part in inside, "$path: $part")
+          assertTrue(Regex("<div\\b[^>]*id=\"vg-map-panel\"[^>]*hidden[^>]*></div>").containsMatchIn(inside), "$path: empty hidden panel")
+          assertTrue(Regex("<a href=\"https://www.openstreetmap.org/copyright\" rel=\"noopener noreferrer\">[^<]+</a> \\(ODbL\\) · <a href=\"https://protomaps.com\" rel=\"noopener noreferrer\">Protomaps</a>").containsMatchIn(inside), "$path: attribution")
+          // The scripts: suggest.js, then MapLibre, PMTiles and map.js, nothing else; the map stylesheet once.
+          assertEquals(4, Regex("<script\\b").findAll(body).count(), path)
+          val positions = (listOf(SUGGEST_SCRIPT_TAG) + MAP_SCRIPT_TAGS).map { tag -> body.indexOf(tag).also { assertTrue(it >= 0, "$path: $tag") } }
+          assertEquals(positions.sorted(), positions, "$path: script order")
+          assertEquals(1, Regex("<link href=\"${Regex.escape(StaticAssets.url("vendor/maplibre-gl.css"))}\" rel=\"stylesheet\">").findAll(body).count(), path)
+          val styles = Regex("<[^>]*\\sstyle=").findAll(body).map { it.value }.toList()
+          assertEquals(1, styles.size, "$path: $styles")
         }
       }
     }

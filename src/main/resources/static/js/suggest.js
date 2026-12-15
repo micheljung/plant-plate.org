@@ -6,7 +6,8 @@
    A pick is posted at once (X-VG-Fragment: 1) and shown in place in #vg-pick-stage: a progress
    bar, then the server's fragment, adopted through DOMParser only when the same-origin response
    carries X-VG-Fragment: 1 and is text/html. Without the stage (an older page) a pick only fills
-   the form, and the visitor presses Search. */
+   the form, and the visitor presses Search. The hero map (map.js) hands a pin's pick over as the
+   event vg:pick on the form. */
 (function () {
   "use strict";
 
@@ -409,6 +410,30 @@
       restore();
     });
   }
+
+  /* A pick handed over by the hero map (map.js, detail {name, ref}): the same flow as a picked
+     suggestion, then the stage (or, without it, the filled form) is scrolled into view. */
+  form.addEventListener("vg:pick", function (event) {
+    var detail = event.detail;
+    if (!detail || typeof detail.name !== "string" || detail.name === "" ||
+      typeof detail.ref !== "string" || !REF.test(detail.ref)) return;
+    cancelPending();
+    if (busy) {
+      announce(text("busy"));
+      return;
+    }
+    close();
+    name.value = detail.name;
+    osm.value = detail.ref;
+    var smooth = !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    if (!inPlace) {
+      announce(text("picked"));
+      form.scrollIntoView({ block: "start", behavior: smooth ? "smooth" : "auto" });
+      return;
+    }
+    runPick();
+    stage.scrollIntoView({ block: "start", behavior: smooth ? "smooth" : "auto" });
+  });
 
   window.addEventListener("pageshow", function (event) {
     if (event.persisted) {

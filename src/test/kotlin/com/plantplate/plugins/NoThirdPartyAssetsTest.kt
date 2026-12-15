@@ -4,6 +4,7 @@ import com.plantplate.discovery.Country
 import com.plantplate.discovery.OsmPlace
 import com.plantplate.discovery.OsmRef
 import com.plantplate.support.CookieJar
+import com.plantplate.support.MAP_SCRIPT_TAGS
 import com.plantplate.support.SUGGEST_SCRIPT_TAG
 import com.plantplate.support.TestModule
 import com.plantplate.support.confirmRequest
@@ -59,12 +60,18 @@ class NoThirdPartyAssetsTest {
    * With [allowSuggestScript] (the landing form only) the one pinned suggestion script tag must be
    * present exactly once; it is removed and the rest is checked by the same rules as every page.
    */
-  private fun assertSelfContained(path: String, page: String, admin: Boolean, allowSuggestScript: Boolean = false) {
-    val body = if (allowSuggestScript) {
+  private fun assertSelfContained(path: String, page: String, admin: Boolean, allowSuggestScript: Boolean = false, allowMapScripts: Boolean = false) {
+    var body = if (allowSuggestScript) {
       assertEquals(1, page.split(SUGGEST_SCRIPT_TAG).size - 1, "$path: the pinned suggestion script exactly once")
       page.replace(SUGGEST_SCRIPT_TAG, "")
     } else {
       page
+    }
+    if (allowMapScripts) {
+      for (tag in MAP_SCRIPT_TAGS) {
+        assertEquals(1, body.split(tag).size - 1, "$path: $tag exactly once")
+        body = body.replace(tag, "")
+      }
     }
     for (forbidden in listOf("<script", "<iframe", "<object", "<embed", "@import", "url(")) {
       assertFalse(forbidden in body.lowercase(), "$path contains $forbidden")
@@ -81,9 +88,44 @@ class NoThirdPartyAssetsTest {
         val (name, value) = attribute.destructured
         if (!isAbsolute(value)) continue
         val allowed = element == "a" && name == "href" &&
-          (value == "https://www.openstreetmap.org/copyright" || (admin && "rel=\"noopener noreferrer nofollow\"" in match.value) ||
+          (value == "https://www.openstreetmap.org/copyright" || value == "https://protomaps.com" || (admin && "rel=\"noopener noreferrer nofollow\"" in match.value) ||
             (!admin && ("rel=\"noopener noreferrer\"" in match.value || "rel=\"nofollow noopener noreferrer\"" in match.value)))
         assertTrue(allowed, "$path: ${match.value}")
+      }
+    }
+  }
+
+  /**
+   * With `TILES_BASE_URL`: `/` alone carries the map scripts (vendored, from `/static`) and names one
+   * other origin, the tile host, as data for the script (the browser fetches tiles from it; the CSP
+   * allows it on `/` only); the attribution links are plain navigation. Every other page is unchanged.
+   */
+  @Test
+  fun mapLoadsOnlyItsVendoredScriptsAndNamesOnlyTheTileOrigin() {
+    TestModule("TILES_BASE_URL" to "https://tiles.example.org/plant-plate").use { tiles ->
+      testApplication {
+        install(tiles)
+        for (path in listOf("/", "/?lang=de", "/?lang=en")) {
+          val body = client.get(path).bodyAsText()
+          assertSelfContained(path, body, admin = false, allowSuggestScript = true, allowMapScripts = true)
+          val absolute = Regex("""\s([a-z-]+)="((?:https?:)?//[^"]*)"""").findAll(body).map { it.groupValues[1] to it.groupValues[2] }.toList()
+          assertEquals(
+            listOf(
+              "data-vg-tiles" to "https://tiles.example.org/plant-plate",
+              "href" to "https://www.openstreetmap.org/copyright",
+              "href" to "https://protomaps.com",
+            ),
+            absolute,
+            path,
+          )
+        }
+        for (path in listOf("/impressum", "/privacy", "/tips/de", "/catalogue", "/no-reaction")) {
+          val body = client.get(path).bodyAsText()
+          assertSelfContained(path, body, admin = false)
+          // /privacy names the tile host as plain text (no link, no URL); no other page mentions it.
+          assertEquals(path == "/privacy", "tiles.example.org" in body, path)
+          assertFalse("https://tiles.example.org" in body, path)
+        }
       }
     }
   }

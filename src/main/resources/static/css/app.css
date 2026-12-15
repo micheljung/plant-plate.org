@@ -21,6 +21,12 @@
   --vg-bar-replied: #3FA866;
   --vg-bar-open: #E8A33D;
   --vg-bar-none: #8C939B;
+  --vg-map-bg: #E4EADF;
+  --vg-map-line: #D3D8CC;
+  --vg-pin-none: #FFFFFF;
+  --vg-pin-asked: #E8A33D;
+  --vg-pin-listed: #1E6B3E;
+  --vg-pin-stroke: #4A5A4F;
   --vg-radius: 20px;
   --vg-radius-lg: 24px;
   --vg-radius-xl: 28px;
@@ -395,6 +401,190 @@ body > footer a:hover {
 .vg-hero .vg-pick-stage {
   margin-top: 2.25rem;
   text-align: left;
+}
+
+/* The hero map (map.js, only with TILES_BASE_URL): the MapLibre canvas with the legend and the status
+   over it, the panel of a clicked pin beside it (below it on narrow screens), the attribution under it.
+   The pin colours are the --vg-pin-* tokens, read by the script. */
+.vg-map {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.25rem;
+  margin-top: 2.5rem;
+  text-align: left;
+}
+
+.vg-map-frame {
+  position: relative;
+  height: 560px;
+  overflow: hidden;
+  background: var(--vg-map-bg);
+  border: 1px solid var(--vg-map-line);
+  border-radius: var(--vg-radius-lg);
+}
+
+.vg-map-canvas {
+  position: absolute;
+  inset: 0;
+}
+
+.vg-map-hover .maplibregl-canvas {
+  cursor: pointer;
+}
+
+.vg-map-canvas .maplibregl-canvas:focus-visible {
+  outline: 3px solid var(--vg-green-dark);
+  outline-offset: -3px;
+}
+
+.vg-map-legend {
+  position: absolute;
+  left: 1rem;
+  bottom: 1rem;
+  display: grid;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0.75rem 0.9rem;
+  list-style: none;
+  font-size: 0.8125rem;
+  background: rgba(255, 255, 255, 0.94);
+  border-radius: 14px;
+  pointer-events: none;
+}
+
+.vg-map-legend li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.vg-map-dot {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  border: 1.5px solid var(--vg-pin-stroke);
+  border-radius: 50%;
+}
+
+.vg-map-dot-none {
+  background: var(--vg-pin-none);
+}
+
+.vg-map-dot-asked {
+  background: var(--vg-pin-asked);
+}
+
+.vg-map-dot-listed {
+  background: var(--vg-pin-listed);
+}
+
+.vg-map-status {
+  position: absolute;
+  top: 1rem;
+  left: 1rem;
+  right: 4.5rem;
+  margin: 0;
+  padding: 0.6rem 0.9rem;
+  font-size: 0.9375rem;
+  background: rgba(255, 255, 255, 0.94);
+  border-radius: 14px;
+}
+
+.vg-map-status:empty {
+  display: none;
+}
+
+.vg-map-off .vg-map-legend {
+  display: none;
+}
+
+.vg-map-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1.75rem;
+  background: #fff;
+  border: 1px solid var(--vg-line);
+  border-radius: var(--vg-radius-lg);
+}
+
+.vg-map-panel:focus,
+.vg-map-name:focus {
+  outline: 0;
+}
+
+.vg-map-panel p {
+  margin: 0;
+}
+
+.vg-map-close {
+  position: absolute;
+  top: 1rem;
+  right: 1rem;
+}
+
+.vg-map-name {
+  margin: 0;
+  padding-right: 2rem;
+  font-size: 1.75rem;
+  letter-spacing: -0.02em;
+}
+
+.vg-map-badge {
+  align-self: flex-start;
+  padding: 0.3rem 0.75rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--vg-mint-ink);
+  background: var(--vg-mint);
+  border-radius: 999px;
+}
+
+.vg-map-place,
+.vg-map-site {
+  color: var(--vg-muted-2);
+  font-size: 0.9375rem;
+}
+
+.vg-map-label {
+  margin-right: 0.5rem;
+  font-weight: 600;
+}
+
+.vg-map-label::after {
+  content: ":";
+}
+
+.vg-map-count {
+  padding: 1rem 1.1rem;
+  font-weight: 600;
+  background: var(--vg-bg);
+  border-radius: 16px;
+}
+
+.vg-map-attrib {
+  margin: -0.75rem 0 0;
+  font-size: 0.8125rem;
+  color: var(--vg-muted-2);
+  text-align: right;
+}
+
+@media (min-width: 992px) {
+  .vg-map:has(.vg-map-panel:not([hidden])) {
+    grid-template-columns: minmax(0, 1fr) 340px;
+  }
+
+  .vg-map-panel {
+    grid-column: 2;
+    grid-row: 1;
+  }
+}
+
+@media (max-width: 575.98px) {
+  .vg-map-frame {
+    height: 420px;
+  }
 }
 
 /* How it works: three white step cards with a numbered square each. */

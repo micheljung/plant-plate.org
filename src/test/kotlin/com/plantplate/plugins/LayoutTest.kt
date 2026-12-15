@@ -68,20 +68,21 @@ class LayoutTest {
     File(dir).apply { mkdirs() }.resolve("$id.html").writeText(body)
   }
 
-  private suspend fun check(id: String, response: HttpResponse, status: HttpStatusCode, nav: Nav) {
+  /** [extra] lists the further `/static` stylesheets the page links (the landing page with the hero map). */
+  private suspend fun check(id: String, response: HttpResponse, status: HttpStatusCode, nav: Nav, extra: List<String> = emptyList()) {
     assertEquals(status, response.status, id)
     val body = response.bodyAsText()
     dump(if (nav == Nav.Public) id else "admin-$id", body)
 
     val public = nav == Nav.Public
     val links = linkTag.findAll(body).map { it.value }.toList()
-    assertEquals(if (public) 3 else 2, links.size, "$id: $links")
+    assertEquals((if (public) 3 else 2) + extra.size, links.size, "$id: $links")
     val hrefs = links.map { link ->
       assertTrue("rel=\"stylesheet\"" in link, "$id: $link")
       assertFalse("href=\"//" in link || "href=\"http" in link.lowercase(), "$id: $link")
       assertNotNull(ownStylesheet.find(link), "$id: $link").groupValues[1]
     }
-    val stylesheets = listOf("css/bootstrap.min.css", "css/app.css") + if (public) listOf("css/fonts.css") else emptyList()
+    val stylesheets = listOf("css/bootstrap.min.css", "css/app.css") + (if (public) listOf("css/fonts.css") else emptyList()) + extra
     assertEquals(stylesheets.map { StaticAssets.url(it) }.toSet(), hrefs.toSet(), id)
 
     assertTrue("class=\"navbar" in body, id)
@@ -181,6 +182,28 @@ class LayoutTest {
       check("tips-en", client.get("/tips/en"), HttpStatusCode.OK, Nav.Public)
       check("impressum", client.get("/impressum"), HttpStatusCode.OK, Nav.Public)
       check("privacy", client.get("/privacy"), HttpStatusCode.OK, Nav.Public)
+    }
+  }
+
+  /**
+   * With `TILES_BASE_URL` the landing page alone adds the map stylesheet (before `app.css`, so the app's
+   * rules win); every other public page keeps the three stylesheets.
+   */
+  @Test
+  fun mapStylesheetOnlyOnTheLandingPageWithTiles() {
+    val t = module("TILES_BASE_URL" to "https://tiles.example.org/plant-plate")
+    testApplication {
+      install(t)
+      val map = listOf("vendor/maplibre-gl.css")
+      for (path in listOf("/", "/?lang=de", "/?lang=en")) {
+        val response = client.get(path)
+        check("landing-map${path.substringAfter("=", "").let { if (it.isEmpty()) "" else "-$it" }}", response, HttpStatusCode.OK, Nav.Public, extra = map)
+        val body = response.bodyAsText()
+        assertTrue(body.indexOf(StaticAssets.url("vendor/maplibre-gl.css")) < body.indexOf(StaticAssets.url("css/app.css")), path)
+      }
+      for ((id, path) in listOf("catalogue-map" to "/catalogue", "no-reaction-map" to "/no-reaction", "impressum-map" to "/impressum", "privacy-map" to "/privacy", "tips-en-map" to "/tips/en")) {
+        check(id, client.get(path), HttpStatusCode.OK, Nav.Public)
+      }
     }
   }
 

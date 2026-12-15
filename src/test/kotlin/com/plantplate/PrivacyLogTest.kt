@@ -535,6 +535,32 @@ class PrivacyLogTest {
   }
 
   /**
+   * With the map enabled, the confirmed business's OSM ref is published in `/map/counts.json` (the body
+   * may carry it) and appears in no log event and no metric.
+   */
+  @Test
+  fun noOsmRefOfAConfirmedBusinessInLogsOrMetricsWithTheMapEnabled() {
+    val ref = "node/990077"
+    TestModule(
+      "RATE_LIMIT_PER_HOUR" to "100", "LOOKUP_RATE_LIMIT_PER_HOUR" to "100", "LOOKUP_NET_RATE_LIMIT_PER_HOUR" to "100",
+      "TILES_BASE_URL" to "https://tiles.example.org",
+    ).use { m ->
+      m.placeSource.byId[OsmRef.parse("N990077")!!] = OsmPlace(ref, "Zq9Karte", null, "info@zq9karte.ch", place = "Bern")
+      val metrics = StringBuilder()
+      testApplication {
+        install(m)
+        val id = assertNotNull(lookupIdIn(lookup(osm = "N990077").bodyAsText()))
+        assertEquals(HttpStatusCode.OK, requestAndConfirm(m, id).status)
+        val body = client.get("/map/counts.json").bodyAsText()
+        assertTrue(ref in body && "\"n\":1" in body, body)
+        metrics.append(client.get("/metrics-micrometer").bodyAsText())
+      }
+      for (secret in listOf(ref, "990077", "N990077")) assertTrue(secret !in metrics, "metrics leak the ref")
+      assertNoneLogged(listOf(ref, "990077", "N990077"))
+    }
+  }
+
+  /**
    * A restaurant mail whose visitor consented to Reply-To: the address is the Reply-To header and in
    * no body or subject; nothing about it is logged.
    */

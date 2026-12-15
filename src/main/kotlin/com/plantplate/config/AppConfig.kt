@@ -116,6 +116,8 @@ data class AppConfig(
   val lookupLockWait: Duration,
   /** `PHOTON_URL`: the Photon instance the name suggestions query (server-side only). */
   val photonUrl: String,
+  /** `TILES_BASE_URL`: https base of the map tile host the browser loads from (path allowed, no trailing slash); null disables the hero map. */
+  val tilesBaseUrl: String?,
   /** `SUGGEST_RATE_LIMIT_PER_HOUR`: suggestion requests per client IP per hour. */
   val suggestRateLimitPerHour: Int,
   /** `SUGGEST_NET_RATE_LIMIT_PER_HOUR`: suggestion requests per IPv4 /24 or IPv6 /48 per hour. */
@@ -204,6 +206,18 @@ data class AppConfig(
           problems += "$name must be a public https:// URL on port 443 or 80 " +
             "(no localhost, private or numeric-only address, no user or password); a private $service instance is not supported"
         }
+        return raw.trimEnd('/')
+      }
+
+      // Browser-side (the landing page's connect-src), so only the URL shape is checked: https on port 443,
+      // no credentials, no query or fragment. A path is allowed.
+      fun tilesUrl(name: String): String? {
+        val raw = value(name) ?: return null
+        val url = raw.toHttpUrlOrNull()
+        val ok = url != null && url.scheme == "https" && url.port == 443 &&
+          url.username.isEmpty() && url.password.isEmpty() &&
+          url.query == null && url.fragment == null
+        if (!ok) problems += "$name must be an https:// URL on port 443 without user, password, query or fragment"
         return raw.trimEnd('/')
       }
 
@@ -339,6 +353,7 @@ data class AppConfig(
         lookupTimeout = lookupTimeout,
         lookupLockWait = lookupLockWait,
         photonUrl = publicEndpoint("PHOTON_URL", "Photon", value("PHOTON_URL") ?: "https://photon.komoot.io/api/"),
+        tilesBaseUrl = tilesUrl("TILES_BASE_URL"),
         suggestRateLimitPerHour = int("SUGGEST_RATE_LIMIT_PER_HOUR", 120),
         suggestNetRateLimitPerHour = int("SUGGEST_NET_RATE_LIMIT_PER_HOUR", 360),
         suggestGlobalPerHour = nonNegativeInt("SUGGEST_GLOBAL_PER_HOUR", 1800),

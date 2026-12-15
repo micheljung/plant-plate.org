@@ -32,13 +32,13 @@ class VisitorCookieTest {
   )
 
   private fun assertNoCookies(vararg env: Pair<String, String>) {
-    TestModule("RATE_LIMIT_PER_HOUR" to "100", "LOOKUP_RATE_LIMIT_PER_HOUR" to "100", "LOOKUP_NET_RATE_LIMIT_PER_HOUR" to "100", "READ_RECEIPT_ENABLED" to "true", *env).use { t ->
+    TestModule("RATE_LIMIT_PER_HOUR" to "100", "LOOKUP_RATE_LIMIT_PER_HOUR" to "100", "LOOKUP_NET_RATE_LIMIT_PER_HOUR" to "100", "READ_RECEIPT_ENABLED" to "true", "TILES_BASE_URL" to "https://tiles.example.org", *env).use { t ->
       t.placeSource.byId[OsmRef.parse("N1")!!] = OsmPlace("node/1", "Hiltl", null, "zq7tag@hiltl.ch", place = "Zürich")
       testApplication {
         install(t)
         val client = createClient { followRedirects = false }
         val responses = mutableListOf<HttpResponse>()
-        for (path in listOf("/", "/tips", "/tips/de", "/tips/en", "/impressum", "/privacy", "/health", "/metrics-micrometer", "/nope")) {
+        for (path in listOf("/", "/tips", "/tips/de", "/tips/en", "/impressum", "/privacy", "/health", "/metrics-micrometer", "/map/counts.json", "/nope")) {
           responses += client.get(path)
         }
         // Choosing a language, by query or header, sets no cookie either.

@@ -35,6 +35,7 @@ import com.plantplate.plugins.configureAdminReview
 import com.plantplate.plugins.configureHealth
 import com.plantplate.plugins.configureLegal
 import com.plantplate.plugins.configureListings
+import com.plantplate.plugins.configureMapCounts
 import com.plantplate.plugins.configureLookup
 import com.plantplate.plugins.configureMonitoring
 import com.plantplate.plugins.configureRateLimiting
@@ -154,8 +155,8 @@ fun Application.module(
   val interruptedJobs = runBlocking { discoveryRepo.failRunningJobs() }
   if (interruptedJobs > 0) log.warn("marked {} interrupted search job(s) as failed", interruptedJobs)
   configureRateLimiting(config)
-  configureRouting()
-  configureTemplating(repo, config.lookupTimeout)
+  configureRouting(config.tilesBaseUrl)
+  configureTemplating(repo, config.lookupTimeout, config.tilesBaseUrl)
   // The public name lookup, in every configuration; it shares placeSource (and its Overpass lock) with admin discovery.
   val pendingLookups = PendingLookups(clock)
   Gauge.builder("lookup.pending", pendingLookups) { it.size.toDouble() }.register(registry)
@@ -165,6 +166,7 @@ fun Application.module(
   val submissions = SubmissionRepository(database, clock)
   configureUpload(config, submissions, outbox, registry)
   configureListings(repo)
+  configureMapCounts(config, repo, clock)
   configureSuggest(config, suggestionSource, clock, registry)
   configureHealth(repo)
   configureLegal(
@@ -172,6 +174,7 @@ fun Application.module(
     adminEnabled = config.admin != null,
     confirmHours = config.confirmTtl.toHours(),
     notifyRetentionDays = config.notifyRetention.toDays(),
+    tilesBaseUrl = config.tilesBaseUrl,
   )
   configureTips()
   configureReadReceipt(config, repo)

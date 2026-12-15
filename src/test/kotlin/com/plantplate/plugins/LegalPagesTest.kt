@@ -86,6 +86,37 @@ class LegalPagesTest {
   }
 
   @Test
+  fun privacyPageNamesTheTileHostOnlyWithTilesBaseUrl() {
+    val withTiles = TestModule("TILES_BASE_URL" to "https://tiles.zq9.example/plant-plate")
+    try {
+      for ((module, enabled) in listOf(t to false, withTiles to true)) {
+        testApplication {
+          install(module)
+          val en = client.get("/privacy").bodyAsText()
+          assertEquals(enabled, "directly from tiles.zq9.example. That server sees your IP address" in en, "en, tiles=$enabled")
+          assertEquals(enabled, "/map/counts.json" in en && "No cookies are set." in en && "refreshed hourly" in en, "en counts, tiles=$enabled")
+          val de = client.get("/privacy?lang=de").bodyAsText()
+          assertEquals(enabled, "direkt von tiles.zq9.example. Dieser Server sieht dabei Ihre IP-Adresse" in de, "de, tiles=$enabled")
+          assertEquals(enabled, "/map/counts.json" in de && "stündlich aktualisiert" in de, "de counts, tiles=$enabled")
+          assertEquals(false, "vegan" in en.lowercase() || "vegan" in de.lowercase())
+        }
+      }
+    } finally {
+      withTiles.close()
+    }
+  }
+
+  @Test
+  fun privacyPageNamesAnUnderscoreTileHost() {
+    TestModule("TILES_BASE_URL" to "https://tiles_a.example.org").use { module ->
+      testApplication {
+        install(module)
+        assertTrue("directly from tiles_a.example.org. That server sees your IP address" in client.get("/privacy").bodyAsText())
+      }
+    }
+  }
+
+  @Test
   fun privacyPageAlwaysDescribesTheNameLookup() {
     val admin = arrayOf(
       "OIDC_ISSUER" to "https://id.plant-plate.test",

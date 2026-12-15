@@ -6,6 +6,7 @@ import io.ktor.server.application.*
 import io.ktor.server.html.*
 import io.ktor.server.routing.*
 import kotlinx.html.*
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
  * Impressum and privacy routes. The legal text is supplied by the site owner; until then a marked
@@ -20,7 +21,9 @@ fun Application.configureLegal(
   adminEnabled: Boolean = false,
   confirmHours: Long = 24,
   notifyRetentionDays: Long = 365,
+  tilesBaseUrl: String? = null,
 ) {
+  val tileHost = tilesBaseUrl?.let { requireNotNull(it.toHttpUrlOrNull()) { "TILES_BASE_URL has no parsable host" }.host }
   routing {
     get("/impressum") {
       val ui = call.uiLang()
@@ -28,7 +31,7 @@ fun Application.configureLegal(
     }
     get("/privacy") {
       val ui = call.uiLang()
-      call.respondHtml { legalPage(ui, ui.t(de = "Datenschutz", en = "Privacy")) { storedData(ui, readReceiptEnabled, adminEnabled, confirmHours, notifyRetentionDays) } }
+      call.respondHtml { legalPage(ui, ui.t(de = "Datenschutz", en = "Privacy")) { storedData(ui, readReceiptEnabled, adminEnabled, confirmHours, notifyRetentionDays, tileHost) } }
     }
   }
 }
@@ -50,6 +53,7 @@ private fun FlowContent.storedData(
   adminEnabled: Boolean,
   confirmHours: Long,
   notifyRetentionDays: Long,
+  tileHost: String?,
 ) {
   h2 { +ui.t(de = "Gespeicherte Daten", en = "Stored data") }
   ul {
@@ -154,6 +158,20 @@ private fun FlowContent.storedData(
           "match in memory for at most 15 minutes; the pick itself stores nothing. Only your request is stored, as " +
           "described above.",
       )
+    }
+    if (tileHost != null) {
+      li {
+        +ui.t(
+          de = "Die Karte auf der Startseite lädt ihre Kartendaten direkt von $tileHost. Dieser Server sieht dabei Ihre " +
+            "IP-Adresse und die üblichen Anfragedaten, sobald die Startseite geladen wird. Es werden keine Cookies gesetzt. " +
+            "Unser Server veröffentlicht unter /map/counts.json die OpenStreetMap-Kennungen der Betriebe, zu denen Anfragen " +
+            "gestellt wurden, mit der Zahl der Anfragen (stündlich aktualisiert).",
+          en = "The map on the start page loads its map data directly from $tileHost. That server sees your IP address and " +
+            "the usual request data when the start page loads. No cookies are set. Our server publishes at " +
+            "/map/counts.json the OpenStreetMap ids of businesses that visitors asked about, with their number of " +
+            "requests (refreshed hourly).",
+        )
+      }
     }
     li { +ui.t(de = "Der Versandstatus jeder Nachricht.", en = "The send status of each message.") }
     if (readReceiptEnabled) {

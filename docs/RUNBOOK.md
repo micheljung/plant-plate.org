@@ -38,6 +38,7 @@ be >= 1 (except `LOOKUP_GLOBAL_PER_HOUR` and `SUGGEST_GLOBAL_PER_HOUR`, which ma
 | `LOOKUP_LOCK_WAIT_SECONDS` | `2` | no | Longest a lookup waits behind an admin job's Overpass query before answering "try later". Must be less than `LOOKUP_TIMEOUT_SECONDS`. |
 | `OVERPASS_API_KEY` | none | no | API key sent as the `X-API-Key` header to `OVERPASS_URL` only (never logged, printed as `***`). Required by overpass.ch; leave unset for an endpoint without keys such as `https://overpass-api.de/api/interpreter`. No spaces or control characters. |
 | `PHOTON_URL` | `https://photon.komoot.io/api/` | no | Photon endpoint for the name suggestions (called by the server only). Same rules as `OVERPASS_URL`: a public `https://` endpoint on port 443 (or 80). |
+| `TILES_BASE_URL` | unset | no | `https://` base of the map tile host (port 443, no user, password, query or fragment; a path is allowed, e.g. `https://tiles.example.org/plant-plate`). Enables the hero map, the `/map/counts.json` route and adds the tile host's origin to `connect-src` of the landing page `/` only. The browser loads tiles from that host directly, so the tile host sees visitor IPs. |
 | `SUGGEST_RATE_LIMIT_PER_HOUR` | `120` | no | Suggestion requests (`POST /suggest`) per client IP per hour. |
 | `SUGGEST_NET_RATE_LIMIT_PER_HOUR` | `360` | no | Suggestion requests per IPv4 /24 or IPv6 /48 per hour. |
 | `SUGGEST_GLOBAL_PER_HOUR` | `1800` | no | Photon requests per hour, process-wide. Integer >= 0; `0` blocks suggestions, and with them the only search (see Suggestions). Suggestions are also blocked while `LOOKUP_GLOBAL_PER_HOUR=0`. |
@@ -585,3 +586,98 @@ configuration, the first-open time (`READ_RECEIPT_ENABLED`) and discovered candi
 and `v*` tags then publish `ghcr.io/micheljung/plant-plate.org` with these tags: `latest` (from
 `main`), `sha-<commit>`, and the version for a `vX.Y.Z` tag. After the first push, set the package
 visibility under the repository's Packages settings if the image should be pullable without login.
+
+## Map counts
+
+With `TILES_BASE_URL` set, `GET /map/counts.json` publishes `{"<osm_ref>": {"n": <public request count>, "listed": <in the catalogue>}}` for named, not delisted businesses with `n > 0` or a catalogue entry; no dates, submission state or other field. The key is the stored OSM ref in the form `node/123`, `way/45` or `relation/6` (lower-case type, slash, decimal id; anything else is left out). The dataset script for the points layer must emit the same form in its `osm_ref` property. The hero map (`static/js/map.js`) reads `<TILES_BASE_URL>/basemap.pmtiles` (Protomaps basemap schema) and `<TILES_BASE_URL>/places.pmtiles` (source layer `places`, properties `osm_ref`, `name`, `street` (street and house number, may be empty), `city`, `website`; never an e-mail address); the tile host must answer range requests with CORS for this site's origin. Its view (CH and DE), pan bounds and zoom range are constants at the top of `map.js`. The body is an in-memory snapshot rebuilt at most once an hour (a new request, delist or approval shows up within the hour); the response is `Cache-Control: public, max-age=3600` and sets no cookie. The route counts per recipient (restaurants sharing an e-mail address chain show the first branch's ref), while the pick result counts per restaurant address, so the two numbers can differ. Without `TILES_BASE_URL` the route answers 404.
+
+## Map datasets
+
+The hero map needs two PMTiles files under `TILES_BASE_URL`: `basemap.pmtiles` (Protomaps basemap
+schema) and `places.pmtiles` (layer `places`, properties `osm_ref`, `name`, `street`, `city`,
+`website`; contract under [Map counts](#map-counts)). Both are built offline with the scripts in
+`scripts/` (usage in each script's header) and uploaded to a bucket; the app never builds or serves them.
+Data: OpenStreetMap contributors (ODbL), basemap by Protomaps.
+
+**Tools** (not part of the repository or the image): `osmium-tool` >= 1.16, `tippecanoe` >= 2.17 (PMTiles
+output), `curl`, a JDK 25 for `./gradlew`, and the `pmtiles` CLI (go-pmtiles; `pmtiles extract` with
+`--bbox` and `--maxzoom` is documented at https://docs.protomaps.com/pmtiles/cli). The `aws` CLI (or another
+S3 client) uploads.
+
+**Commands.**
+
+```bash
+# points layer: downloads the Geofabrik extracts (switzerland-latest and germany-latest) when absent
+MAXZOOM=12 scripts/build-places-pmtiles.sh build/places     # build/places/places.pmtiles
+# basemap: pick a recent daily build date from https://maps.protomaps.com/builds/
+MAXZOOM=12 scripts/build-basemap-pmtiles.sh 20260101 build/basemap.pmtiles
+```
+
+The points script runs `osmium tags-filter nwr/amenity=restaurant,cafe,fast_food` on both extracts,
+merges them, runs `osmium export --add-unique-id=type_id -f geojsonseq` and pipes the result through
+`./gradlew -q placesGeoJson` (`tools/PlacesGeoJson.kt`, tested by `PlacesGeoJsonTest`). That step keeps
+only amenity restaurant, cafe and fast_food with a name and copies only `osm_ref`, `name`, `street`,
+`city` and `website` (rule W: a trimmed http(s) URL of at most 500 characters, else empty); no e-mail,
+`contact:email`, phone or other tag ever reaches the tiles. A way or relation becomes one point, the centre
+of its bounding box (an approximation; it can lie outside a concave building). `tippecanoe -y` repeats
+the allowlist. `MAXZOOM` defaults to 12 in both scripts, must be an
+integer 0..16 (both check it) and becomes `-z`. The points are built with `--drop-densest-as-needed`:
+where a tile would exceed tippecanoe's size or feature limit the densest points are thinned at every zoom,
+the maximum included, so a dense city can lose pins even at `MAXZOOM`; no flag exempts the maximum zoom, so
+spot-check pin counts in the biggest cities after a build. Geofabrik extracts are downloaded to `<file>.part`
+and moved into place on success; one older than 7 days is downloaded again unless `KEEP_INPUTS=1`. A closed
+way can be exported twice by osmium (as a line and as an area); the points step keeps one point per OSM
+object (area id `a<k>`: way `k/2` for even k, relation `(k-1)/2` for odd k). A name containing `@` drops the
+place and a website with user or password is left empty. The basemap bbox
+`5.85,45.8,15.05,55.1` is the smallest box covering Switzerland and Germany.
+
+**Cadence.** Rebuild both monthly (Geofabrik extracts are daily; a monthly run is enough for a pin map)
+and replace the files in the bucket. Replacing a file while visitors read it can give a mismatch between
+header and body for a request in flight; upload under the same key last, and keep the old object
+cache-lifetime short (for example `Cache-Control: public, max-age=3600`).
+
+**Upload.**
+
+```bash
+aws s3 cp build/basemap.pmtiles s3://BUCKET/PREFIX/basemap.pmtiles --content-type application/octet-stream
+aws s3 cp build/places/places.pmtiles s3://BUCKET/PREFIX/places.pmtiles --content-type application/octet-stream
+```
+
+`TILES_BASE_URL` is `https://<tile host>/PREFIX` (https, port 443). Use a bucket in an EU or CH region
+(for example Exoscale `ch-gva-2` or an AWS EU region) and mention the host on `/privacy` (done by the app
+from `TILES_BASE_URL`).
+
+**CORS** on the bucket (replace the origin with `PUBLIC_BASE_URL`'s origin; no wildcard):
+
+```json
+[
+  {
+    "AllowedOrigins": ["https://plant-plate.org"],
+    "AllowedMethods": ["GET", "HEAD"],
+    "AllowedHeaders": ["Range", "If-Match"],
+    "ExposeHeaders": ["Content-Length", "Content-Range", "ETag"],
+    "MaxAgeSeconds": 3600
+  }
+]
+```
+
+**Range requests and CDNs.** The browser reads PMTiles with HTTP `Range` requests and sends `If-Match` with
+the file's ETag. A CDN in front must pass `Range` through (or cache by range), return `206 Partial
+Content` with `Content-Range`, keep the ETag stable and not compress the body. Test with
+`curl -H 'Range: bytes=0-16383' -i https://<tile host>/PREFIX/basemap.pmtiles` (expect `206`, a
+`Content-Range` header and the CORS headers when `Origin` is sent).
+
+### Measured sizes and zoom range
+
+Spike gate P2-0: the first-load bytes and the zoom range must be agreed with the owner before the first
+production build. Until then the default is `MAXZOOM=12`. Nothing below has been measured; the operator
+fills the table from the first real build.
+
+| File | MAXZOOM | File size | First-load bytes (landing page) | Status |
+|---|---|---|---|---|
+| `basemap.pmtiles` | 10 | | | NOT YET MEASURED |
+| `basemap.pmtiles` | 12 | | | NOT YET MEASURED |
+| `basemap.pmtiles` | 14 | | | NOT YET MEASURED |
+| `places.pmtiles` (points) | 10 | | | NOT YET MEASURED |
+| `places.pmtiles` (points) | 12 | | | NOT YET MEASURED |
+| `places.pmtiles` (points) | 14 | | | NOT YET MEASURED |
