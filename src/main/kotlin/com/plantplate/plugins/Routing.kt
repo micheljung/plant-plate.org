@@ -4,6 +4,7 @@ import io.ktor.server.application.*
 import io.ktor.server.http.content.*
 import io.ktor.server.request.*
 import io.ktor.server.routing.*
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
@@ -11,16 +12,26 @@ import java.util.concurrent.ConcurrentHashMap
  * Every public response: no framing, no `<base>`, forms only to this origin, no MIME sniffing.
  * `/admin` is skipped: its own, stricter headers (see `configureAdmin`) must not be doubled.
  */
-private val PUBLIC_HEADERS = mapOf(
-  "Content-Security-Policy" to "frame-ancestors 'none'; base-uri 'none'; form-action 'self'; script-src 'self'; connect-src 'self'; object-src 'none'",
-  "X-Content-Type-Options" to "nosniff",
-)
+private fun publicCsp(connectSrc: String) =
+  "frame-ancestors 'none'; base-uri 'none'; form-action 'self'; script-src 'self'; connect-src $connectSrc; object-src 'none'"
 
-private val SecurityHeaders = createApplicationPlugin("SecurityHeaders") {
+private val DEFAULT_CSP = publicCsp("'self'")
+
+private class SecurityHeadersConfig {
+  var tilesBaseUrl: String? = null
+}
+
+/** With a tile host configured, only the landing page `/` may connect to its origin (the hero map). */
+private val SecurityHeaders = createApplicationPlugin("SecurityHeaders", ::SecurityHeadersConfig) {
+  val mapCsp = pluginConfig.tilesBaseUrl?.let { base ->
+    val origin = base.toHttpUrl().newBuilder().encodedPath("/").build().toString().trimEnd('/')
+    publicCsp("'self' $origin")
+  }
   onCall { call ->
     val path = call.request.path()
     if (path != "/admin" && !path.startsWith("/admin/")) {
-      PUBLIC_HEADERS.forEach { (name, value) -> call.response.headers.append(name, value) }
+      call.response.headers.append("Content-Security-Policy", if (path == "/" && mapCsp != null) mapCsp else DEFAULT_CSP)
+      call.response.headers.append("X-Content-Type-Options", "nosniff")
     }
   }
 }
@@ -43,8 +54,8 @@ internal object StaticAssets {
   }
 }
 
-fun Application.configureRouting() {
-  install(SecurityHeaders)
+fun Application.configureRouting(tilesBaseUrl: String? = null) {
+  install(SecurityHeaders) { this.tilesBaseUrl = tilesBaseUrl }
 
   routing {
     staticResources("/static", "static")

@@ -134,6 +134,14 @@ class RecipientRepository(
   /** Removes a business from both public lists; false if unknown or already delisted. */
   suspend fun delist(id: Long): Boolean = io { queries.delist(now = clock.millis(), id = id).value == 1L }
 
+  /** One business of the hero map: its stored OSM ref, public request count and catalogue status. */
+  data class MapCount(val osmRef: String, val n: Long, val listed: Boolean)
+
+  /** Named, not delisted businesses with a request count above 0 or a catalogue entry. */
+  suspend fun mapCounts(): List<MapCount> = io {
+    queries.mapCounts { osmRef, n, listed -> MapCount(checkNotNull(osmRef), n, listed) }.executeAsList()
+  }.filter { it.n > 0 || it.listed }
+
   suspend fun isHealthy(): Boolean = withContext(Dispatchers.IO) {
     try {
       db.ensureOpen()

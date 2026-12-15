@@ -15,12 +15,12 @@ import kotlinx.html.*
 import java.net.URI
 import java.time.Duration
 
-fun Application.configureTemplating(repo: RecipientRepository, lookupTimeout: Duration) {
+fun Application.configureTemplating(repo: RecipientRepository, lookupTimeout: Duration, tilesBaseUrl: String? = null) {
   routing {
     get("/") {
       val ui = call.uiLang()
       val counts = repo.landingCounts()
-      call.respondHtml { landingPage(ui, counts, lookupTimeout) }
+      call.respondHtml { landingPage(ui, counts, lookupTimeout, tilesBaseUrl) }
     }
   }
 }
@@ -113,12 +113,17 @@ internal fun FlowContent.honeypot(ui: UiLang) {
  * and a bar that splits the sent count into replied, open and no reaction ([barPercents]); the bar is
  * decoration (`aria-hidden`), its legend carries the counts. The mail preview shows the UI language's
  * template; the other one is folded into a `<details>` block.
+ *
+ * With [tilesBaseUrl] (`TILES_BASE_URL`) the hero also carries the map ([heroMap]) and the page loads
+ * `vendor/maplibre-gl.css` and, after `suggest.js`, the vendored MapLibre and PMTiles scripts and
+ * `js/map.js`; without it the hero has no map and the page no further script or stylesheet.
  */
 internal fun HTML.landingPage(
   ui: UiLang,
   counts: LandingCounts,
   lookupTimeout: Duration,
-) = page("plant-plate.org", ui, wide = true) {
+  tilesBaseUrl: String? = null,
+) = page("plant-plate.org", ui, wide = true, stylesheets = if (tilesBaseUrl != null) MAP_STYLESHEETS else emptyList()) {
   section(classes = "vg-hero") {
     id = "vg-hero"
     div(classes = "container") {
@@ -135,6 +140,7 @@ internal fun HTML.landingPage(
       }
       lookupForm(ui)
       pickStage(ui, lookupTimeout)
+      if (tilesBaseUrl != null) heroMap(ui, tilesBaseUrl)
     }
   }
   section(classes = "vg-how") {
@@ -237,6 +243,91 @@ internal fun HTML.landingPage(
     }
   }
   script(src = StaticAssets.url("js/suggest.js")) { defer = true }
+  if (tilesBaseUrl != null) for (path in MAP_SCRIPTS) script(src = StaticAssets.url(path)) { defer = true }
+}
+
+/** The hero map's stylesheet and scripts (under `/static`), in load order; only on `/` and only with `TILES_BASE_URL`. */
+internal val MAP_STYLESHEETS = listOf("vendor/maplibre-gl.css")
+internal val MAP_SCRIPTS = listOf("vendor/maplibre-gl-csp.js", "vendor/pmtiles.js", "js/map.js")
+
+/**
+ * The hero map (`div#vg-map`, hidden until `map.js` runs, so without the script nothing of it shows):
+ * the MapLibre canvas, the legend of the three pin states, the panel `map.js` fills for a clicked pin and
+ * the attribution as plain links. Every string the script shows comes from a `data-vg-*` attribute in
+ * the UI language; the tile base, the counts URL, the style and the worker script too.
+ */
+private fun FlowContent.heroMap(ui: UiLang, tilesBaseUrl: String) {
+  div(classes = "vg-map") {
+    id = "vg-map"
+    hidden = true
+    role = "region"
+    attributes["aria-label"] = ui.t(de = "Karte der Betriebe", en = "Map of places")
+    attributes["data-vg-tiles"] = tilesBaseUrl
+    attributes["data-vg-counts"] = "/map/counts.json"
+    attributes["data-vg-style"] = StaticAssets.url("map/style.json")
+    attributes["data-vg-worker"] = StaticAssets.url("vendor/maplibre-gl-csp-worker.js")
+    attributes["data-vg-catalogue"] = ui.href("/catalogue")
+    attributes["data-vg-msg-count-0"] = requestCountText(ui, 0)
+    attributes["data-vg-msg-count-1"] = requestCountText(ui, 1)
+    attributes["data-vg-msg-count-n"] = requestCountMany(ui)
+    attributes["data-vg-msg-listed"] = ui.t(de = "Im Verzeichnis: pflanzliches Angebot bestätigt", en = "In the directory: plant-based offer confirmed")
+    attributes["data-vg-msg-directory"] = ui.t(de = "Zum Verzeichnis", en = "Browse the directory")
+    attributes["data-vg-msg-ask"] = ui.t(de = "Pflanzliche Gerichte anfragen", en = "Ask for plant-based dishes")
+    attributes["data-vg-msg-website"] = ui.t(de = "Website", en = "Website")
+    attributes["data-vg-msg-close"] = ui.t(de = "Schliessen", en = "Close")
+    attributes["data-vg-msg-loading"] = ui.t(de = "Die Karte wird geladen …", en = "Loading the map …")
+    attributes["data-vg-msg-unavailable"] = ui.t(de = "Die Karte ist gerade nicht verfügbar. Die Suche funktioniert weiterhin.", en = "The map is unavailable right now. The search still works.")
+    attributes["data-vg-msg-keys"] = ui.t(
+      de = "Mit den Pfeiltasten verschieben, mit Plus und Minus zoomen, mit Enter den Betrieb in der Kartenmitte öffnen.",
+      en = "Move with the arrow keys, zoom with plus and minus, press Enter to open the place in the centre of the map.",
+    )
+    attributes["data-vg-msg-title"] = ui.t(de = "Karte", en = "Map")
+    attributes["data-vg-msg-zoom-in"] = ui.t(de = "Hineinzoomen", en = "Zoom in")
+    attributes["data-vg-msg-zoom-out"] = ui.t(de = "Herauszoomen", en = "Zoom out")
+    attributes["data-vg-msg-gesture-windows"] = ui.t(de = "Zum Zoomen Strg + Scrollen verwenden", en = "Use Ctrl + scroll to zoom the map")
+    attributes["data-vg-msg-gesture-mac"] = ui.t(de = "Zum Zoomen ⌘ + Scrollen verwenden", en = "Use ⌘ + scroll to zoom the map")
+    attributes["data-vg-msg-gesture-mobile"] = ui.t(de = "Die Karte mit zwei Fingern verschieben", en = "Use two fingers to move the map")
+    div(classes = "vg-map-frame") {
+      div(classes = "vg-map-canvas") { id = "vg-map-canvas" }
+      ul(classes = "vg-map-legend") {
+        attributes["aria-label"] = ui.t(de = "Legende", en = "Legend")
+        for ((state, label) in listOf(
+          "none" to ui.t(de = "Noch keine Anfrage", en = "No requests yet"),
+          "asked" to ui.t(de = "Schon angefragt", en = "Already asked"),
+          "listed" to ui.t(de = "Im Verzeichnis", en = "In the directory"),
+        )) {
+          li {
+            span(classes = "vg-map-dot vg-map-dot-$state") { attributes["aria-hidden"] = "true" }
+            +label
+          }
+        }
+      }
+      p(classes = "vg-map-status") {
+        id = "vg-map-status"
+        role = "status"
+        attributes["aria-live"] = "polite"
+      }
+    }
+    div(classes = "vg-map-panel") {
+      id = "vg-map-panel"
+      hidden = true
+      role = "group"
+      attributes["tabindex"] = "-1"
+      attributes["aria-labelledby"] = "vg-map-panel-name"
+    }
+    p(classes = "vg-map-attrib") {
+      +"© "
+      a(href = "https://www.openstreetmap.org/copyright") {
+        rel = "noopener noreferrer"
+        +ui.t(de = "OpenStreetMap-Mitwirkende", en = "OpenStreetMap contributors")
+      }
+      +" (ODbL) · "
+      a(href = "https://protomaps.com") {
+        rel = "noopener noreferrer"
+        +"Protomaps"
+      }
+    }
+  }
 }
 
 /** The lookup form card: the name field with its suggestion list, the hidden pick, the honeypot. */
@@ -249,6 +340,7 @@ private fun FlowContent.lookupForm(ui: UiLang) {
     attributes["data-vg-msg-pick"] = ui.t(de = "Tippe den Namen und wähle den Betrieb aus der Vorschlagsliste.", en = "Type the name and choose the place from the suggestion list.")
     attributes["data-vg-msg-unavailable"] = ui.t(de = "Vorschläge sind gerade nicht verfügbar. Bitte versuche es später erneut.", en = "Suggestions are unavailable right now. Please try again later.")
     attributes["data-vg-msg-picked"] = ui.t(de = "Ausgewählt", en = "Selected")
+    attributes["data-vg-msg-busy"] = ui.t(de = "Bitte einen Moment warten, die Auswahl wird noch geladen.", en = "One moment, the previous pick is still loading.")
     attributes["data-vg-msg-error"] = ui.t(de = "Die Suche ist fehlgeschlagen. Bitte versuche es erneut.", en = "The search failed. Please try again.")
     attributes["data-vg-country-ch"] = ui.t(de = "Schweiz", en = "Switzerland")
     attributes["data-vg-country-de"] = ui.t(de = "Deutschland", en = "Germany")
@@ -413,8 +505,11 @@ private fun FlowContent.stat(ui: UiLang, id: String, count: Long, href: String?,
 internal fun requestCountText(ui: UiLang, count: Long): String = when (count) {
   0L -> ui.t(de = "Noch keine Anfrage – sei die erste Person.", en = "No requests yet – be the first.")
   1L -> ui.t(de = "1 Person hat schon gefragt.", en = "1 person has asked.")
-  else -> ui.t(de = "$count Personen haben schon gefragt.", en = "$count people have asked.")
+  else -> requestCountMany(ui).replace("{n}", count.toString())
 }
+
+/** The count phrase for 2 and more, with `{n}` for the count; `map.js` fills it in too. */
+internal fun requestCountMany(ui: UiLang): String = ui.t(de = "{n} Personen haben schon gefragt.", en = "{n} people have asked.")
 
 internal fun queueFullView(ui: UiLang) = StatusView(
   Status.Warn,

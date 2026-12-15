@@ -48,7 +48,7 @@ class StaticAssetsTest {
   @Test
   fun assetUrlsAreVersionedByContentAndServeTheFile() = testApplication {
     install(t)
-    for (path in listOf("css/bootstrap.min.css", "css/app.css", "css/fonts.css", "img/logo.svg", "js/suggest.js")) {
+    for (path in listOf("css/bootstrap.min.css", "css/app.css", "css/fonts.css", "img/logo.svg", "js/suggest.js", "js/map.js", "map/style.json")) {
       val bytes = resource("static/$path")
       val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }.take(10)
       val url = StaticAssets.url(path)
@@ -100,13 +100,61 @@ class StaticAssetsTest {
   @Test
   fun suggestScriptIsServedAsJavaScriptWithThePublicHeadersAndNoCookie() = testApplication {
     install(t)
-    val response = client.get("/static/js/suggest.js")
-    assertEquals(HttpStatusCode.OK, response.status)
-    // Pinned as Ktor sends it; under nosniff the browser runs only a JavaScript MIME type.
-    assertEquals(SUGGEST_JS_CONTENT_TYPE, response.headers[HttpHeaders.ContentType])
-    assertEquals(listOf(PUBLIC_CSP), response.headers.getAll("Content-Security-Policy"))
-    assertEquals(listOf("nosniff"), response.headers.getAll("X-Content-Type-Options"))
-    assertNull(response.headers[HttpHeaders.SetCookie])
+    for (path in listOf("/static/js/suggest.js", "/static/js/map.js")) {
+      val response = client.get(path)
+      assertEquals(HttpStatusCode.OK, response.status, path)
+      // Pinned as Ktor sends it; under nosniff the browser runs only a JavaScript MIME type.
+      assertEquals(SUGGEST_JS_CONTENT_TYPE, response.headers[HttpHeaders.ContentType], path)
+      assertEquals(listOf(PUBLIC_CSP), response.headers.getAll("Content-Security-Policy"), path)
+      assertEquals(listOf("nosniff"), response.headers.getAll("X-Content-Type-Options"), path)
+      assertNull(response.headers[HttpHeaders.SetCookie], path)
+    }
+  }
+
+  /**
+   * The hero map script: pinned, builds no HTML from strings and names no absolute URL (no `//` at all;
+   * the tile base comes from the page). Unlike suggest.js it may say `http`: it checks a website's scheme.
+   */
+  @Test
+  fun mapScriptIsPinnedAndNamesNoOtherOrigin() {
+    val bytes = resource("static/js/map.js")
+    val sri = "sha384-" + Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-384").digest(bytes))
+    assertEquals(MAP_JS_SHA384, sri, "map.js changed: review it, then update the pin")
+    val js = String(bytes, Charsets.UTF_8)
+    for (forbidden in listOf("//", "eval", "innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "DOMParser", "new Function")) {
+      assertFalse(forbidden in js, forbidden)
+    }
+    assertTrue("textContent" in js && "\"vg:pick\"" in js, "builds text nodes and hands picks to suggest.js")
+  }
+
+  /** The basemap style, its glyphs and their licence are the pinned files (see `static/map/README.txt`), served from `/static`. */
+  @Test
+  fun mapStyleAndGlyphsAreThePinnedFiles() = testApplication {
+    for ((name, pin) in MAP_FILES) {
+      val sri = "sha384-" + Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-384").digest(resource("static/map/$name")))
+      assertEquals(pin, sri, "$name changed: review it, then update the pin")
+    }
+    assertTrue("Open Font License" in String(resource("static/map/fonts/OFL.txt"), Charsets.UTF_8))
+    val style = String(resource("static/map/style.json"), Charsets.UTF_8)
+    // No sprite, glyphs from this site only, both sources from the tile base; only the shipped fonts.
+    assertFalse("\"sprite\"" in style || "icon-image" in style, "no sprite")
+    assertTrue("\"glyphs\":\"PP_ORIGIN/static/map/fonts/{fontstack}/{range}.pbf\"" in style, "glyphs")
+    assertTrue("pmtiles://PP_TILES/basemap.pmtiles" in style && "pmtiles://PP_TILES/places.pmtiles" in style, "sources")
+    assertEquals(2, Regex("://").findAll(style).count(), "no other URL")
+    val fonts = Regex("\"(Noto Sans [A-Za-z ]+)\"").findAll(style).map { it.groupValues[1] }.toSet()
+    assertEquals(setOf("Noto Sans Regular", "Noto Sans Medium"), fonts)
+    install(t)
+    for (font in fonts) {
+      for (range in listOf("0-255", "256-511")) {
+        val path = "/static/map/fonts/${font.replace(" ", "%20")}/$range.pbf"
+        val response = client.get(path)
+        assertEquals(HttpStatusCode.OK, response.status, path)
+        assertTrue(resource("static/map/fonts/$font/$range.pbf").contentEquals(response.readRawBytes()), path)
+        assertEquals(listOf(PUBLIC_CSP), response.headers.getAll("Content-Security-Policy"), path)
+      }
+    }
+    val json = client.get("/static/map/style.json")
+    assertEquals(ContentType.Application.Json, ContentType.parse(json.headers[HttpHeaders.ContentType]!!).withoutParameters())
   }
 
   @Test
@@ -140,9 +188,41 @@ class StaticAssetsTest {
   }
 
   @Test
+  fun vendoredLibrariesAreServedWithTheRightTypeAndHeaders() = testApplication {
+    install(t)
+    for (name in VENDOR.keys) {
+      val path = "/static/vendor/$name"
+      val response = client.get(path)
+      assertEquals(HttpStatusCode.OK, response.status, path)
+      val type = ContentType.parse(response.headers[HttpHeaders.ContentType]!!).withoutParameters()
+      assertEquals(if (name.endsWith(".css")) ContentType.Text.CSS else ContentType.Text.JavaScript, type, path)
+      assertEquals(listOf(PUBLIC_CSP), response.headers.getAll("Content-Security-Policy"), path)
+      assertNull(response.headers[HttpHeaders.SetCookie], path)
+    }
+  }
+
+  /** MapLibre GL JS 5.24.2 (CSP build) and PMTiles 4.5.0, copied unchanged from npm, with their licences. */
+  @Test
+  fun vendoredLibrariesAreThePinnedFiles() {
+    for ((name, pin) in VENDOR + ("LICENSES.txt" to VENDOR_LICENSES_SHA384)) {
+      val sri = "sha384-" + Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-384").digest(resource("static/vendor/$name")))
+      assertEquals(pin, sri, "$name changed: review it, then update the pin")
+    }
+  }
+
+  @Test
+  fun vendoredScriptsNeverEvaluateStrings() {
+    for (name in VENDOR.keys.filter { it.endsWith(".js") }) {
+      val text = resource("static/vendor/$name").decodeToString()
+      assertFalse(text.contains("eval("), "$name uses eval(")
+      assertFalse(text.contains("new Function("), "$name uses new Function(")
+    }
+  }
+
+  @Test
   fun stylesheetsLoadNothingFromOtherOrigins() {
     val remoteUrl = Regex("""url\(\s*["']?\s*(https?:|//)""", RegexOption.IGNORE_CASE)
-    for (path in listOf("static/css/bootstrap.min.css", "static/css/app.css", "static/css/fonts.css")) {
+    for (path in listOf("static/css/bootstrap.min.css", "static/css/app.css", "static/css/fonts.css", "static/vendor/maplibre-gl.css")) {
       val css = String(resource(path), Charsets.UTF_8)
       assertFalse(remoteUrl.containsMatchIn(css), path)
       assertFalse("@import" in css, path)
@@ -152,7 +232,7 @@ class StaticAssetsTest {
   @Test
   fun appClassNamesAreNotBootstrapSelectors() {
     val bootstrap = String(resource("static/css/bootstrap.min.css"), Charsets.UTF_8)
-    for (name in listOf("vg-placeholder", "vg-actions", "vg-progress", "vg-nav", "vg-hero", "vg-form", "vg-steps", "vg-vision", "vg-points", "vg-status", "vg-prose", "vg-narrow", "vg-skip", "vg-stats", "vg-stat", "vg-stat-value", "vg-stat-label", "vg-stat-link", "vg-listing", "vg-note", "vg-status-icon", "vg-status-ok", "vg-status-warn", "vg-status-error", "vg-suggest", "vg-suggest-list", "vg-suggest-item", "vg-suggest-active", "vg-suggest-name", "vg-suggest-meta", "vg-pick-stage", "vg-pick-step", "vg-match", "vg-empty", "vg-brand", "vg-brand-tld", "vg-mainnav", "vg-footer", "vg-footer-links", "vg-display", "vg-eyebrow", "vg-lead", "vg-accent", "vg-how", "vg-step", "vg-step-num", "vg-numbers", "vg-numbers-head", "vg-numbers-note", "vg-bar-block", "vg-bar-label", "vg-bar", "vg-bar-seg", "vg-bar-replied", "vg-bar-open", "vg-bar-none", "vg-bar-legend", "vg-bar-dot", "vg-vision-card", "vg-invitation", "vg-businesses", "vg-business-card", "vg-business-text", "vg-business-links", "vg-pill", "vg-pill-dark", "vg-pill-light", "hp", "token", "mail-preview") + (0..100).map { "vg-pct-$it" }) {
+    for (name in listOf("vg-placeholder", "vg-actions", "vg-progress", "vg-nav", "vg-hero", "vg-form", "vg-steps", "vg-vision", "vg-points", "vg-status", "vg-prose", "vg-narrow", "vg-skip", "vg-stats", "vg-stat", "vg-stat-value", "vg-stat-label", "vg-stat-link", "vg-listing", "vg-note", "vg-status-icon", "vg-status-ok", "vg-status-warn", "vg-status-error", "vg-suggest", "vg-suggest-list", "vg-suggest-item", "vg-suggest-active", "vg-suggest-name", "vg-suggest-meta", "vg-pick-stage", "vg-pick-step", "vg-match", "vg-empty", "vg-brand", "vg-brand-tld", "vg-mainnav", "vg-footer", "vg-footer-links", "vg-display", "vg-eyebrow", "vg-lead", "vg-accent", "vg-how", "vg-step", "vg-step-num", "vg-numbers", "vg-numbers-head", "vg-numbers-note", "vg-bar-block", "vg-bar-label", "vg-bar", "vg-bar-seg", "vg-bar-replied", "vg-bar-open", "vg-bar-none", "vg-bar-legend", "vg-bar-dot", "vg-vision-card", "vg-invitation", "vg-businesses", "vg-business-card", "vg-business-text", "vg-business-links", "vg-pill", "vg-pill-dark", "vg-pill-light", "vg-map", "vg-map-frame", "vg-map-canvas", "vg-map-hover", "vg-map-legend", "vg-map-dot", "vg-map-dot-none", "vg-map-dot-asked", "vg-map-dot-listed", "vg-map-status", "vg-map-off", "vg-map-panel", "vg-map-close", "vg-map-name", "vg-map-badge", "vg-map-place", "vg-map-site", "vg-map-label", "vg-map-count", "vg-map-attrib", "hp", "token", "mail-preview") + (0..100).map { "vg-pct-$it" }) {
       assertFalse(Regex("""\.${Regex.escape(name)}(?![\w-])""").containsMatchIn(bootstrap), name)
     }
   }
@@ -160,7 +240,19 @@ class StaticAssetsTest {
   private companion object {
 
     /** Bootstrap 5.3.9 `dist/css/bootstrap.min.css`, the SRI hash published on getbootstrap.com. */
-    const val SUGGEST_JS_SHA384 = "sha384-rmEFCWLFvOjGzVLhD2W/LdNKXlUeR3a6HSWVe4rdM3EQ3tDNkMaIOpW+g4br7t5b"
+    const val SUGGEST_JS_SHA384 = "sha384-G5YD+rLwiBSX3y9MvtUGysnm6TQ8pJo0QLvkb4zu2xCjqsEn2RKDRmLaKHmKegtR"
+
+    const val MAP_JS_SHA384 = "sha384-m+hAD5ARdswRH9OMCDKX35AA6FtQOWnElEmpJszczQffJsd4LRsVd5MjSRSq6/iT"
+
+    /** `static/map/` file to SHA-384: the generated style, the glyph ranges (protomaps/basemaps-assets) and their licence. */
+    val MAP_FILES = mapOf(
+      "style.json" to "sha384-u90vaBdyoRX6C5FEiDppPjtBaGKY+s9eKohURct/R5fabLoLSB8bnsC98GSqdHUP",
+      "fonts/Noto Sans Regular/0-255.pbf" to "sha384-FjHEFFH28lL/4wsb1N0ZTA15vKVKx+ANN9uUp95x5T+P/imyj0cC7KRXl7UzIBRH",
+      "fonts/Noto Sans Regular/256-511.pbf" to "sha384-Hv/Jc7siGSKYD2Kk7GZLMd8P22Xd5jB77RMll124ZhyWHFHQmHHqVTvQyMhjg7eA",
+      "fonts/Noto Sans Medium/0-255.pbf" to "sha384-tmFjGdd1KAy/rADxcSPG19LR8mc8yR3lWeGt+Z6pPhfRP6j/sPEbj4n3BVpC6iP5",
+      "fonts/Noto Sans Medium/256-511.pbf" to "sha384-ZpSHzOkBb00RcTZWCZJa27qy9f/eTy1eLynywcQcLAilwU87vqAOVU+wAUJr4mOW",
+      "fonts/OFL.txt" to "sha384-wymZC7wopvna5OncYBmtaHQUX5E8t+fQZGzbYNUuXejbUFl0vxNU+YQIExhoJRC/",
+    )
 
     const val SUGGEST_JS_CONTENT_TYPE = "text/javascript; charset=UTF-8"
 
@@ -173,6 +265,16 @@ class StaticAssetsTest {
     )
 
     const val FONT_LICENSES_SHA384 = "sha384-R/9J5iut6blZ/XwVBK3OlJMpCRSEYA/6hReLi3J0RqQxlT6ucMRa0cM2UMC3wG7A"
+
+    /** `static/vendor/` file to SHA-384. */
+    val VENDOR = mapOf(
+      "maplibre-gl-csp.js" to "sha384-F6/1wM9d/3JIfP0V/KiOfX2G+aMWTo7I3vxwyiyk2ODjb3kmCzDn+q+cBieUbRYX",
+      "maplibre-gl-csp-worker.js" to "sha384-ESGh6+oFrB2JDf08t5ep2qQL17vFeGFwyx6GOb/NwjiNdPbBnramAcW88OpHSF9u",
+      "maplibre-gl.css" to "sha384-uTttxo/aOKbdE5RlD/SPzSDoDmNvGlUYPjONi2MN/b7c9HPSvW07OIuyP7uL6jxK",
+      "pmtiles.js" to "sha384-pbKNZbDshUsLnZMIVsn/t+j3xEY9PGfuX5Z22l5rcy/obXz3EwaMx1F5d9sRsJMn",
+    )
+
+    const val VENDOR_LICENSES_SHA384 = "sha384-dJgGmK/b1brKqXUZkidVnb/edS/WScBR5MCnZ3cYy8E41nbWacnC6BH+/fhY5blC"
 
     const val BOOTSTRAP_SRI = "sha384-yEPZ7jP9S0QKiUQ0m3jjsO4ProIW7wvR9gXkI7JOGa2XVsw53Yke2bsdkBbjmmiX"
   }

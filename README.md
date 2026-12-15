@@ -47,6 +47,15 @@ its OSM id to `POST /lookup` (`plugins/Lookup.kt`), which runs these checks in o
 
 Without JavaScript, or while Photon is down, there is no search.
 
+**Hero map.** With `TILES_BASE_URL` set, the landing page shows a map (MapLibre with PMTiles, vendored
+under `static/vendor/`, `static/js/map.js`) of restaurants, cafes and fast food in CH and DE. The browser
+loads `basemap.pmtiles` and `places.pmtiles` from the tile host and the per-business counts from
+`GET /map/counts.json` (`plugins/MapCounts.kt`, hourly snapshot); a pin picks a business like a
+suggestion does. Unset, there is no map and no route. The datasets are built offline with
+`scripts/build-places-pmtiles.sh` and `scripts/build-basemap-pmtiles.sh`; the points step is
+`tools/PlacesGeoJson.kt` (`./gradlew placesGeoJson`, an allowlist of properties, never an e-mail
+address). See [docs/RUNBOOK.md#map-datasets](docs/RUNBOOK.md#map-datasets).
+
 **Admin flow.** Pocket ID login (`/admin/login`, `/admin/callback`, group check), then a search
 by country, city and region. `DiscoveryWorker` queries Overpass and scrapes the websites through
 an SSRF-safe client. The admin reviews, edits and approves candidates; approval creates an `admin` request and its restaurant mail
@@ -83,7 +92,7 @@ reads the configuration, starts Netty and wires the modules.
 | `admin` | Pocket ID OIDC client, login, sessions, CSRF |
 | `i18n` | UI language (de, en): `?lang`, then `Accept-Language`, then `en`; `ui.t(de, en)` strings |
 | `plugins` | Routes and pages: landing, lookup and request, the confirmation link, upload (`Upload.kt`), catalogue and no-reaction (`Listings.kt`), admin (incl. submissions and listings), tips, legal, health, metrics, read receipt |
-| `tools` | `inspectDb` task and the Docker health check |
+| `tools` | `inspectDb` task, `placesGeoJson` task (map dataset step) and the Docker health check |
 
 To add a page, add a `routing { }` block inside a `configure*` function (or a new plugin module
 called from `Application.kt`). Render it with `page()` from `plugins/Layout.kt`, use Bootstrap
@@ -144,14 +153,17 @@ rollback note.
 - The read receipt is off by default. With it off, `/o/<token>.gif` still returns the GIF and
   records nothing; with it on, only the first load stores `opened_at`, and the admin dashboard
   shows only the number of opened mails (never which addresses).
-- No third-party assets or requests from pages (`NoThirdPartyAssetsTest`).
+- No third-party assets or requests from pages (`NoThirdPartyAssetsTest`), with one opt-in
+  exception: with `TILES_BASE_URL` set the landing page's map loads tiles from that host in the
+  browser (it sees visitor IPs; `/privacy` names it).
 
 ## Security headers and styling
 
 - Public pages: `frame-ancestors 'none'; base-uri 'none'; form-action 'self'` plus
-  `X-Content-Type-Options: nosniff` (`plugins/Routing.kt`).
+  `X-Content-Type-Options: nosniff` (`plugins/Routing.kt`); `/` adds the tile origin to `connect-src` when
+  `TILES_BASE_URL` is set.
 - `/admin`: its own stricter CSP and headers (`admin/AdminAuth.kt`), not doubled by the public ones.
-- No scripts. Assets are self-hosted: the vendored `bootstrap.min.css` (SHA-384 pinned in
+- Scripts are first-party only (`js/suggest.js`; with `TILES_BASE_URL` also `js/map.js` and the vendored MapLibre and PMTiles). Assets are self-hosted: the vendored `bootstrap.min.css` (SHA-384 pinned in
   `StaticAssetsTest`) and `app.css` under `src/main/resources/static/css/`.
 - The admin CSP allows `img-src 'self' data:` because Bootstrap embeds its component icons (select
   caret, checkboxes, close button, accordion, validation) as `data:` URIs in the CSS. `data:` images

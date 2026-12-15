@@ -17,7 +17,8 @@ import kotlinx.html.*
  *
  * [admin] drops the main nav and `css/fonts.css` (the admin CSP blocks fonts); admin pages never
  * pass it themselves but render through [adminPage]. [wide] renders `main` without `.container`, for
- * pages whose sections bring their own containers.
+ * pages whose sections bring their own containers. [stylesheets] adds further `/static` stylesheets
+ * (paths relative to `/static`) between Bootstrap and `css/app.css`, so the app's rules win; only the landing page with the hero map passes one.
  *
  * Shell text appears on every page, and several tests assert that certain strings never appear on a
  * page (the tips path, parts of submitted addresses, script and CSS imports, a word public copy avoids; see
@@ -31,6 +32,7 @@ internal fun HTML.page(
   navEnd: (FlowContent.() -> Unit)? = null,
   admin: Boolean = false,
   wide: Boolean = false,
+  stylesheets: List<String> = emptyList(),
   content: FlowContent.() -> Unit,
 ) {
   lang = ui.lang.code
@@ -41,6 +43,7 @@ internal fun HTML.page(
     refreshSeconds?.let { meta { httpEquiv = "refresh"; this.content = it.toString() } }
     title { +title }
     link(rel = "stylesheet", href = StaticAssets.url("css/bootstrap.min.css"))
+    for (path in stylesheets) link(rel = "stylesheet", href = StaticAssets.url(path))
     link(rel = "stylesheet", href = StaticAssets.url("css/app.css"))
     if (!admin) link(rel = "stylesheet", href = StaticAssets.url("css/fonts.css"))
   }

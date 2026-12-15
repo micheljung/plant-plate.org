@@ -70,3 +70,11 @@ tasks.register<JavaExec>("inspectDb") {
   classpath = sourceSets["main"].runtimeClasspath
   mainClass.set("com.plantplate.tools.InspectDbKt")
 }
+
+tasks.register<JavaExec>("placesGeoJson") {
+  group = "application"
+  description = "Reads osmium geojsonseq features on stdin, writes the allowlisted point features of the map's places layer on stdout"
+  classpath = sourceSets["main"].runtimeClasspath
+  mainClass.set("com.plantplate.tools.PlacesGeoJsonKt")
+  standardInput = System.`in`
+}

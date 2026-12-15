@@ -3,6 +3,7 @@ package com.plantplate.plugins
 import com.plantplate.support.CONFIRMED_TEXT
 import com.plantplate.support.PUBLIC_CSP
 import com.plantplate.support.TestModule
+import com.plantplate.support.mapCsp
 import com.plantplate.support.install
 import com.plantplate.support.request
 import com.plantplate.support.requestAndConfirm
@@ -100,6 +101,27 @@ class SecurityHeadersTest {
     assertEquals("no-store", response.headers[HttpHeaders.CacheControl])
     assertContentEquals(TRANSPARENT_GIF, response.readRawBytes())
     assertPublicHeaders(response)
+  }
+
+  @Test
+  fun tilesBaseUrlExtendsConnectSrcOnTheLandingPageOnly() = testApplication {
+    val tiles = TestModule("TILES_BASE_URL" to "https://tiles.example.org/plant-plate/")
+    try {
+      install(tiles)
+      assertEquals(listOf(mapCsp("https://tiles.example.org")), client.get("/").headers.getAll("Content-Security-Policy"))
+      for (path in listOf("/tips/de", "/privacy", "/catalogue", "/no-reaction", "/static/css/app.css", "/nope")) {
+        assertEquals(listOf(PUBLIC_CSP), client.get(path).headers.getAll("Content-Security-Policy"), path)
+      }
+      assertPublicHeaders(lookup(osm = null))
+    } finally {
+      tiles.close()
+    }
+  }
+
+  @Test
+  fun landingPageKeepsTheDefaultPolicyWithoutTilesBaseUrl() = testApplication {
+    install(t)
+    assertEquals(listOf(PUBLIC_CSP), client.get("/").headers.getAll("Content-Security-Policy"))
   }
 
   @Test
