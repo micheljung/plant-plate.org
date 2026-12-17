@@ -6,10 +6,10 @@
    A pick is posted at once (X-VG-Fragment: 1) and shown in place in #vg-pick-stage: a progress
    bar, then the server's fragment, adopted through DOMParser only when the same-origin response
    carries X-VG-Fragment: 1 and is text/html. Without the stage (an older page) a pick only fills
-   the form, and the visitor presses Search. The hero map (map.js) hands a pin's pick over as the
+   the form. The hero map (map.js) hands a pin's pick over as the
    event vg:pick on the form (detail {name, ref}, optionally lon and lat).
    Back to the map, also on the form: vg:focus (detail {ref, lon, lat}) on a pick with valid
-   coordinates, after the busy check; vg:clear on every edit of the name, on "New search" and on a
+   coordinates, after the busy check; vg:clear on every edit of the name, on "Back" and on a
    bfcache restore. A failed pick sends nothing, so the map keeps its zoom. */
 (function () {
   "use strict";
@@ -204,10 +204,16 @@
     form.hidden = false;
   }
 
-  /* Back to the search: the form is shown, the name stays and takes the focus, the pick is dropped. */
-  function restore() {
+  /* Back to the search: the form is shown and takes the focus, the pick is dropped; the name stays
+     unless the visitor went back on purpose (clearName). */
+  function restore(clearName) {
     resetStage();
     osm.value = "";
+    if (clearName) {
+      name.value = "";
+      close();
+      announce("");
+    }
     name.focus();
   }
 
@@ -311,6 +317,18 @@
     announce(text("results").replace("{n}", String(found.length)));
   }
 
+  /* No suggestions: a visible, non-selectable line in the list, also announced. */
+  function showNone() {
+    close();
+    var row = document.createElement("li");
+    row.className = "vg-suggest-none";
+    row.setAttribute("role", "presentation");
+    row.textContent = text("none");
+    list.appendChild(row);
+    list.hidden = false;
+    announce(text("none"));
+  }
+
   function valid(item) {
     return item && typeof item.ref === "string" && REF.test(item.ref) &&
       typeof item.name === "string" && item.name !== "" &&
@@ -347,8 +365,7 @@
       }
       var found = data.items.filter(valid);
       if (found.length === 0) {
-        close();
-        announce(text("none"));
+        showNone();
         return;
       }
       render(found);
@@ -434,7 +451,7 @@
       event.preventDefault();
       if (busy) return;
       clearMap();
-      restore();
+      restore(true);
     });
   }
 

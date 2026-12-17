@@ -242,7 +242,7 @@ private fun failureLabel(outcome: LookupOutcome): String = when (outcome) {
 }
 
 private fun FlowContent.newSearchLink(ui: UiLang) {
-  p { a(href = ui.href("/"), classes = "btn btn-outline-secondary") { +ui.t(de = "Neue Suche", en = "New search") } }
+  p { a(href = ui.href("/"), classes = "btn btn-outline-secondary") { +ui.t(de = "Zurück", en = "Back") } }
 }
 
 /** The endonym of a mail language, whatever the UI language. */

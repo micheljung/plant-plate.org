@@ -191,15 +191,13 @@ class LandingPageTest {
         val js = assertNotNull(javaClass.classLoader.getResourceAsStream("static/js/map.js")).use { String(it.readBytes(), Charsets.UTF_8) }
         val keys = Regex("""\btext\("([a-z0-9-]+)"\)""").findAll(js).map { "data-vg-msg-" + it.groupValues[1] }.toSet() +
           Regex("""root\.getAttribute\("(data-vg-[a-z-]*[a-z])"\)""").findAll(js).map { it.groupValues[1] }.toSet()
-        assertTrue(keys.containsAll(listOf("data-vg-tiles", "data-vg-counts", "data-vg-style", "data-vg-worker", "data-vg-msg-ask", "data-vg-msg-count-n")), keys.toString())
+        assertTrue(keys.containsAll(listOf("data-vg-tiles", "data-vg-counts", "data-vg-style", "data-vg-worker", "data-vg-msg-loading")), keys.toString())
         for ((path, strings) in listOf(
           "/?lang=en" to listOf(
-            "aria-label=\"Map of places\"", "data-vg-msg-ask=\"Ask for plant-based dishes\"", "data-vg-msg-count-0=\"No requests yet – be the first.\"",
-            "data-vg-msg-count-1=\"1 person has asked.\"", "data-vg-msg-count-n=\"{n} people have asked.\"", "data-vg-catalogue=\"/catalogue?lang=en\"",
+            "aria-label=\"Map of places\"",
           ),
           "/?lang=de" to listOf(
-            "aria-label=\"Karte der Betriebe\"", "data-vg-msg-ask=\"Pflanzliche Gerichte anfragen\"", "data-vg-msg-count-0=\"Noch keine Anfrage – sei die erste Person.\"",
-            "data-vg-msg-count-1=\"1 Person hat schon gefragt.\"", "data-vg-msg-count-n=\"{n} Personen haben schon gefragt.\"", "data-vg-catalogue=\"/catalogue?lang=de\"",
+            "aria-label=\"Karte der Betriebe\"",
           ),
         )) {
           val body = client.get(path).bodyAsText()
@@ -216,7 +214,7 @@ class LandingPageTest {
           for (text in Regex("\\sdata-vg-msg-[a-z0-9-]+=\"([^\"]*)\"").findAll(map).map { it.groupValues[1] }) {
             for (forbidden in listOf("estaurant", "@", "null", "/tips/", "<", "vegan")) assertFalse(forbidden in text.lowercase(), "$path: $forbidden in $text")
           }
-          // In the hero, after the form and the pick stage; the canvas, legend, status and hidden panel inside.
+          // In the hero, after the form and the pick stage; the canvas, legend and status inside.
           val hero = body.substringAfter("id=\"vg-hero\"").substringBefore("id=\"how\"")
           assertTrue(hero.indexOf("id=\"vg-map\"") > hero.indexOf("id=\"vg-pick-stage\""), path)
           val card = hero.indexOf("class=\"vg-hero-card\"")
@@ -224,7 +222,6 @@ class LandingPageTest {
           assertTrue(hero.indexOf("id=\"vg-pick-stage\"") < hero.indexOf("id=\"vg-map\""), path)
           val inside = body.substringAfter(map).substringBefore("</section>")
           for (part in listOf("id=\"vg-map-canvas\"", "class=\"vg-map-legend\"", "id=\"vg-map-status\"")) assertTrue(part in inside, "$path: $part")
-          assertTrue(Regex("<div\\b[^>]*id=\"vg-map-panel\"[^>]*hidden[^>]*></div>").containsMatchIn(inside), "$path: empty hidden panel")
           assertTrue(Regex("<a href=\"https://www.openstreetmap.org/copyright\" rel=\"noopener noreferrer\">[^<]+</a> \\(ODbL\\) · <a href=\"https://protomaps.com\" rel=\"noopener noreferrer\">Protomaps</a>").containsMatchIn(inside), "$path: attribution")
           // The scripts: suggest.js, then PMTiles and map.js (MapLibre is imported by map.js), nothing else; the map stylesheet once.
           assertEquals(3, Regex("<script\\b").findAll(body).count(), path)

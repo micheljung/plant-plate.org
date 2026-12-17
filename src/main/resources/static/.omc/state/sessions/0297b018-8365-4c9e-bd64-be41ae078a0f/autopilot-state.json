@@ -1,0 +1,10 @@
+{
+  "active": true,
+  "started_at": "2026-12-17T15:35:25.987Z",
+  "original_prompt": "Go with C, build it on autopilot",
+  "session_id": "0297b018-8365-4c9e-bd64-be41ae078a0f",
+  "project_path": "/home/michel/IdeaProjects/plant-plate.org/src/main/resources/static",
+  "reinforcement_count": 0,
+  "awaiting_confirmation_set_at": "2026-12-17T15:35:25.987Z",
+  "last_checked_at": "2026-12-17T15:35:25.987Z"
+}

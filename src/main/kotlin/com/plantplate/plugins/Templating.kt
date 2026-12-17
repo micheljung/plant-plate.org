@@ -271,15 +271,6 @@ private fun FlowContent.heroMap(ui: UiLang, tilesBaseUrl: String) {
     attributes["data-vg-style"] = StaticAssets.url(ui.t(de = "map/style.json", en = "map/style.en.json"))
     attributes["data-vg-lib"] = StaticAssets.url("vendor/maplibre-gl.mjs")
     attributes["data-vg-worker"] = StaticAssets.url("vendor/maplibre-gl-worker.mjs")
-    attributes["data-vg-catalogue"] = ui.href("/catalogue")
-    attributes["data-vg-msg-count-0"] = requestCountText(ui, 0)
-    attributes["data-vg-msg-count-1"] = requestCountText(ui, 1)
-    attributes["data-vg-msg-count-n"] = requestCountMany(ui)
-    attributes["data-vg-msg-listed"] = ui.t(de = "Im Verzeichnis: pflanzliches Angebot bestätigt", en = "In the directory: plant-based offer confirmed")
-    attributes["data-vg-msg-directory"] = ui.t(de = "Zum Verzeichnis", en = "Browse the directory")
-    attributes["data-vg-msg-ask"] = ui.t(de = "Pflanzliche Gerichte anfragen", en = "Ask for plant-based dishes")
-    attributes["data-vg-msg-website"] = ui.t(de = "Website", en = "Website")
-    attributes["data-vg-msg-close"] = ui.t(de = "Schliessen", en = "Close")
     attributes["data-vg-msg-loading"] = ui.t(de = "Die Karte wird geladen …", en = "Loading the map …")
     attributes["data-vg-msg-unavailable"] = ui.t(de = "Die Karte ist gerade nicht verfügbar. Die Suche funktioniert weiterhin.", en = "The map is unavailable right now. The search still works.")
     attributes["data-vg-msg-keys"] = ui.t(
@@ -312,13 +303,6 @@ private fun FlowContent.heroMap(ui: UiLang, tilesBaseUrl: String) {
         role = "status"
         attributes["aria-live"] = "polite"
       }
-    }
-    div(classes = "vg-map-panel") {
-      id = "vg-map-panel"
-      hidden = true
-      role = "group"
-      attributes["tabindex"] = "-1"
-      attributes["aria-labelledby"] = "vg-map-panel-name"
     }
     p(classes = "vg-map-attrib") {
       +"© "
@@ -380,7 +364,6 @@ private fun FlowContent.lookupForm(ui: UiLang) {
       hiddenInput(name = "osm") { autoComplete = "off" }
     }
     honeypot(ui)
-    button(type = ButtonType.submit, classes = "btn btn-primary btn-lg w-100") { +ui.t(de = "Restaurant finden", en = "Find the restaurant") }
     p(classes = "vg-note text-center mt-3 mb-0") {
       +ui.t(de = "Jede bestätigte Anfrage zählt, bis der Betrieb antwortet.", en = "Every confirmed request counts until the business replies.")
     }

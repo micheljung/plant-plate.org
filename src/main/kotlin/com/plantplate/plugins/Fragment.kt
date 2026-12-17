@@ -56,7 +56,7 @@ internal fun FlowContent.retryButton(ui: UiLang, primary: Boolean = true) {
   p {
     button(type = ButtonType.button, classes = if (primary) "btn btn-primary" else "btn btn-outline-secondary") {
       attributes["data-vg-retry"] = ""
-      +ui.t(de = "Neue Suche", en = "New search")
+      +ui.t(de = "Zurück", en = "Back")
     }
   }
 }

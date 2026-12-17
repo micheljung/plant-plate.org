@@ -1,18 +1,17 @@
 /* The hero map (only with TILES_BASE_URL): a MapLibre map of the PMTiles basemap and the places
-   layer, every pin coloured by its state from /map/counts.json (none, asked, listed). A pin opens the
-   panel: name, street and city, the website host, the request count and the ask button, which hands
-   the pick to suggest.js (event vg:pick on the landing form), so the existing flow posts it to
-   /lookup. Builds every node with textContent; all visible text and every URL come from data-*
+   layer, every pin coloured by its state from /map/counts.json (none, asked, listed). A pin hands
+   its pick to suggest.js (event vg:pick on the landing form), exactly like a picked suggestion, so
+   the same card appears: the existing flow posts it to /lookup. Builds every node with textContent; all visible text and every URL come from data-*
    attributes rendered by the server (the tile base too); the style and the glyphs come from /static.
    Never an HTML string, never an absolute URL in this file.
    Selection (only from 1200px up, checked when it is applied): suggest.js sends vg:focus (detail
-   {ref, lon, lat}) on a pick and vg:clear when the name is edited, on "New search" and on a bfcache
+   {ref, lon, lat}) on a pick and vg:clear when the name is edited, on "Back" and on a bfcache
    restore. A focus flies to the place beside the floating card, draws the picked pin larger and
    ringed on the layer vg-places-selected, dims every other pin (fill and stroke) and, when no such
    pin is rendered once the map is idle, shows a ring at the given point (source vg-pick-point). A
    focus that arrives before the pins exist waits in one slot. A clear removes all of it and moves
-   back to the overview with zero padding in the same camera move. The ask button adds the pin's
-   coordinates to vg:pick, and from 1200px up it closes the panel first. */
+   back to the overview with zero padding in the same camera move. A pin adds its coordinates to
+   vg:pick. */
 (function () {
   "use strict";
 
@@ -24,7 +23,6 @@
   var LAYER = "vg-places";
   var REF = /^(node|way|relation)\/([1-9][0-9]{0,11})$/;
   var TYPE_LETTER = { node: "N", way: "W", relation: "R" };
-  var MAX_URL = 500;
   var MAX_NAME = 100;
   var ENTER_RADIUS = 24;
   /* The selection: zoom on a pick, the gap beside the card, the opacity of the other pins. */
@@ -42,10 +40,9 @@
   var root = document.getElementById("vg-map");
   if (!root) return;
   var box = root.querySelector("#vg-map-canvas");
-  var panel = root.querySelector("#vg-map-panel");
   var status = root.querySelector("#vg-map-status");
   var form = document.querySelector("form[data-vg-suggest]");
-  if (!box || !panel || !status) return;
+  if (!box || !status) return;
 
   var text = function (key) { return root.getAttribute("data-vg-msg-" + key) || ""; };
   var reduced = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -68,7 +65,7 @@
   }
 
   if (!window.pmtiles || !window.fetch || !window.Promise || !window.URL ||
-    !window.CustomEvent || !panel.replaceChildren) {
+    !window.CustomEvent) {
     unavailable();
     return;
   }
@@ -96,18 +93,6 @@
     return typeof entry.n === "number" && entry.n > 0 ? "asked" : "none";
   }
 
-  function countOf(ref) {
-    var entry = own(counts, ref) ? counts[ref] : null;
-    var n = entry && typeof entry.n === "number" && entry.n >= 0 ? Math.floor(entry.n) : 0;
-    return n;
-  }
-
-  function countText(n) {
-    if (n === 0) return text("count-0");
-    if (n === 1) return text("count-1");
-    return text("count-n").replace("{n}", String(n));
-  }
-
   function token(name) {
     return getComputedStyle(root).getPropertyValue(name).trim() || "gray";
   }
@@ -132,31 +117,11 @@
     return typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f]/g, " ").trim() : "";
   }
 
-  /* Rule W: a trimmed http(s) URL of at most 500 characters, else nothing; only its host is shown. */
-  function website(raw) {
-    var value = clean(raw);
-    if (value === "" || value.length > MAX_URL) return null;
-    var url;
-    try {
-      url = new URL(value);
-    } catch (e) {
-      return null;
-    }
-    if ((url.protocol !== "https:" && url.protocol !== "http:") || !url.hostname) return null;
-    return { href: url.href, host: url.hostname };
-  }
-
   function node(tag, className, content) {
     var element = document.createElement(tag);
     if (className) element.className = className;
     if (content) element.textContent = content;
     return element;
-  }
-
-  function closePanel(refocus) {
-    panel.hidden = true;
-    panel.replaceChildren();
-    if (refocus && map) map.getCanvas().focus();
   }
 
   /* Hands the pick to suggest.js, which posts it to /lookup like a picked suggestion; the pin's
@@ -172,7 +137,8 @@
     form.dispatchEvent(new CustomEvent("vg:pick", { detail: detail }));
   }
 
-  function openPanel(feature) {
+  /* A pin is a pick: the same flow as a suggestion, with the pin's coordinates for the focus. */
+  function pickPin(feature) {
     var properties = feature.properties || {};
     var geometry = feature.geometry;
     var point = geometry && geometry.type === "Point" && geometry.coordinates &&
@@ -181,53 +147,7 @@
     var ref = clean(properties.osm_ref);
     var name = clean(properties.name);
     if (!REF.test(ref) || name === "") return;
-    var state = stateOf(ref);
-    panel.replaceChildren();
-
-    var close = node("button", "btn-close vg-map-close");
-    close.type = "button";
-    close.setAttribute("aria-label", text("close"));
-    close.addEventListener("click", function () { closePanel(true); });
-    panel.appendChild(close);
-
-    if (state === "listed") panel.appendChild(node("p", "vg-map-badge", text("listed")));
-    var heading = node("h2", "vg-map-name", name);
-    heading.id = "vg-map-panel-name";
-    heading.setAttribute("tabindex", "-1");
-    panel.appendChild(heading);
-
-    var place = [clean(properties.street), clean(properties.city)].filter(Boolean).join(", ");
-    if (place) panel.appendChild(node("p", "vg-map-place", place));
-
-    var site = website(properties.website);
-    if (site) {
-      var line = node("p", "vg-map-site");
-      line.appendChild(node("span", "vg-map-label", text("website")));
-      var link = node("a", null, site.host);
-      link.href = site.href;
-      link.rel = "noopener noreferrer";
-      line.appendChild(link);
-      panel.appendChild(line);
-    }
-
-    panel.appendChild(node("p", "vg-map-count", countText(countOf(ref))));
-
-    if (state === "listed") {
-      var directory = node("a", "btn btn-outline-primary", text("directory"));
-      directory.href = root.getAttribute("data-vg-catalogue") || "";
-      panel.appendChild(directory);
-    } else if (form) {
-      var button = node("button", "btn btn-primary w-100", text("ask"));
-      button.type = "button";
-      button.addEventListener("click", function () {
-        if (WIDE && WIDE.matches) closePanel(false);
-        ask(name, ref, point);
-      });
-      panel.appendChild(button);
-    }
-
-    panel.hidden = false;
-    heading.focus();
+    ask(name, ref, point);
   }
 
   /* Enter on the focused map opens the pin nearest to its centre, within ENTER_RADIUS pixels. */
@@ -248,7 +168,7 @@
         bestDistance = distance;
       }
     }
-    if (best) openPanel(best);
+    if (best) pickPin(best);
   }
 
   function emptyPoint() {
@@ -288,7 +208,6 @@
     if (!WIDE || !WIDE.matches) return;
     var ref = focus.ref;
     var center = [focus.lon, focus.lat];
-    closePanel(false);
     selectedRef = ref;
     map.setFilter(SELECTED, ["==", ["get", "osm_ref"], ref]);
     var dim = ["case", ["==", ["get", "osm_ref"], ref], 0, DIM];
@@ -377,7 +296,7 @@
     });
     map.on("click", LAYER, function (event) {
       var feature = event.features && event.features[0];
-      if (feature) openPanel(feature);
+      if (feature) pickPin(feature);
     });
     map.on("mouseenter", LAYER, function () { box.classList.add("vg-map-hover"); });
     map.on("mouseleave", LAYER, function () { box.classList.remove("vg-map-hover"); });
@@ -462,13 +381,6 @@
     });
   }
 
-  panel.addEventListener("keydown", function (event) {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      closePanel(true);
-    }
-  });
-
   /* MapLibre 6 is an ES module (no CSP build any more): loaded by dynamic import from the same origin. */
   import(root.getAttribute("data-vg-lib")).then(function (lib) {
     maplibregl = lib;
@@ -491,9 +403,5 @@
     if (data && typeof data === "object" && !Array.isArray(data)) counts = data;
   }).catch(function () {
     counts = {};
-  });
-
-  window.addEventListener("pageshow", function (event) {
-    if (event.persisted) closePanel(false);
   });
 })();

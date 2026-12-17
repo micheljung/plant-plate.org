@@ -498,87 +498,11 @@ body > footer a:hover {
   display: none;
 }
 
-.vg-map-panel {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-  padding: 1.75rem;
-  background: #fff;
-  border: 1px solid var(--vg-line);
-  border-radius: var(--vg-radius-lg);
-}
-
-.vg-map-panel:focus,
-.vg-map-name:focus {
-  outline: 0;
-}
-
-.vg-map-panel p {
-  margin: 0;
-}
-
-.vg-map-close {
-  position: absolute;
-  top: 1rem;
-  right: 1rem;
-}
-
-.vg-map-name {
-  margin: 0;
-  padding-right: 2rem;
-  font-size: 1.75rem;
-  letter-spacing: -0.02em;
-}
-
-.vg-map-badge {
-  align-self: flex-start;
-  padding: 0.3rem 0.75rem;
-  font-size: 0.8125rem;
-  font-weight: 600;
-  color: var(--vg-mint-ink);
-  background: var(--vg-mint);
-  border-radius: 999px;
-}
-
-.vg-map-place,
-.vg-map-site {
-  color: var(--vg-muted-2);
-  font-size: 0.9375rem;
-}
-
-.vg-map-label {
-  margin-right: 0.5rem;
-  font-weight: 600;
-}
-
-.vg-map-label::after {
-  content: ":";
-}
-
-.vg-map-count {
-  padding: 1rem 1.1rem;
-  font-weight: 600;
-  background: var(--vg-bg);
-  border-radius: 16px;
-}
-
 .vg-map-attrib {
   margin: -0.75rem 0 0;
   font-size: 0.8125rem;
   color: var(--vg-muted-2);
   text-align: right;
-}
-
-@media (min-width: 992px) {
-  .vg-map:has(.vg-map-panel:not([hidden])) {
-    grid-template-columns: minmax(0, 1fr) 340px;
-  }
-
-  .vg-map-panel {
-    grid-column: 2;
-    grid-row: 1;
-  }
 }
 
 @media (max-width: 575.98px) {
@@ -589,23 +513,24 @@ body > footer a:hover {
 
 /* Wide screens with a running map (only with TILES_BASE_URL): the hero's content column becomes one rounded
    card with the map filling it. Eyebrow, headline, lead, form and pick stage sit in a white card
-   (.vg-hero-card) floating top-left over the map; the legend, status and panel stay at the right edge. No
+   (.vg-hero-card) floating top-left over the map; the legend and status stay at the right edge. No
    overflow on the card or the form: the suggestion list overlays the map. Only the pick result scrolls.
    Without JS or with a failed map library (hidden, .vg-map-off) and below 1200px the map stays under the form. */
 @media (min-width: 1200px) {
   .vg-hero:has(.vg-map:not([hidden]):not(.vg-map-off)) {
-    padding: 2.5rem 0;
+    padding: 0;
     text-align: left;
   }
 
   .vg-hero:has(.vg-map:not([hidden]):not(.vg-map-off)) .container {
     position: relative;
+    max-width: none;
     min-height: 760px;
     padding: 0;
     overflow: hidden;
     background: var(--vg-map-bg);
-    border: 1px solid var(--vg-map-line);
-    border-radius: var(--vg-radius-xl);
+    border: 0;
+    border-radius: 0;
   }
 
   .vg-hero:has(.vg-map:not([hidden]):not(.vg-map-off)) .vg-hero-card {
@@ -613,7 +538,7 @@ body > footer a:hover {
     top: 1.5rem;
     left: 1.5rem;
     z-index: 3;
-    width: 400px;
+    width: 460px;
     padding: 1.75rem;
     background: #fff;
     border-radius: var(--vg-radius-lg);
@@ -668,20 +593,6 @@ body > footer a:hover {
     top: 1.25rem;
     max-width: 22rem;
     z-index: 2;
-  }
-
-  .vg-hero:has(.vg-map:not([hidden]):not(.vg-map-off)) .vg-map-panel,
-  .vg-hero:has(.vg-map:not([hidden]):not(.vg-map-off)) .vg-map:has(.vg-map-panel:not([hidden])) .vg-map-panel {
-    position: absolute;
-    top: 4.5rem;
-    right: 1.25rem;
-    z-index: 3;
-    width: 320px;
-    max-height: calc(100% - 9rem);
-    overflow: auto;
-    grid-column: auto;
-    box-shadow: var(--vg-shadow-lg);
-    text-align: left;
   }
 
   .vg-hero:has(.vg-map:not([hidden]):not(.vg-map-off)) .vg-map-attrib {
@@ -1103,6 +1014,11 @@ body > footer a:hover {
   padding: 0.55rem 0.85rem;
   border-radius: 0.65rem;
   cursor: pointer;
+}
+
+.vg-suggest-none {
+  padding: 0.65rem 0.85rem;
+  color: var(--vg-muted-2);
 }
 
 .vg-suggest-item:hover,
