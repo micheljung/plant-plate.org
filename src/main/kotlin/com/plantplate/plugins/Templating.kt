@@ -264,7 +264,7 @@ private fun FlowContent.heroMap(ui: UiLang, tilesBaseUrl: String) {
     attributes["aria-label"] = ui.t(de = "Karte der Betriebe", en = "Map of places")
     attributes["data-vg-tiles"] = tilesBaseUrl
     attributes["data-vg-counts"] = "/map/counts.json"
-    attributes["data-vg-style"] = StaticAssets.url("map/style.json")
+    attributes["data-vg-style"] = StaticAssets.url(ui.t(de = "map/style.json", en = "map/style.en.json"))
     attributes["data-vg-worker"] = StaticAssets.url("vendor/maplibre-gl-csp-worker.js")
     attributes["data-vg-catalogue"] = ui.href("/catalogue")
     attributes["data-vg-msg-count-0"] = requestCountText(ui, 0)

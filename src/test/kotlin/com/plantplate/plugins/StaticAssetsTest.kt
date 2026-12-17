@@ -48,7 +48,7 @@ class StaticAssetsTest {
   @Test
   fun assetUrlsAreVersionedByContentAndServeTheFile() = testApplication {
     install(t)
-    for (path in listOf("css/bootstrap.min.css", "css/app.css", "css/fonts.css", "img/logo.svg", "js/suggest.js", "js/map.js", "map/style.json")) {
+    for (path in listOf("css/bootstrap.min.css", "css/app.css", "css/fonts.css", "img/logo.svg", "js/suggest.js", "js/map.js", "map/style.json", "map/style.en.json")) {
       val bytes = resource("static/$path")
       val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }.take(10)
       val url = StaticAssets.url(path)
@@ -135,14 +135,18 @@ class StaticAssetsTest {
       assertEquals(pin, sri, "$name changed: review it, then update the pin")
     }
     assertTrue("Open Font License" in String(resource("static/map/fonts/OFL.txt"), Charsets.UTF_8))
-    val style = String(resource("static/map/style.json"), Charsets.UTF_8)
-    // No sprite, glyphs from this site only, both sources from the tile base; only the shipped fonts.
-    assertFalse("\"sprite\"" in style || "icon-image" in style, "no sprite")
-    assertTrue("\"glyphs\":\"PP_ORIGIN/static/map/fonts/{fontstack}/{range}.pbf\"" in style, "glyphs")
-    assertTrue("pmtiles://PP_TILES/basemap.pmtiles" in style && "pmtiles://PP_TILES/places.pmtiles" in style, "sources")
-    assertEquals(2, Regex("://").findAll(style).count(), "no other URL")
-    val fonts = Regex("\"(Noto Sans [A-Za-z ]+)\"").findAll(style).map { it.groupValues[1] }.toSet()
-    assertEquals(setOf("Noto Sans Regular", "Noto Sans Medium"), fonts)
+    val fonts = setOf("Noto Sans Regular", "Noto Sans Medium")
+    for ((file, lang) in listOf("style.json" to "de", "style.en.json" to "en")) {
+      val style = String(resource("static/map/$file"), Charsets.UTF_8)
+      // No sprite, glyphs from this site only, both sources from the tile base; only the shipped fonts.
+      assertFalse("\"sprite\"" in style || "icon-image" in style, "no sprite")
+      assertTrue("\"glyphs\":\"PP_ORIGIN/static/map/fonts/{fontstack}/{range}.pbf\"" in style, "glyphs")
+      assertTrue("pmtiles://PP_TILES/basemap.pmtiles" in style && "pmtiles://PP_TILES/places.pmtiles" in style, "sources")
+      assertEquals(2, Regex("://").findAll(style).count(), "no other URL")
+      assertEquals(fonts, Regex("\"(Noto Sans [A-Za-z ]+)\"").findAll(style).map { it.groupValues[1] }.toSet())
+      assertTrue("\"name:$lang\"" in style, "$file labels in $lang")
+      if (lang == "en") assertFalse("\"name:de\"" in style, "$file has no German names")
+    }
     install(t)
     for (font in fonts) {
       for (range in listOf("0-255", "256-511")) {
@@ -247,6 +251,7 @@ class StaticAssetsTest {
     /** `static/map/` file to SHA-384: the generated style, the glyph ranges (protomaps/basemaps-assets) and their licence. */
     val MAP_FILES = mapOf(
       "style.json" to "sha384-u90vaBdyoRX6C5FEiDppPjtBaGKY+s9eKohURct/R5fabLoLSB8bnsC98GSqdHUP",
+      "style.en.json" to "sha384-++SIZo6tCgalJY6zyZuCJPMUNMmBIxpJNZ9/XMeP3czGwyU/HgCFjEIYRUF0++H1",
       "fonts/Noto Sans Regular/0-255.pbf" to "sha384-FjHEFFH28lL/4wsb1N0ZTA15vKVKx+ANN9uUp95x5T+P/imyj0cC7KRXl7UzIBRH",
       "fonts/Noto Sans Regular/256-511.pbf" to "sha384-Hv/Jc7siGSKYD2Kk7GZLMd8P22Xd5jB77RMll124ZhyWHFHQmHHqVTvQyMhjg7eA",
       "fonts/Noto Sans Medium/0-255.pbf" to "sha384-tmFjGdd1KAy/rADxcSPG19LR8mc8yR3lWeGt+Z6pPhfRP6j/sPEbj4n3BVpC6iP5",
