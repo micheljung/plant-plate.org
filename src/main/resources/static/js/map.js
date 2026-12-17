@@ -15,9 +15,44 @@
 (function () {
   "use strict";
 
+  /* CH or DE from the timezone, else from the first language tag that carries a CH or DE region; null otherwise. Nothing leaves the browser. */
+  function guessRegion(zone, languages) {
+    if (typeof zone === "string" && Object.prototype.hasOwnProperty.call(REGION_BY_ZONE, zone)) return REGION_BY_ZONE[zone];
+    var list = Array.isArray(languages) ? languages : [];
+    for (var i = 0; i < list.length; i++) {
+      var m = /^[a-z]{2,3}-([a-z]{2})(-|$)/i.exec(String(list[i]));
+      if (m) {
+        var region = m[1].toUpperCase();
+        if (region === "CH" || region === "DE") return region;
+      }
+    }
+    return null;
+  }
+
+  function startBounds() {
+    var zone = null;
+    try {
+      zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    } catch (e) {
+      zone = null;
+    }
+    var languages = [];
+    try {
+      languages = navigator.languages && navigator.languages.length ? Array.prototype.slice.call(navigator.languages) : [navigator.language];
+    } catch (e) {
+      languages = [];
+    }
+    var region = guessRegion(zone, languages);
+    return region ? REGION_BOUNDS[region] : BOUNDS;
+  }
+
   /* The initial view (Switzerland and Germany), how far it pans and zooms; adjust with the dataset. */
   var BOUNDS = [[5.5, 45.6], [15.5, 55.1]];
   var MAX_BOUNDS = [[1.5, 43.0], [19.5, 57.5]];
+  /* Start views for a visitor whose browser timezone, else language region, says Switzerland or Germany. */
+  var REGION_BOUNDS = { CH: [[5.9, 45.7], [10.6, 47.9]], DE: [[5.8, 47.2], [15.1, 55.1]] };
+  var REGION_BY_ZONE = { "Europe/Zurich": "CH", "Europe/Berlin": "DE", "Europe/Busingen": "DE" };
+  var START = startBounds();
   var MIN_ZOOM = 4;
   var MAX_ZOOM = 17;
   var LAYER = "vg-places";
@@ -197,7 +232,7 @@
   /* The initial view, refit to the current size while nothing is selected (padding is zero then). */
   function captureOverview() {
     if (selectedRef !== null) return;
-    var camera = map.cameraForBounds(BOUNDS);
+    var camera = map.cameraForBounds(START);
     if (camera && camera.center && typeof camera.zoom === "number") {
       overview = { center: camera.center, zoom: camera.zoom };
     }
@@ -313,7 +348,7 @@
       map = new maplibregl.Map({
         container: box,
         style: style,
-        bounds: BOUNDS,
+        bounds: START,
         maxBounds: MAX_BOUNDS,
         minZoom: MIN_ZOOM,
         maxZoom: MAX_ZOOM,
