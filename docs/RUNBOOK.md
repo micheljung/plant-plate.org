@@ -670,14 +670,29 @@ Content` with `Content-Range`, keep the ETag stable and not compress the body. T
 ### Measured sizes and zoom range
 
 Spike gate P2-0: the first-load bytes and the zoom range must be agreed with the owner before the first
-production build. Until then the default is `MAXZOOM=12`. Nothing below has been measured; the operator
-fills the table from the first real build.
+production build. Until the owner picks, the default is `MAXZOOM=12`.
 
-| File | MAXZOOM | File size | First-load bytes (landing page) | Status |
+Measured 2026-12-17 with the two scripts (basemap from the Protomaps build `20261216`, places from the
+Geofabrik extracts of that day, 202,796 features). First-load bytes are not a browser measurement: the
+app needs `TILES_BASE_URL` on https port 443, so they were computed by reading the files with the PMTiles
+library for the tiles the initial view loads (desktop 1280x720: four z5 tiles; phone 390x500: one z4
+tile), gzip as on the wire, plus the gzip size of the static map assets (about 399 KB: MapLibre 249 KB,
+worker 124 KB, pmtiles 8 KB, css 10 KB, `map.js` 4 KB, `style.json` 4 KB; glyph files, up to about 93 KB,
+come on top when labels show). The tile bytes do not depend on `MAXZOOM` for the basemap (the initial
+view is z4/z5); only the places layer changes, because tippecanoe thins the low zooms harder the higher
+`-z` is.
+
+| File | MAXZOOM | File size | Initial tiles, desktop (gzip) | Status |
 |---|---|---|---|---|
-| `basemap.pmtiles` | 10 | | | NOT YET MEASURED |
-| `basemap.pmtiles` | 12 | | | NOT YET MEASURED |
-| `basemap.pmtiles` | 14 | | | NOT YET MEASURED |
-| `places.pmtiles` (points) | 10 | | | NOT YET MEASURED |
-| `places.pmtiles` (points) | 12 | | | NOT YET MEASURED |
-| `places.pmtiles` (points) | 14 | | | NOT YET MEASURED |
+| `basemap.pmtiles` | 10 | 188.6 MB | 391 KB | measured |
+| `basemap.pmtiles` | 12 | 1.04 GB | 391 KB | measured |
+| `basemap.pmtiles` | 14 | 4.14 GB | 391 KB | measured |
+| `places.pmtiles` (points) | 10 | 14.9 MB | 104 KB | measured |
+| `places.pmtiles` (points) | 12 | 18.7 MB | 20 KB | measured |
+| `places.pmtiles` (points) | 14 | 30.9 MB | 4 KB | measured |
+
+Pin density: at `MAXZOOM` the densest tiles (Berlin, Zürich, München, Hamburg centres) hold every source
+feature (the counts include tippecanoe's tile buffer), so `--drop-densest-as-needed` thins nothing at the
+maximum zoom for 10, 12 or 14. Below the maximum it does: the z5 overview carries about 100 KB of pins at
+`MAXZOOM=10`, about 20 KB at 12 and about 4 KB at 14, i.e. a sparser country view the higher the maximum.
+Owner decision (maxzoom) still open: NOT YET AGREED.
