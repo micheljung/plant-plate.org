@@ -587,20 +587,27 @@ body > footer a:hover {
   }
 }
 
-/* Desktop with the map (only with TILES_BASE_URL): the map is the hero's background. Text, form and pick
-   stage sit in a left column on a paper fade (::after, no pointer events), the map stays live on the
-   right; its legend, status and panel move to the right edge. Below 992px the map stays under the form. */
-@media (min-width: 992px) {
+/* Wide screens with the map (only with TILES_BASE_URL): the hero's content column becomes one rounded card
+   with the map as its background. Text, form and pick stage sit in a left column on a paper fade
+   (::after, no pointer events), the map stays live on the right; its legend, status and panel move to the
+   right edge. Below 1200px the map stays under the form. */
+@media (min-width: 1200px) {
   .vg-hero:has(.vg-map) {
-    position: relative;
-    min-height: 680px;
-    padding: 3.5rem 0;
+    padding: 2.5rem 0;
     text-align: left;
-    background: var(--vg-map-bg);
-    overflow: hidden;
   }
 
-  .vg-hero:has(.vg-map)::after {
+  .vg-hero:has(.vg-map) .container {
+    position: relative;
+    min-height: 680px;
+    padding: 3.5rem 3rem;
+    overflow: hidden;
+    background: var(--vg-map-bg);
+    border: 1px solid var(--vg-map-line);
+    border-radius: var(--vg-radius-xl);
+  }
+
+  .vg-hero:has(.vg-map) .container::after {
     content: "";
     position: absolute;
     inset: 0;
@@ -609,16 +616,16 @@ body > footer a:hover {
     background: linear-gradient(
       90deg,
       var(--vg-bg) 0,
-      rgba(245, 243, 236, 0.97) calc(max(0px, 50% - 600px) + 560px),
-      rgba(245, 243, 236, 0.55) calc(max(0px, 50% - 600px) + 760px),
-      rgba(245, 243, 236, 0) calc(max(0px, 50% - 600px) + 980px)
+      rgba(245, 243, 236, 0.97) 620px,
+      rgba(245, 243, 236, 0.55) 780px,
+      rgba(245, 243, 236, 0) 980px
     );
   }
 
   .vg-hero:has(.vg-map) .container > :not(.vg-map) {
     position: relative;
     z-index: 2;
-    max-width: 580px;
+    max-width: 540px;
     margin-inline: 0;
   }
 
