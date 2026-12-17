@@ -647,7 +647,18 @@ and replace the files in the bucket. Replacing a file while visitors read it can
 header and body for a request in flight; upload under the same key last, and keep the old object
 cache-lifetime short (for example `Cache-Control: public, max-age=3600`).
 
-**Upload.**
+**Production (mj-server).** The tiles are not in a bucket: Caddy serves `/persist/plant-plate-tiles` under
+`https://plant-plate.org/tiles` (same origin as the app, so no CORS; no `encode`, so `Range` gives `206`;
+`Cache-Control: public, max-age=3600`), and `TILES_BASE_URL=https://plant-plate.org/tiles`. A systemd timer
+in the `mj-server` repo (`modules/plant-plate.nix`) rebuilds both files monthly on the server: the basemap
+with `scripts/build-basemap-pmtiles.sh latest`, the points with `scripts/build-places-pmtiles.sh` and
+`PLACES_GEOJSON_CMD` running `com.plantplate.tools.PlacesGeoJsonKt` from the pinned app image, then moves
+each finished file into place (same filesystem, so the replace is atomic). A failed build leaves the old
+files. Check with `systemctl status plant-plate-tiles.service` and `journalctl -u plant-plate-tiles`; start
+one by hand with `systemctl start plant-plate-tiles.service`. The sections below describe a separate
+bucket and apply only if the tiles move there.
+
+**Upload (bucket).**
 
 ```bash
 aws s3 cp build/basemap.pmtiles s3://BUCKET/PREFIX/basemap.pmtiles --content-type application/octet-stream
