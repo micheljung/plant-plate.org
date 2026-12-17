@@ -669,8 +669,8 @@ Content` with `Content-Range`, keep the ETag stable and not compress the body. T
 
 ### Measured sizes and zoom range
 
-Spike gate P2-0: the first-load bytes and the zoom range must be agreed with the owner before the first
-production build. Until the owner picks, the default is `MAXZOOM=12`.
+Spike gate P2-0: the first-load bytes and the zoom range were agreed with the owner on 2026-12-17:
+`MAXZOOM=12`, the default of both scripts.
 
 Measured 2026-12-17 with the two scripts (basemap from the Protomaps build `20261216`, places from the
 Geofabrik extracts of that day, 202,796 features). First-load bytes are not a browser measurement: the
@@ -701,4 +701,4 @@ about 1.24 MB on the wire, in a 2560x1311 window (larger than the 1280x720 model
 Of that, the HTML is 7 KB, `/tiles` 453 KB (12 range requests, headers included), the map's glyph files
 283 KB (six files; more than the 93 KB estimated above), MapLibre, its worker and pmtiles 276 KB, and the
 page's own Inter and Space Grotesk fonts 71 KB. A phone-sized window was not measured.
-Owner decision (maxzoom) still open: NOT YET AGREED.
+Owner decision (2026-12-17): `MAXZOOM=12`.
