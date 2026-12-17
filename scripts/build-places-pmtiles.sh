@@ -4,6 +4,9 @@
 # Usage:   scripts/build-places-pmtiles.sh [workdir]        (default workdir: ./build/places)
 # Env:     MAXZOOM      optional integer 0..16, default 12; tippecanoe -z maximum zoom.
 #          KEEP_INPUTS  1 keeps downloaded extracts however old; otherwise a file older than 7 days is downloaded again.
+#          PLACES_GEOJSON_CMD  optional command that reads osmium geojsonseq on stdin and writes the allowlisted
+#          point features on stdout (a shell string, run with bash -c); default `./gradlew -q placesGeoJson` in the
+#          repository, so a host without a checkout can run the same class from the app image.
 #          --drop-densest-as-needed thins the densest tiles at EVERY zoom, also at MAXZOOM, when a tile would exceed
 #          tippecanoe's size or feature limit, so a dense city can lose pins even at the maximum zoom. Nothing
 #          selects "no dropping at the maximum zoom only"; check the pin counts of dense cities in the result.
@@ -43,7 +46,11 @@ done
 osmium merge --overwrite -o places.osm.pbf switzerland-places.osm.pbf germany-places.osm.pbf
 osmium export --overwrite --add-unique-id=type_id -f geojsonseq -o places.geojsonseq places.osm.pbf
 
-(cd "$root" && ./gradlew -q placesGeoJson) < places.geojsonseq > places.geojsonl
+if [ -n "${PLACES_GEOJSON_CMD:-}" ]; then
+  bash -c "$PLACES_GEOJSON_CMD" < places.geojsonseq > places.geojsonl
+else
+  (cd "$root" && ./gradlew -q placesGeoJson) < places.geojsonseq > places.geojsonl
+fi
 
 tippecanoe -o places.pmtiles -l places -z "$maxzoom" --drop-densest-as-needed \
   -y osm_ref -y name -y street -y city -y website --force places.geojsonl
