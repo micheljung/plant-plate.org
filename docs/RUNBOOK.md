@@ -604,6 +604,17 @@ output), `curl`, a JDK 25 for `./gradlew`, and the `pmtiles` CLI (go-pmtiles; `p
 `--bbox` and `--maxzoom` is documented at https://docs.protomaps.com/pmtiles/cli). The `aws` CLI (or another
 S3 client) uploads.
 
+**Dry run (issue #25, 2026-12-17).** Both scripts ran end to end with osmium-tool 1.18.0 and 1.19.0,
+tippecanoe v2.53.0 and the go-pmtiles CLI. Confirmed: `nwr/amenity=restaurant,cafe,fast_food` and
+`--add-unique-id=type_id` give ids `n<k>`, `w<k>` (a closed way as LineString) and `a<k>` (area: way `k/2`
+for even k, relation `(k-1)/2` for odd k; a closed way arrives twice, as `w23764472` and `a47528944`, and
+the points step keeps one); on the Switzerland extract 29,824 exported lines became 25,094 places, all with
+an `osm_ref` of the form `node/123`, `way/45` or `relation/6` (the keys of `/map/counts.json`) and exactly
+the five allowlisted properties; tippecanoe accepts the `-y` flags; `./gradlew -q placesGeoJson` pipes stdin
+to stdout cleanly (Gradle prints nothing else to stdout; its summary goes to stderr). `PlacesGeoJsonTest`
+runs a fixture of real osmium output (`src/test/resources/osmium-places.geojsonseq`, e-mail and phone
+values replaced). The build URL form `https://build.protomaps.com/<YYYYMMDD>.pmtiles` answers 200.
+
 **Commands.**
 
 ```bash
