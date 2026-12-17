@@ -32,6 +32,7 @@
   var reduced = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   var counts = {};
   var map = null;
+  var maplibregl = null;
   var loaded = false;
 
   root.hidden = false;
@@ -42,7 +43,7 @@
     root.classList.add("vg-map-off");
   }
 
-  if (!window.maplibregl || !window.pmtiles || !window.fetch || !window.Promise || !window.URL ||
+  if (!window.pmtiles || !window.fetch || !window.Promise || !window.URL ||
     !window.CustomEvent || !panel.replaceChildren) {
     unavailable();
     return;
@@ -298,17 +299,13 @@
     }
   });
 
-  maplibregl.setWorkerUrl(root.getAttribute("data-vg-worker"));
-  maplibregl.addProtocol("pmtiles", new pmtiles.Protocol().tile);
-
-  /* Fetched once; without it every pin shows "no requests". */
-  var countsReady = getJson(root.getAttribute("data-vg-counts")).then(function (data) {
-    if (data && typeof data === "object" && !Array.isArray(data)) counts = data;
-  }).catch(function () {
-    counts = {};
-  });
-
-  getJson(root.getAttribute("data-vg-style")).then(function (style) {
+  /* MapLibre 6 is an ES module (no CSP build any more): loaded by dynamic import from the same origin. */
+  import(root.getAttribute("data-vg-lib")).then(function (lib) {
+    maplibregl = lib;
+    maplibregl.setWorkerUrl(root.getAttribute("data-vg-worker"));
+    maplibregl.addProtocol("pmtiles", new pmtiles.Protocol().tile);
+    return getJson(root.getAttribute("data-vg-style"));
+  }).then(function (style) {
     var base = root.getAttribute("data-vg-tiles") || "";
     style.glyphs = String(style.glyphs).replace("PP_ORIGIN", location.origin);
     for (var key in style.sources) {
@@ -318,6 +315,13 @@
     }
     start(style, countsReady);
   }).catch(unavailable);
+
+  /* Fetched once; without it every pin shows "no requests". */
+  var countsReady = getJson(root.getAttribute("data-vg-counts")).then(function (data) {
+    if (data && typeof data === "object" && !Array.isArray(data)) counts = data;
+  }).catch(function () {
+    counts = {};
+  });
 
   window.addEventListener("pageshow", function (event) {
     if (event.persisted) closePanel(false);

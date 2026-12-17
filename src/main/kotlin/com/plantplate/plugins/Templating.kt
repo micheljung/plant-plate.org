@@ -248,7 +248,7 @@ internal fun HTML.landingPage(
 
 /** The hero map's stylesheet and scripts (under `/static`), in load order; only on `/` and only with `TILES_BASE_URL`. */
 internal val MAP_STYLESHEETS = listOf("vendor/maplibre-gl.css")
-internal val MAP_SCRIPTS = listOf("vendor/maplibre-gl-csp.js", "vendor/pmtiles.js", "js/map.js")
+internal val MAP_SCRIPTS = listOf("vendor/pmtiles.js", "js/map.js")
 
 /**
  * The hero map (`div#vg-map`, hidden until `map.js` runs, so without the script nothing of it shows):
@@ -265,7 +265,8 @@ private fun FlowContent.heroMap(ui: UiLang, tilesBaseUrl: String) {
     attributes["data-vg-tiles"] = tilesBaseUrl
     attributes["data-vg-counts"] = "/map/counts.json"
     attributes["data-vg-style"] = StaticAssets.url(ui.t(de = "map/style.json", en = "map/style.en.json"))
-    attributes["data-vg-worker"] = StaticAssets.url("vendor/maplibre-gl-csp-worker.js")
+    attributes["data-vg-lib"] = StaticAssets.url("vendor/maplibre-gl.mjs")
+    attributes["data-vg-worker"] = StaticAssets.url("vendor/maplibre-gl-worker.mjs")
     attributes["data-vg-catalogue"] = ui.href("/catalogue")
     attributes["data-vg-msg-count-0"] = requestCountText(ui, 0)
     attributes["data-vg-msg-count-1"] = requestCountText(ui, 1)

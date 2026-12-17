@@ -207,7 +207,8 @@ class LandingPageTest {
           for (attribute in listOf(
             "class=\"vg-map\"", "hidden", "role=\"region\"", "data-vg-tiles=\"https://tiles.example.org/plant-plate\"",
             "data-vg-counts=\"/map/counts.json\"", "data-vg-style=\"${StaticAssets.url(if (path.endsWith("en")) "map/style.en.json" else "map/style.json")}\"",
-            "data-vg-worker=\"${StaticAssets.url("vendor/maplibre-gl-csp-worker.js")}\"",
+            "data-vg-lib=\"${StaticAssets.url("vendor/maplibre-gl.mjs")}\"",
+            "data-vg-worker=\"${StaticAssets.url("vendor/maplibre-gl-worker.mjs")}\"",
           ) + strings) {
             assertTrue(attribute in map, "$path: $attribute in $map")
           }
@@ -222,8 +223,8 @@ class LandingPageTest {
           for (part in listOf("id=\"vg-map-canvas\"", "class=\"vg-map-legend\"", "id=\"vg-map-status\"")) assertTrue(part in inside, "$path: $part")
           assertTrue(Regex("<div\\b[^>]*id=\"vg-map-panel\"[^>]*hidden[^>]*></div>").containsMatchIn(inside), "$path: empty hidden panel")
           assertTrue(Regex("<a href=\"https://www.openstreetmap.org/copyright\" rel=\"noopener noreferrer\">[^<]+</a> \\(ODbL\\) · <a href=\"https://protomaps.com\" rel=\"noopener noreferrer\">Protomaps</a>").containsMatchIn(inside), "$path: attribution")
-          // The scripts: suggest.js, then MapLibre, PMTiles and map.js, nothing else; the map stylesheet once.
-          assertEquals(4, Regex("<script\\b").findAll(body).count(), path)
+          // The scripts: suggest.js, then PMTiles and map.js (MapLibre is imported by map.js), nothing else; the map stylesheet once.
+          assertEquals(3, Regex("<script\\b").findAll(body).count(), path)
           val positions = (listOf(SUGGEST_SCRIPT_TAG) + MAP_SCRIPT_TAGS).map { tag -> body.indexOf(tag).also { assertTrue(it >= 0, "$path: $tag") } }
           assertEquals(positions.sorted(), positions, "$path: script order")
           assertEquals(1, Regex("<link href=\"${Regex.escape(StaticAssets.url("vendor/maplibre-gl.css"))}\" rel=\"stylesheet\">").findAll(body).count(), path)

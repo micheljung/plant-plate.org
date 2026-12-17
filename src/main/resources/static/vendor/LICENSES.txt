@@ -1,6 +1,6 @@
 Vendored third-party libraries, copied unchanged from the npm packages.
 
-MapLibre GL JS 5.24.2 (npm maplibre-gl, dist/maplibre-gl-csp.js, maplibre-gl-csp-worker.js, maplibre-gl.css)
+MapLibre GL JS 6.22.0 (npm maplibre-gl, dist/maplibre-gl.mjs, maplibre-gl-worker.mjs, maplibre-gl.css)
 Licence: BSD-3-Clause
 
 Copyright (c) 2023, MapLibre contributors

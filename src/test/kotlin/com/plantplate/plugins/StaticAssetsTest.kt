@@ -205,7 +205,7 @@ class StaticAssetsTest {
     }
   }
 
-  /** MapLibre GL JS 5.24.2 (CSP build) and PMTiles 4.5.0, copied unchanged from npm, with their licences. */
+  /** MapLibre GL JS 6.22.0 (ES modules) and PMTiles 4.5.0, copied unchanged from npm, with their licences. */
   @Test
   fun vendoredLibrariesAreThePinnedFiles() {
     for ((name, pin) in VENDOR + ("LICENSES.txt" to VENDOR_LICENSES_SHA384)) {
@@ -216,8 +216,10 @@ class StaticAssetsTest {
 
   @Test
   fun vendoredScriptsNeverEvaluateStrings() {
-    for (name in VENDOR.keys.filter { it.endsWith(".js") }) {
-      val text = resource("static/vendor/$name").decodeToString()
+    for (name in VENDOR.keys.filter { it.endsWith(".js") || it.endsWith(".mjs") }) {
+      /* The worker's fallback for classic workers (importScripts) calls globalThis.eval; the module worker
+         never reaches it and the CSP has no 'unsafe-eval'. It is the only occurrence allowed. */
+      val text = resource("static/vendor/$name").decodeToString().replace("globalThis.eval(n)", "")
       assertFalse(text.contains("eval("), "$name uses eval(")
       assertFalse(text.contains("new Function("), "$name uses new Function(")
     }
@@ -246,7 +248,7 @@ class StaticAssetsTest {
     /** Bootstrap 5.3.9 `dist/css/bootstrap.min.css`, the SRI hash published on getbootstrap.com. */
     const val SUGGEST_JS_SHA384 = "sha384-G5YD+rLwiBSX3y9MvtUGysnm6TQ8pJo0QLvkb4zu2xCjqsEn2RKDRmLaKHmKegtR"
 
-    const val MAP_JS_SHA384 = "sha384-m+hAD5ARdswRH9OMCDKX35AA6FtQOWnElEmpJszczQffJsd4LRsVd5MjSRSq6/iT"
+    const val MAP_JS_SHA384 = "sha384-21WgBm5/nR/XZNJVvAHN+tPD6UE4NSo1EMGGYrLz+J7nRpzG5vK3dhvOYK1hR/ts"
 
     /** `static/map/` file to SHA-384: the generated style, the glyph ranges (protomaps/basemaps-assets) and their licence. */
     val MAP_FILES = mapOf(
@@ -273,13 +275,13 @@ class StaticAssetsTest {
 
     /** `static/vendor/` file to SHA-384. */
     val VENDOR = mapOf(
-      "maplibre-gl-csp.js" to "sha384-F6/1wM9d/3JIfP0V/KiOfX2G+aMWTo7I3vxwyiyk2ODjb3kmCzDn+q+cBieUbRYX",
-      "maplibre-gl-csp-worker.js" to "sha384-ESGh6+oFrB2JDf08t5ep2qQL17vFeGFwyx6GOb/NwjiNdPbBnramAcW88OpHSF9u",
-      "maplibre-gl.css" to "sha384-uTttxo/aOKbdE5RlD/SPzSDoDmNvGlUYPjONi2MN/b7c9HPSvW07OIuyP7uL6jxK",
+      "maplibre-gl.mjs" to "sha384-b/+WndgAfRx18rL8sxDgBQxaX8wwW5DoPPgbnWVjMsnTEEEIQYduyRhrDkAJRZmj",
+      "maplibre-gl-worker.mjs" to "sha384-Tn2t8J83he9JYuGmgZ+EfG2zKMMSR4G0aeEly77McqDiUiAlhUKOBvJM0lGKy7bj",
+      "maplibre-gl.css" to "sha384-JF+nm1xJ1Wse+O5mj+7zpKoPWmNhYx6UJf/zX+dqkO6GfbdjW/xnduVFSSPStPdA",
       "pmtiles.js" to "sha384-pbKNZbDshUsLnZMIVsn/t+j3xEY9PGfuX5Z22l5rcy/obXz3EwaMx1F5d9sRsJMn",
     )
 
-    const val VENDOR_LICENSES_SHA384 = "sha384-dJgGmK/b1brKqXUZkidVnb/edS/WScBR5MCnZ3cYy8E41nbWacnC6BH+/fhY5blC"
+    const val VENDOR_LICENSES_SHA384 = "sha384-2Bl9OzYlBN/PrYYF2ryv4s80r+gzQxuObFOe68OLcdjCMcmD31+PbJ+aST2DCFEU"
 
     const val BOOTSTRAP_SRI = "sha384-yEPZ7jP9S0QKiUQ0m3jjsO4ProIW7wvR9gXkI7JOGa2XVsw53Yke2bsdkBbjmmiX"
   }

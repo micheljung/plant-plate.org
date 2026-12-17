@@ -11,6 +11,6 @@ internal fun mapCsp(origin: String): String = PUBLIC_CSP.replace("connect-src 's
 internal val SUGGEST_SCRIPT_TAG = """<script src="${com.plantplate.plugins.StaticAssets.url("js/suggest.js")}" defer="defer"></script>"""
 
 /** The hero map's script tags (only on `/` with `TILES_BASE_URL`), in load order, after [SUGGEST_SCRIPT_TAG]. */
-internal val MAP_SCRIPT_TAGS = listOf("vendor/maplibre-gl-csp.js", "vendor/pmtiles.js", "js/map.js").map {
+internal val MAP_SCRIPT_TAGS = listOf("vendor/pmtiles.js", "js/map.js").map {
   """<script src="${com.plantplate.plugins.StaticAssets.url(it)}" defer="defer"></script>"""
 }
