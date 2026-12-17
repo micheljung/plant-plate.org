@@ -587,57 +587,61 @@ body > footer a:hover {
   }
 }
 
-/* Wide screens with the map (only with TILES_BASE_URL): the hero's content column becomes one rounded card
-   with the map as its background. Text, form and pick stage sit in a left column on a paper fade
-   (::after, no pointer events), the map stays live on the right; its legend, status and panel move to the
-   right edge. Below 1200px the map stays under the form. */
+/* Wide screens with a running map (only with TILES_BASE_URL): the hero's content column becomes one rounded
+   card with the map filling it. Eyebrow, headline, lead, form and pick stage sit in a white card
+   (.vg-hero-card) floating top-left over the map; the legend, status and panel stay at the right edge. No
+   overflow on the card or the form: the suggestion list overlays the map. Only the pick result scrolls.
+   Without JS or with a failed map library (hidden, .vg-map-off) and below 1200px the map stays under the form. */
 @media (min-width: 1200px) {
-  .vg-hero:has(.vg-map) {
+  .vg-hero:has(.vg-map:not([hidden]):not(.vg-map-off)) {
     padding: 2.5rem 0;
     text-align: left;
   }
 
-  .vg-hero:has(.vg-map) .container {
+  .vg-hero:has(.vg-map:not([hidden]):not(.vg-map-off)) .container {
     position: relative;
-    min-height: 680px;
-    padding: 3.5rem 3rem;
+    min-height: 760px;
+    padding: 0;
     overflow: hidden;
     background: var(--vg-map-bg);
     border: 1px solid var(--vg-map-line);
     border-radius: var(--vg-radius-xl);
   }
 
-  .vg-hero:has(.vg-map) .container::after {
-    content: "";
+  .vg-hero:has(.vg-map:not([hidden]):not(.vg-map-off)) .vg-hero-card {
     position: absolute;
-    inset: 0;
-    z-index: 1;
-    pointer-events: none;
-    background: linear-gradient(
-      90deg,
-      var(--vg-bg) 0,
-      rgba(245, 243, 236, 0.97) 620px,
-      rgba(245, 243, 236, 0.55) 780px,
-      rgba(245, 243, 236, 0) 980px
-    );
+    top: 1.5rem;
+    left: 1.5rem;
+    z-index: 3;
+    width: 400px;
+    padding: 1.75rem;
+    background: #fff;
+    border-radius: var(--vg-radius-lg);
+    box-shadow: var(--vg-shadow-lg);
   }
 
-  .vg-hero:has(.vg-map) .container > :not(.vg-map) {
-    position: relative;
-    z-index: 2;
-    max-width: 540px;
-    margin-inline: 0;
+  .vg-hero:has(.vg-map:not([hidden]):not(.vg-map-off)) .vg-hero-card h1 {
+    font-size: clamp(1.75rem, 2.4vw, 2.25rem);
   }
 
-  .vg-hero:has(.vg-map) h1 {
-    font-size: clamp(2.25rem, 4vw, 3.25rem);
-  }
-
-  .vg-hero:has(.vg-map) .vg-lead {
+  .vg-hero:has(.vg-map:not([hidden]):not(.vg-map-off)) .vg-hero-card .vg-lead {
     margin-left: 0;
+    font-size: 1rem;
   }
 
-  .vg-hero .vg-map {
+  .vg-hero:has(.vg-map:not([hidden]):not(.vg-map-off)) .vg-hero-card .vg-form {
+    margin-top: 1.25rem;
+    padding: 0;
+    border: 0;
+    box-shadow: none;
+  }
+
+  .vg-hero:has(.vg-map:not([hidden]):not(.vg-map-off)) .vg-hero-card #vg-pick-result {
+    max-height: calc(760px - 3rem - 26rem);
+    overflow-y: auto;
+  }
+
+  .vg-hero:has(.vg-map:not([hidden]):not(.vg-map-off)) .vg-map {
     position: absolute;
     inset: 0;
     z-index: 0;
@@ -645,20 +649,20 @@ body > footer a:hover {
     margin: 0;
   }
 
-  .vg-hero .vg-map-frame {
+  .vg-hero:has(.vg-map:not([hidden]):not(.vg-map-off)) .vg-map-frame {
     height: 100%;
     border: 0;
     border-radius: 0;
   }
 
-  .vg-hero .vg-map-legend {
+  .vg-hero:has(.vg-map:not([hidden]):not(.vg-map-off)) .vg-map-legend {
     left: auto;
     right: 1.25rem;
     bottom: 2.25rem;
     z-index: 2;
   }
 
-  .vg-hero .vg-map-status {
+  .vg-hero:has(.vg-map:not([hidden]):not(.vg-map-off)) .vg-map-status {
     left: auto;
     right: 4.5rem;
     top: 1.25rem;
@@ -666,8 +670,8 @@ body > footer a:hover {
     z-index: 2;
   }
 
-  .vg-hero .vg-map-panel,
-  .vg-hero .vg-map:has(.vg-map-panel:not([hidden])) .vg-map-panel {
+  .vg-hero:has(.vg-map:not([hidden]):not(.vg-map-off)) .vg-map-panel,
+  .vg-hero:has(.vg-map:not([hidden]):not(.vg-map-off)) .vg-map:has(.vg-map-panel:not([hidden])) .vg-map-panel {
     position: absolute;
     top: 4.5rem;
     right: 1.25rem;
@@ -680,7 +684,7 @@ body > footer a:hover {
     text-align: left;
   }
 
-  .vg-hero .vg-map-attrib {
+  .vg-hero:has(.vg-map:not([hidden]):not(.vg-map-off)) .vg-map-attrib {
     position: absolute;
     right: 1.25rem;
     bottom: 0.5rem;

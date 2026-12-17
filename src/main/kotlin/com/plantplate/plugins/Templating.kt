@@ -114,7 +114,8 @@ internal fun FlowContent.honeypot(ui: UiLang) {
  * decoration (`aria-hidden`), its legend carries the counts. The mail preview shows the UI language's
  * template; the other one is folded into a `<details>` block.
  *
- * With [tilesBaseUrl] (`TILES_BASE_URL`) the hero also carries the map ([heroMap]) and the page loads
+ * With [tilesBaseUrl] (`TILES_BASE_URL`) the hero text, form and pick stage sit in a `div.vg-hero-card` (from 1200px up
+ * a card floating over the map, see `app.css`) and the hero also carries the map ([heroMap], after the card) and the page loads
  * `vendor/maplibre-gl.css` and, after `suggest.js`, the vendored MapLibre and PMTiles scripts and
  * `js/map.js`; without it the hero has no map and the page no further script or stylesheet.
  */
@@ -127,19 +128,22 @@ internal fun HTML.landingPage(
   section(classes = "vg-hero") {
     id = "vg-hero"
     div(classes = "container") {
-      p(classes = "vg-eyebrow") { +ui.t(de = "Einladungen für pflanzliche Menüs", en = "Invitations for plant-based menus") }
-      h1 {
-        +ui.t(de = "Wo gibt's pflanzlich – ", en = "Where's the plant-based food – ")
-        span(classes = "vg-accent") { +ui.t(de = "klar gekennzeichnet?", en = "clearly labelled?") }
+      val heroContent: FlowContent.() -> Unit = {
+        p(classes = "vg-eyebrow") { +ui.t(de = "Einladungen für pflanzliche Menüs", en = "Invitations for plant-based menus") }
+        h1 {
+          +ui.t(de = "Wo gibt's pflanzlich – ", en = "Where's the plant-based food – ")
+          span(classes = "vg-accent") { +ui.t(de = "klar gekennzeichnet?", en = "clearly labelled?") }
+        }
+        p(classes = "vg-lead") {
+          +ui.t(
+            de = "Kennst du ein Restaurant, das pflanzliche Gerichte anbieten und klar kennzeichnen sollte? Wähl es aus, bestätige deine Anfrage per E-Mail, und wir laden es in deinem Auftrag freundlich ein.",
+            en = "Know a restaurant that should offer and clearly label plant-based dishes? Pick it, confirm your request by e-mail, and we'll send it a friendly invitation on your behalf.",
+          )
+        }
+        lookupForm(ui)
+        pickStage(ui, lookupTimeout)
       }
-      p(classes = "vg-lead") {
-        +ui.t(
-          de = "Kennst du ein Restaurant, das pflanzliche Gerichte anbieten und klar kennzeichnen sollte? Wähl es aus, bestätige deine Anfrage per E-Mail, und wir laden es in deinem Auftrag freundlich ein.",
-          en = "Know a restaurant that should offer and clearly label plant-based dishes? Pick it, confirm your request by e-mail, and we'll send it a friendly invitation on your behalf.",
-        )
-      }
-      lookupForm(ui)
-      pickStage(ui, lookupTimeout)
+      if (tilesBaseUrl != null) div(classes = "vg-hero-card", block = heroContent) else heroContent()
       if (tilesBaseUrl != null) heroMap(ui, tilesBaseUrl)
     }
   }

@@ -2,9 +2,12 @@ package com.plantplate.discovery
 
 import com.plantplate.i18n.Lang
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -72,8 +75,21 @@ class PhotonSuggestionSource internal constructor(
       val ref = OsmRef.parse("${text("osm_type")}${text("osm_id")}") ?: return@mapNotNull null
       val name = text("name") ?: return@mapNotNull null
       val street = text("street")?.let { street -> text("housenumber")?.let { "$street $it" } ?: street }
-      Suggestion(ref, name, street, text("city"), country)
+      val point = point(feature.jsonObject["geometry"])
+      Suggestion(ref, name, street, text("city"), country, point?.second, point?.first)
     }
+
+  /** `[lon, lat]` of a GeoJSON Point rounded to 5 decimals, or null for anything else (the row stays). */
+  private fun point(geometry: JsonElement?): Pair<Double, Double>? {
+    val g = geometry as? JsonObject ?: return null
+    if ((g["type"] as? JsonPrimitive)?.contentOrNull != "Point") return null
+    val c = g["coordinates"] as? JsonArray ?: return null
+    if (c.size < 2) return null
+    val lon = (c[0] as? JsonPrimitive)?.takeUnless { it.isString }?.doubleOrNull ?: return null
+    val lat = (c[1] as? JsonPrimitive)?.takeUnless { it.isString }?.doubleOrNull ?: return null
+    if (!lon.isFinite() || !lat.isFinite() || lon !in -180.0..180.0 || lat !in -90.0..90.0) return null
+    return Math.round(lon * 1e5) / 1e5 to Math.round(lat * 1e5) / 1e5
+  }
 
   companion object {
     const val MAX_RESPONSE_BYTES = 256L shl 10

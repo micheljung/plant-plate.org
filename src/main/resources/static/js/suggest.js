@@ -7,7 +7,10 @@
    bar, then the server's fragment, adopted through DOMParser only when the same-origin response
    carries X-VG-Fragment: 1 and is text/html. Without the stage (an older page) a pick only fills
    the form, and the visitor presses Search. The hero map (map.js) hands a pin's pick over as the
-   event vg:pick on the form. */
+   event vg:pick on the form (detail {name, ref}, optionally lon and lat).
+   Back to the map, also on the form: vg:focus (detail {ref, lon, lat}) on a pick with valid
+   coordinates, after the busy check; vg:clear on every edit of the name, on "New search" and on a
+   bfcache restore. A failed pick sends nothing, so the map keeps its zoom. */
 (function () {
   "use strict";
 
@@ -94,6 +97,27 @@
     return form.getAttribute("data-vg-country-" + code.toLowerCase()) || code;
   }
 
+  /* A row's lon and lat when both are finite numbers inside the map's bounds, else null; a row
+     without them is still a valid pick, it only does not move the map. */
+  function coords(item) {
+    if (!item || typeof item.lon !== "number" || typeof item.lat !== "number") return null;
+    if (!isFinite(item.lon) || !isFinite(item.lat)) return null;
+    if (item.lon < 1.5 || item.lon > 19.5 || item.lat < 43 || item.lat > 57.5) return null;
+    return { lon: item.lon, lat: item.lat };
+  }
+
+  /* Asks the hero map (map.js) to fly to the picked place; nothing without coordinates. */
+  function focusMap(ref, point) {
+    if (!point || !window.CustomEvent) return;
+    form.dispatchEvent(new CustomEvent("vg:focus", { detail: { ref: ref, lon: point.lon, lat: point.lat } }));
+  }
+
+  /* Asks the hero map to drop its selection and return to the overview. */
+  function clearMap() {
+    if (!window.CustomEvent) return;
+    form.dispatchEvent(new CustomEvent("vg:clear"));
+  }
+
   function pick(index) {
     cancelPending();
     if (busy) return;
@@ -102,6 +126,7 @@
     name.value = item.name;
     osm.value = item.ref;
     close();
+    focusMap(item.ref, coords(item));
     if (!inPlace) {
       announce(text("picked"));
       return;
@@ -337,6 +362,7 @@
   name.addEventListener("input", function () {
     /* Any edit drops an earlier pick: a stale ref must never travel with a different name. */
     osm.value = "";
+    clearMap();
     cancelPending();
     var query = name.value.trim();
     if (query.length < MIN_CHARS) {
@@ -407,12 +433,14 @@
       if (!control || !stage.contains(control)) return;
       event.preventDefault();
       if (busy) return;
+      clearMap();
       restore();
     });
   }
 
-  /* A pick handed over by the hero map (map.js, detail {name, ref}): the same flow as a picked
-     suggestion, then the stage (or, without it, the filled form) is scrolled into view. */
+  /* A pick handed over by the hero map (map.js, detail {name, ref}, optionally lon and lat): the
+     same flow as a picked suggestion, then below 1200px the stage (or, without it, the filled form)
+     is scrolled into view; from 1200px up the card over the map is already in view. */
   form.addEventListener("vg:pick", function (event) {
     var detail = event.detail;
     if (!detail || typeof detail.name !== "string" || detail.name === "" ||
@@ -425,18 +453,21 @@
     close();
     name.value = detail.name;
     osm.value = detail.ref;
+    focusMap(detail.ref, coords(detail));
     var smooth = !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    var wide = !!(window.matchMedia && window.matchMedia("(min-width: 1200px)").matches);
     if (!inPlace) {
       announce(text("picked"));
-      form.scrollIntoView({ block: "start", behavior: smooth ? "smooth" : "auto" });
+      if (!wide) form.scrollIntoView({ block: "start", behavior: smooth ? "smooth" : "auto" });
       return;
     }
     runPick();
-    stage.scrollIntoView({ block: "start", behavior: smooth ? "smooth" : "auto" });
+    if (!wide) stage.scrollIntoView({ block: "start", behavior: smooth ? "smooth" : "auto" });
   });
 
   window.addEventListener("pageshow", function (event) {
     if (event.persisted) {
+      clearMap();
       if (inPlace) resetStage();
       cancelPending();
       osm.value = "";

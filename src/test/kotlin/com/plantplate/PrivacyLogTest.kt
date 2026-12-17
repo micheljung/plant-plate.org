@@ -311,7 +311,7 @@ class PrivacyLogTest {
   fun noSuggestDataInAnyLogEventOrMetric() {
     val fragment = "Zq7frag"
     val refs = listOf("N7731", "W7732")
-    val secrets = mutableListOf(fragment, "Zq7Name", "Zq7strasse 9", "Zq7stadt", "zq7pick@pick.ch", "zq7pick", "pick.ch") + refs
+    val secrets = mutableListOf(fragment, "Zq7Name", "Zq7strasse 9", "Zq7stadt", "zq7pick@pick.ch", "zq7pick", "pick.ch", "47.98765", "8.12345") + refs
     val metrics = StringBuilder()
     TestModule(
       "RATE_LIMIT_PER_HOUR" to "100",
@@ -321,7 +321,7 @@ class PrivacyLogTest {
       "SUGGEST_RATE_LIMIT_PER_HOUR" to "5",
       "SUGGEST_TIMEOUT_SECONDS" to "1",
     ).use { m ->
-      m.suggestions.items = listOf(Suggestion(OsmRef.parse(refs[0])!!, "Zq7Name", "Zq7strasse 9", "Zq7stadt", Country.CH))
+      m.suggestions.items = listOf(Suggestion(OsmRef.parse(refs[0])!!, "Zq7Name", "Zq7strasse 9", "Zq7stadt", Country.CH, 47.98765, 8.12345))
       m.placeSource.byId[OsmRef.parse(refs[0])!!] = OsmPlace("node/7731", "Zq7Name", null, "zq7pick@pick.ch", street = "Zq7strasse 9", place = "Zq7stadt")
       testApplication {
         install(m)

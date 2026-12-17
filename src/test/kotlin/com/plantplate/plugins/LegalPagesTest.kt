@@ -98,6 +98,8 @@ class LegalPagesTest {
           val de = client.get("/privacy?lang=de").bodyAsText()
           assertEquals(enabled, "direkt von tiles.zq9.example. Dieser Server sieht dabei Ihre IP-Adresse" in de, "de, tiles=$enabled")
           assertEquals(enabled, "/map/counts.json" in de && "stündlich aktualisiert" in de, "de counts, tiles=$enabled")
+          assertEquals(enabled, "the map also loads map data for the area around that place from this server." in en, "en pick, tiles=$enabled")
+          assertEquals(enabled, "lädt die Karte auch die Kartendaten für die Umgebung dieses Orts von diesem Server." in de, "de pick, tiles=$enabled")
           assertEquals(false, "vegan" in en.lowercase() || "vegan" in de.lowercase())
         }
       }
