@@ -110,4 +110,22 @@ class PlacesGeoJsonTest {
   fun toleratesRecordSeparator() {
     assertTrue(placeFeature("\u001e" + fixture[0]) != null)
   }
+
+  @Test
+  fun realOsmiumOutputOfTheSwitzerlandExtract() {
+    val text = javaClass.getResource("/osmium-places.geojsonseq")!!.readText()
+    assertTrue(text.startsWith("\u001e"), "osmium writes an RS before every feature")
+    val result = placeLines(text.lineSequence()).map { Json.parseToJsonElement(it).jsonObject }.toList()
+    // the node, the closed way (w23764472 as LineString and a47528944 as area: kept once) and the relation area a3360091
+    assertEquals(
+      listOf("node/33064271", "way/23764472", "relation/1680045"),
+      result.map { it["properties"]!!.jsonObject["osm_ref"]!!.jsonPrimitive.content },
+    )
+    for (feature in result) {
+      assertEquals(setOf("osm_ref", "name", "street", "city", "website"), feature["properties"]!!.jsonObject.keys)
+      assertEquals("Point", feature["geometry"]!!.jsonObject["type"]!!.jsonPrimitive.content)
+    }
+    assertFalse("zq9" in result.joinToString(), "the e-mail tags of the node are not copied")
+    assertEquals("Ziegelhüttenweg 3", result[1]["properties"]!!.jsonObject["street"]!!.jsonPrimitive.content)
+  }
 }
