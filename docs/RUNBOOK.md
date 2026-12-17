@@ -695,4 +695,10 @@ Pin density: at `MAXZOOM` the densest tiles (Berlin, Zürich, München, Hamburg 
 feature (the counts include tippecanoe's tile buffer), so `--drop-densest-as-needed` thins nothing at the
 maximum zoom for 10, 12 or 14. Below the maximum it does: the z5 overview carries about 100 KB of pins at
 `MAXZOOM=10`, about 20 KB at 12 and about 4 KB at 14, i.e. a sparser country view the higher the maximum.
+Browser measurement (2026-12-17, Chrome, cold cache, MAXZOOM=12 files served by Caddy at
+`https://plant-plate.org/tiles`, `PerformanceResourceTiming.transferSize` summed over the landing page `/`):
+about 1.24 MB on the wire, in a 2560x1311 window (larger than the 1280x720 model above, so more tiles).
+Of that, the HTML is 7 KB, `/tiles` 453 KB (12 range requests, headers included), the map's glyph files
+283 KB (six files; more than the 93 KB estimated above), MapLibre, its worker and pmtiles 276 KB, and the
+page's own Inter and Space Grotesk fonts 71 KB. A phone-sized window was not measured.
 Owner decision (maxzoom) still open: NOT YET AGREED.
