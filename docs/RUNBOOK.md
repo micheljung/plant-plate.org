@@ -698,9 +698,9 @@ Measured 2026-12-17 with the two scripts (basemap from the Protomaps build `2026
 Geofabrik extracts of that day, 202,796 features). First-load bytes are not a browser measurement: the
 app needs `TILES_BASE_URL` on https port 443, so they were computed by reading the files with the PMTiles
 library for the tiles the initial view loads (desktop 1280x720: four z5 tiles; phone 390x500: one z4
-tile), gzip as on the wire, plus the gzip size of the static map assets (about 399 KB: MapLibre 249 KB,
-worker 124 KB, pmtiles 8 KB, css 10 KB, `map.js` 4 KB, `style.json` 4 KB; glyph files, up to about 93 KB,
-come on top when labels show). The tile bytes do not depend on `MAXZOOM` for the basemap (the initial
+tile), gzip as on the wire, plus the gzip size of the static map assets (about 481 KB since the MapLibre 6
+migration, was about 399 KB with 5.24.2: MapLibre 305 KB (5.x: 249 KB), worker 150 KB (5.x: 124 KB), pmtiles 8 KB,
+css 10 KB, `map.js` 4 KB, `style.json` 4 KB; glyph files, up to about 93 KB, come on top when labels show). The tile bytes do not depend on `MAXZOOM` for the basemap (the initial
 view is z4/z5); only the places layer changes, because tippecanoe thins the low zooms harder the higher
 `-z` is.
 
@@ -721,6 +721,7 @@ Browser measurement (2026-12-17, Chrome, cold cache, MAXZOOM=12 files served by 
 `https://plant-plate.org/tiles`, `PerformanceResourceTiming.transferSize` summed over the landing page `/`):
 about 1.24 MB on the wire, in a 2560x1311 window (larger than the 1280x720 model above, so more tiles).
 Of that, the HTML is 7 KB, `/tiles` 453 KB (12 range requests, headers included), the map's glyph files
-283 KB (six files; more than the 93 KB estimated above), MapLibre, its worker and pmtiles 276 KB, and the
+283 KB (six files; more than the 93 KB estimated above), MapLibre, its worker and pmtiles 276 KB (with MapLibre 5.24.2; 6.22.0 is
+about 463 KB, not re-measured in a browser), and the
 page's own Inter and Space Grotesk fonts 71 KB. A phone-sized window was not measured.
 Owner decision (2026-12-17): `MAXZOOM=12`.
