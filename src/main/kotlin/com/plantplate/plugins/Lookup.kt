@@ -5,6 +5,7 @@ import com.plantplate.discovery.LookupOutcome
 import com.plantplate.discovery.Match
 import com.plantplate.discovery.NameLookup
 import com.plantplate.discovery.OsmRef
+import java.net.URLEncoder
 import com.plantplate.discovery.PendingLookups
 import com.plantplate.discovery.PendingMatch
 import com.plantplate.discovery.storableUrl
@@ -266,6 +267,21 @@ private fun FlowContent.intakeBody(ui: UiLang, intake: Intake) {
   val where = listOfNotNull(match.street, match.place).joinToString(", ")
   if (where.isNotEmpty()) p(classes = "text-body-secondary mb-0") { +where }
   match.websiteHost?.let { p(classes = "small text-body-secondary mb-0") { +it } }
+  val googleQuery = URLEncoder.encode(listOf(match.name, match.street, match.place).filterNotNull().joinToString(", "), Charsets.UTF_8)
+  p(classes = "small mb-0 mt-2") {
+    id = "vg-map-links"
+    a(href = "https://www.google.com/maps/search/?api=1&query=$googleQuery") {
+      rel = "noopener noreferrer"
+      target = "_blank"
+      +"Google Maps"
+    }
+    +" · "
+    a(href = "https://www.openstreetmap.org/${match.osmId}") {
+      rel = "noopener noreferrer"
+      target = "_blank"
+      +"OpenStreetMap"
+    }
+  }
   p(classes = "fw-semibold mt-3") {
     id = "vg-request-count"
     +requestCountText(ui, intake.count)
