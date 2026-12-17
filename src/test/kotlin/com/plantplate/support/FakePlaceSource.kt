@@ -6,6 +6,7 @@ import com.plantplate.discovery.OsmPlace
 import com.plantplate.discovery.OsmRef
 import com.plantplate.discovery.OverpassLockBusy
 import com.plantplate.discovery.PlaceSource
+import com.plantplate.discovery.TaggedPlace
 import java.time.Duration
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
@@ -18,6 +19,9 @@ import java.util.concurrent.atomic.AtomicInteger
  * [OverpassLockBusy] without calling `charge`; otherwise it calls `charge` and throws
  * [GlobalBudgetExhausted] on false. It answers from [byId] (null when absent), or runs
  * [byIdBehaviour] if set (may suspend or throw); [findByIdCalls] counts every call.
+ * [findDetails] behaves the same way over [details] and [detailsBehaviour], counted by [findDetailsCalls].
+ * [findTagged] answers from [tagged] per country, or runs [taggedBehaviour] (may suspend or throw);
+ * [taggedCalls] records the countries asked, in order.
  */
 class FakePlaceSource : PlaceSource {
   data class Search(val country: Country, val city: String, val region: String?)
@@ -48,5 +52,27 @@ class FakePlaceSource : PlaceSource {
     if (lockHeld) throw OverpassLockBusy()
     if (!charge()) throw GlobalBudgetExhausted()
     return byIdBehaviour?.invoke(ref) ?: byId[ref]
+  }
+
+  val findDetailsCalls = AtomicInteger()
+  val details = java.util.concurrent.ConcurrentHashMap<OsmRef, OsmPlace>()
+
+  @Volatile var detailsBehaviour: (suspend (OsmRef) -> OsmPlace?)? = null
+
+  override suspend fun findDetails(ref: OsmRef, lockWait: Duration, charge: () -> Boolean): OsmPlace? {
+    findDetailsCalls.incrementAndGet()
+    if (lockHeld) throw OverpassLockBusy()
+    if (!charge()) throw GlobalBudgetExhausted()
+    return detailsBehaviour?.invoke(ref) ?: details[ref]
+  }
+
+  val taggedCalls = CopyOnWriteArrayList<Country>()
+  val tagged = java.util.concurrent.ConcurrentHashMap<Country, List<TaggedPlace>>()
+
+  @Volatile var taggedBehaviour: (suspend (Country) -> List<TaggedPlace>)? = null
+
+  override suspend fun findTagged(country: Country): List<TaggedPlace> {
+    taggedCalls += country
+    return taggedBehaviour?.invoke(country) ?: tagged[country].orEmpty()
   }
 }

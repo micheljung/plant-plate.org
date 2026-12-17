@@ -1,6 +1,7 @@
 package com.plantplate.plugins
 
 import com.plantplate.config.AppConfig
+import com.plantplate.outreach.OsmListingRepository
 import com.plantplate.outreach.RecipientRepository
 import io.ktor.http.*
 import io.ktor.server.application.*
@@ -24,11 +25,23 @@ internal class MapCountsSnapshot(private val clock: Clock, private val load: sus
   private var body: String? = null
   private var builtAt = 0L
 
+  @Volatile
+  private var invalidated = false
+
+  /** The next [get] rebuilds (called after an import). */
+  fun invalidate() {
+    invalidated = true
+  }
+
   suspend fun get(): String = lock.withLock {
     val now = clock.millis()
-    body?.takeIf { now - builtAt in 0 until SNAPSHOT_TTL.toMillis() } ?: load().also {
-      body = it
-      builtAt = now
+    val reuse = if (invalidated) null else body?.takeIf { now - builtAt in 0 until SNAPSHOT_TTL.toMillis() }
+    reuse ?: run {
+      invalidated = false
+      load().also {
+        body = it
+        builtAt = now
+      }
     }
   }
 }
@@ -40,17 +53,26 @@ internal class MapCountsSnapshot(private val clock: Clock, private val load: sus
  * The key is the stored OSM ref exactly as `node/123`, `way/45` or `relation/6` (lower-case type, slash,
  * decimal id), the form the points layer's `osm_ref` property must use too. Only named, not delisted
  * businesses with `n > 0` (the pick result's count) or a catalogue entry appear; nothing else is
- * published. The body is an in-memory snapshot of at most one hour; the response is public and
- * cacheable for an hour. Refs and counts are never logged or put in metrics.
+ * published. The refs of OSM-imported places (not stale, not delisted: the same predicate as
+ * [OsmListingRepository.isImportedListedRef]) are published too, with `listed: true` and their request
+ * count by ref (0 if none), so an imported place's ref is public here. The body is an in-memory
+ * snapshot of at most one hour (rebuilt at once after an import through the returned function); the
+ * response is public and cacheable for an hour. Refs and counts are never logged or put in metrics.
+ *
+ * Returns the function that invalidates the snapshot (a no-op without `TILES_BASE_URL`).
  */
-fun Application.configureMapCounts(config: AppConfig, repo: RecipientRepository, clock: Clock) {
-  if (config.tilesBaseUrl == null) return
+fun Application.configureMapCounts(config: AppConfig, repo: RecipientRepository, osm: OsmListingRepository, clock: Clock): () -> Unit {
+  if (config.tilesBaseUrl == null) return {}
   val snapshot = MapCountsSnapshot(clock) {
-    val entries = repo.mapCounts().filter { OSM_REF_FORM.matches(it.osmRef) }
+    val owner = repo.mapCounts().filter { OSM_REF_FORM.matches(it.osmRef) }
       .groupBy { it.osmRef }
-      .mapValues { (_, rows) ->
-        JsonObject(mapOf("n" to JsonPrimitive(rows.sumOf { it.n }), "listed" to JsonPrimitive(rows.any { it.listed })))
-      }
+      .mapValues { (_, rows) -> rows.sumOf { it.n } to rows.any { it.listed } }
+    // The count by ref already covers the owner rows of the same ref, so an owner entry only gains listed.
+    val imported = osm.listedRefs().filter { OSM_REF_FORM.matches(it) }
+      .associateWith { ref -> (owner[ref]?.first ?: osm.countRequestsByRef(ref)) to true }
+    val entries = (owner + imported).mapValues { (_, v) ->
+      JsonObject(mapOf("n" to JsonPrimitive(v.first), "listed" to JsonPrimitive(v.second)))
+    }
     JsonObject(entries).toString()
   }
   routing {
@@ -59,4 +81,5 @@ fun Application.configureMapCounts(config: AppConfig, repo: RecipientRepository,
       call.respondText(snapshot.get(), ContentType.Application.Json)
     }
   }
+  return snapshot::invalidate
 }

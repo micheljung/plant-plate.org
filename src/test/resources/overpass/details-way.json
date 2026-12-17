@@ -1,0 +1,26 @@
+{
+  "version": 0.6,
+  "generator": "Overpass API 0.7.62.7 375dc6be",
+  "osm3s": {
+    "timestamp_osm_base": "2026-12-01T09:12:41Z",
+    "timestamp_areas_base": "2026-12-01T08:41:02Z",
+    "copyright": "The data included in this document is from www.openstreetmap.org. The data is made available under ODbL."
+  },
+  "elements": [
+    {
+      "type": "way",
+      "id": 98765432,
+      "center": {
+        "lat": 52.5200066,
+        "lon": 13.4049540
+      },
+      "nodes": [1, 2, 3, 4, 1],
+      "tags": {
+        "addr:city": "Berlin",
+        "amenity": "cafe",
+        "building": "yes",
+        "name": "Café Beispiel"
+      }
+    }
+  ]
+}

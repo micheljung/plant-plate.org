@@ -16,7 +16,17 @@ data class OsmPlace(
   val place: String? = null,
   val postcode: String? = null,
   val country: String? = null,
+  val lat: Double? = null,
+  val lon: Double? = null,
 )
+
+/**
+ * One place of the OSM import: [osmId] (`node/1`), tag values as read (not yet sanitised) and [label],
+ * the `diet:vegan` value `yes` or `only`. No e-mail is ever read for the import.
+ */
+data class TaggedPlace(val osmId: String, val name: String?, val city: String?, val website: String?, val label: String) {
+  override fun toString(): String = "TaggedPlace"
+}
 
 /** A discovery failure whose [message] is safe and readable enough to show on the job page. */
 class DiscoveryException(message: String) : RuntimeException(message)
@@ -38,6 +48,19 @@ interface PlaceSource {
    * request, and false throws [GlobalBudgetExhausted].
    */
   suspend fun findById(ref: OsmRef, lockWait: Duration, charge: () -> Boolean): OsmPlace?
+
+  /**
+   * The one object [ref] if it is a restaurant, café or fast-food place in CH or DE, with or without any
+   * contact tag (the pick details); [OsmPlace.lat] and [OsmPlace.lon] hold its point or centre. Same
+   * [lockWait] and [charge] semantics as [findById].
+   */
+  suspend fun findDetails(ref: OsmRef, lockWait: Duration, charge: () -> Boolean): OsmPlace?
+
+  /**
+   * Every restaurant, café and fast-food place of [country] tagged `diet:vegan` `yes` or `only` (the OSM
+   * import). Takes the shared Overpass lock for the one request, charges no visitor budget.
+   */
+  suspend fun findTagged(country: Country): List<TaggedPlace>
 }
 
 /** Wired when no outbound client exists (tests): nothing may call it. */
@@ -46,5 +69,11 @@ object DisabledPlaceSource : PlaceSource {
     throw IllegalStateException("discovery is disabled")
 
   override suspend fun findById(ref: OsmRef, lockWait: Duration, charge: () -> Boolean): OsmPlace? =
+    throw IllegalStateException("discovery is disabled")
+
+  override suspend fun findDetails(ref: OsmRef, lockWait: Duration, charge: () -> Boolean): OsmPlace? =
+    throw IllegalStateException("discovery is disabled")
+
+  override suspend fun findTagged(country: Country): List<TaggedPlace> =
     throw IllegalStateException("discovery is disabled")
 }

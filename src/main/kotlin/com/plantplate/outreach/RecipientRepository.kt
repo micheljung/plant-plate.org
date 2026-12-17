@@ -131,8 +131,19 @@ class RecipientRepository(
       .map { Listable(it.id, it.business_name, it.business_city, it.status, it.address.substringAfterLast('@'), it.requests) }
   }
 
-  /** Removes a business from both public lists; false if unknown or already delisted. */
-  suspend fun delist(id: Long): Boolean = io { queries.delist(now = clock.millis(), id = id).value == 1L }
+  /**
+   * Removes a business from both public lists; false if unknown or already delisted. A recipient with an
+   * OSM ref also marks that place in `osm_delisted`, so it leaves the imported listing and the counts too.
+   */
+  suspend fun delist(id: Long): Boolean {
+    val now = clock.millis()
+    if (io { queries.delist(now = now, id = id).value != 1L }) return false
+    io { db.osmListingQueries.delistRecipientRef(now, id) }
+    return true
+  }
+
+  /** The public request count of every recipient with [osmRef] (confirmed visitor and named legacy requests). */
+  suspend fun countRequestsByRef(osmRef: String): Long = io { db.osmListingQueries.countRequestsByRef(osmRef).executeAsOne() }
 
   /** One business of the hero map: its stored OSM ref, public request count and catalogue status. */
   data class MapCount(val osmRef: String, val n: Long, val listed: Boolean)

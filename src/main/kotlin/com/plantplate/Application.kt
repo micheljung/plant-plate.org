@@ -16,6 +16,7 @@ import com.plantplate.discovery.HttpWebsiteScraper
 import com.plantplate.discovery.NameLookup
 import com.plantplate.discovery.OverpassPlaceSource
 import com.plantplate.discovery.PendingLookups
+import com.plantplate.discovery.PlaceDetailsCache
 import com.plantplate.discovery.PhotonSuggestionSource
 import com.plantplate.discovery.PlaceSource
 import com.plantplate.discovery.SafeHttp
@@ -26,6 +27,7 @@ import com.plantplate.mail.JakartaMailer
 import com.plantplate.mail.Mailer
 import com.plantplate.outreach.MailKind
 import com.plantplate.outreach.Maintenance
+import com.plantplate.outreach.OsmListingRepository
 import com.plantplate.outreach.OutboxRepository
 import com.plantplate.outreach.OutreachWorker
 import com.plantplate.outreach.RecipientRepository
@@ -160,13 +162,14 @@ fun Application.module(
   // The public name lookup, in every configuration; it shares placeSource (and its Overpass lock) with admin discovery.
   val pendingLookups = PendingLookups(clock)
   Gauge.builder("lookup.pending", pendingLookups) { it.size.toDouble() }.register(registry)
-  val nameLookup = NameLookup(placeSource, lookupScraper, config, GlobalBudget(config.lookupGlobalPerHour, clock))
-  configureLookup(config, repo, requests, nameLookup, pendingLookups, registry)
+  val nameLookup = NameLookup(placeSource, lookupScraper, config, GlobalBudget(config.lookupGlobalPerHour, clock), PlaceDetailsCache(clock))
+  configureLookup(config, repo, requests, nameLookup, pendingLookups, registry, OsmListingRepository(database, clock))
   configureRequestConfirm(config, requests, registry)
   val submissions = SubmissionRepository(database, clock)
   configureUpload(config, submissions, outbox, registry)
-  configureListings(repo)
-  configureMapCounts(config, repo, clock)
+  val osmListings = OsmListingRepository(database, clock)
+  configureListings(repo, osmListings)
+  val invalidateMapCounts = configureMapCounts(config, repo, osmListings, clock)
   configureSuggest(config, suggestionSource, clock, registry)
   configureHealth(repo)
   configureLegal(
@@ -178,9 +181,9 @@ fun Application.module(
   )
   configureTips()
   configureReadReceipt(config, repo)
-  val discoveryWorker = config.admin?.let { DiscoveryWorker(discoveryRepo, placeSource, scraper, config) }
+  val discoveryWorker = config.admin?.let { DiscoveryWorker(discoveryRepo, placeSource, scraper, config, osmListings, invalidateMapCounts) }
   configureAdmin(config, oidcClient, clock) {
-    discoveryWorker?.let { configureAdminReview(config, repo, requests, outbox, submissions, discoveryRepo, it, clock) }
+    discoveryWorker?.let { configureAdminReview(config, repo, osmListings, requests, outbox, submissions, discoveryRepo, it, clock) }
   }
   val workerJob = if (startWorker) {
     val worker = OutreachWorker(outbox, mailer, config, clock, registry)

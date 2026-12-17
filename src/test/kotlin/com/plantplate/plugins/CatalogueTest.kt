@@ -121,4 +121,62 @@ class CatalogueTest {
     assertEquals(listOf("Failed Place"), names(body))
     assertFalse("–" in body.substringAfter("vg-listing"), "a missing city renders nothing")
   }
+
+  private suspend fun imported(n: Int, label: String, name: String = "Imp %03d".format(n), city: String? = "Bern") =
+    t.osmListings.upsert("node/$n", "CH", name, city, "https://imp$n.example/", label, 1)
+
+  private fun osmNames(body: String): List<String> = names(body.substringAfter("id=\"osm-listings\"", ""))
+
+  @Test
+  fun osmSectionGroupsByLabelAfterTheOwnerListWithSourceNote() = testApplication {
+    install(t)
+    assertFalse("osm-listings" in client.get("/catalogue").bodyAsText(), "no section without imported places")
+    submitted("zq8@owner.ch", "Owner Place", "approved")
+    imported(1, "yes", "Options Place")
+    imported(2, "only", "Pure Place")
+    imported(3, "only", "Gone Place")
+    assertTrue(t.osmListings.delist("node/3"))
+    val body = client.get("/catalogue").bodyAsText()
+    assertEquals(listOf("Owner Place", "Pure Place", "Options Place"), names(body), "owner first, then only, then yes")
+    assertTrue(body.indexOf("Owner Place") < body.indexOf("id=\"osm-listings\""))
+    assertTrue("From OpenStreetMap" in body && "© OpenStreetMap contributors (ODbL)" in body)
+    assertTrue("Purely plant-based" in body && "Offers plant-based options" in body)
+    assertTrue(body.indexOf("Purely plant-based") < body.indexOf("Pure Place") && body.indexOf("Pure Place") < body.indexOf("Offers plant-based options"))
+    assertFalse("vegan" in body.lowercase())
+    assertTrue("Aus OpenStreetMap" in client.get("/catalogue?lang=de").bodyAsText())
+    // The landing catalogue count stays owner-only.
+    assertEquals(1, landingCount(client.get("/").bodyAsText(), "catalogue-count"))
+  }
+
+  @Test
+  fun anOwnerEntryHidesTheSamePlaceInTheOsmSection() = testApplication {
+    install(t)
+    val row = t.seed.sent("zq8@dup.ch", business = Business("node/5", "Dup Place", "Bern", null))
+    assertTrue(t.submissions.submit(row.upload_token, null, null))
+    assertTrue(t.submissions.approve(t.submissions.listPending(10).single().id))
+    imported(5, "yes", "Dup Place")
+    imported(6, "yes", "Other Imported")
+    val body = client.get("/catalogue").bodyAsText()
+    assertEquals(listOf("Dup Place", "Other Imported"), names(body))
+    assertEquals(listOf("Other Imported"), osmNames(body))
+  }
+
+  @Test
+  fun osmListIsPagedIndependentlyAndKeepsTheOtherParameters() = testApplication {
+    install(t)
+    submitted("zq8@a.ch", "Owner A", "approved")
+    for (n in 1..51) imported(n, "yes")
+    val first = client.get("/catalogue").bodyAsText()
+    assertEquals(50, osmNames(first).size)
+    assertTrue("href=\"/catalogue?osm=1\"" in first, "next osm link")
+    val second = client.get("/catalogue?osm=1").bodyAsText()
+    assertEquals(listOf("Imp 051"), osmNames(second))
+    assertEquals(listOf("Owner A"), names(second).take(1), "the owner list stays on its page")
+    assertTrue("href=\"/catalogue?osm=0\"" in second, "previous osm link")
+    // The owner pager keeps ?osm=n, the OSM pager keeps ?page=n and ?lang.
+    for (n in 1..50) submitted("zq8@o$n.ch", "Owner %03d".format(n), "approved")
+    val both = client.get("/catalogue?page=1&osm=1&lang=de").bodyAsText()
+    assertTrue("href=\"/catalogue?page=0&amp;osm=1&amp;lang=de\"" in both, both.substringAfter("Seiten"))
+    assertTrue("href=\"/catalogue?osm=0&amp;page=1&amp;lang=de\"" in both)
+  }
 }

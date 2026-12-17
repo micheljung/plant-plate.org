@@ -10,13 +10,19 @@
    event vg:pick on the form (detail {name, ref}, optionally lon and lat).
    Back to the map, also on the form: vg:focus (detail {ref, lon, lat}) on a pick with valid
    coordinates, after the busy check; vg:clear on every edit of the name, on "Back" and on a
-   bfcache restore. A failed pick sends nothing, so the map keeps its zoom. */
+   bfcache restore. A failed pick sends nothing, so the map keeps its zoom.
+   A pick first shows the place's details (data-vg-details, no address lookup); its button
+   [data-vg-lookup] runs the contact-address lookup. A pick is kept in the URL hash
+   (#node/123, #way/123, #relation/123), restored on load, hashchange and popstate; an empty or
+   invalid hash means the idle search. */
 (function () {
   "use strict";
 
   var MIN_CHARS = 3;
   var DEBOUNCE_MS = 250;
   var REF = /^[NWR][1-9][0-9]{0,11}$/;
+  var HASH = /^#(node|way|relation)\/([1-9][0-9]{0,11})$/;
+  var TYPES = { N: "node", W: "way", R: "relation" };
 
   var form = document.querySelector("form[data-vg-suggest]");
   if (!form) return;
@@ -48,6 +54,9 @@
   var timeoutMs = stage ? parseInt(stage.getAttribute("data-vg-pick-timeout-ms"), 10) : 0;
   var inPlace = !!(progressBox && bar && pickStatus && result && timeoutMs > 0 &&
     window.DOMParser && window.URLSearchParams && window.FormData && window.Promise && result.replaceChildren);
+  var hero = document.getElementById("vg-hero");
+  var detailsUrl = form.getAttribute("data-vg-details");
+  var current = "";
   var busy = null;
   var pickController = null;
   var pickTimer = 0;
@@ -118,6 +127,30 @@
     form.dispatchEvent(new CustomEvent("vg:clear"));
   }
 
+  function hashOf(ref) {
+    return "#" + TYPES[ref.charAt(0)] + "/" + ref.substring(1);
+  }
+
+  function refOf(hash) {
+    var match = HASH.exec(hash);
+    return match ? match[1].charAt(0).toUpperCase() + match[2] : "";
+  }
+
+  function clearHash() {
+    if (window.location.hash !== "" && window.history && history.replaceState) {
+      history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
+  }
+
+  /* Marks the pick as the current one: hero state and, unless it came from the hash, a history entry. */
+  function markPicked(ref, fromHash) {
+    current = ref;
+    if (hero) hero.classList.add("vg-picked");
+    if (!fromHash && window.history && history.pushState && window.location.hash !== hashOf(ref)) {
+      history.pushState(null, "", window.location.pathname + window.location.search + hashOf(ref));
+    }
+  }
+
   function pick(index) {
     cancelPending();
     if (busy) return;
@@ -131,7 +164,8 @@
       announce(text("picked"));
       return;
     }
-    runPick();
+    markPicked(item.ref, false);
+    runDetails();
   }
 
   function delay(ms) {
@@ -202,6 +236,9 @@
     pickStatus.textContent = "";
     stage.hidden = true;
     form.hidden = false;
+    current = "";
+    if (hero) hero.classList.remove("vg-picked");
+    clearHash();
   }
 
   /* Back to the search: the form is shown and takes the focus, the pick is dropped; the name stays
@@ -222,7 +259,7 @@
     announce(text("error"));
   }
 
-  function swap(html) {
+  function swap(html, centre) {
     var doc = new DOMParser().parseFromString(html, "text/html");
     var nodes = Array.prototype.slice.call(doc.body.childNodes);
     result.replaceChildren.apply(result, nodes);
@@ -233,6 +270,14 @@
       heading.setAttribute("tabindex", "-1");
       heading.focus();
       pickStatus.textContent = heading.textContent;
+    }
+    if (centre && current) {
+      var details = result.querySelector(".vg-details");
+      var point = details ? coords({
+        lon: parseFloat(details.getAttribute("data-vg-lon")),
+        lat: parseFloat(details.getAttribute("data-vg-lat"))
+      }) : null;
+      focusMap(current, point);
     }
   }
 
@@ -245,6 +290,14 @@
   }
 
   function runPick() {
+    run(form.getAttribute("action"), false);
+  }
+
+  function runDetails() {
+    run(detailsUrl || form.getAttribute("action"), !!detailsUrl);
+  }
+
+  function run(target, centre) {
     var token = {};
     var body = new URLSearchParams(new FormData(form));
     busy = token;
@@ -256,10 +309,10 @@
     stage.focus();
     pickStatus.textContent = progressBox.textContent.trim();
     animate();
-    Promise.all([send(form.getAttribute("action"), body), delay(MIN_WAIT_MS)]).then(function (done) {
+    Promise.all([send(target, body), delay(MIN_WAIT_MS)]).then(function (done) {
       if (!finished(token)) return;
       bar.value = 100;
-      swap(done[0]);
+      swap(done[0], centre);
     }).catch(function () {
       if (!finished(token)) return;
       failPick();
@@ -446,7 +499,14 @@
     });
 
     stage.addEventListener("click", function (event) {
-      var control = event.target && event.target.closest ? event.target.closest("[data-vg-retry]") : null;
+      var closest = event.target && event.target.closest ? event.target : null;
+      var lookup = closest ? closest.closest("[data-vg-lookup]") : null;
+      if (lookup && stage.contains(lookup)) {
+        event.preventDefault();
+        if (!busy && osm.value !== "") runPick();
+        return;
+      }
+      var control = closest ? closest.closest("[data-vg-retry]") : null;
       if (!control || !stage.contains(control)) return;
       event.preventDefault();
       if (busy) return;
@@ -478,9 +538,34 @@
       if (!wide) form.scrollIntoView({ block: "start", behavior: smooth ? "smooth" : "auto" });
       return;
     }
-    runPick();
+    markPicked(detail.ref, false);
+    runDetails();
     if (!wide) stage.scrollIntoView({ block: "start", behavior: smooth ? "smooth" : "auto" });
   });
+
+  /* Shows the pick the hash names, or the idle search for an empty or invalid hash. */
+  function applyHash() {
+    if (!inPlace) return;
+    var ref = refOf(window.location.hash);
+    if (ref === current) return;
+    cancelPending();
+    close();
+    if (ref === "") {
+      stopPick();
+      clearMap();
+      restore(true);
+      return;
+    }
+    stopPick();
+    name.value = "";
+    osm.value = ref;
+    markPicked(ref, true);
+    runDetails();
+  }
+
+  window.addEventListener("hashchange", applyHash);
+  window.addEventListener("popstate", applyHash);
+  applyHash();
 
   window.addEventListener("pageshow", function (event) {
     if (event.persisted) {

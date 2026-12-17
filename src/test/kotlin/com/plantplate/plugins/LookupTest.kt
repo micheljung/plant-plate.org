@@ -14,6 +14,7 @@ import com.plantplate.support.lookup
 import com.plantplate.support.lookupIdIn
 import com.plantplate.support.pickForLanguage
 import com.plantplate.support.confirmRequest
+import com.plantplate.support.details
 import com.plantplate.support.request
 import com.plantplate.support.requestAndConfirm
 import io.ktor.client.request.*
@@ -25,6 +26,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.runBlocking
 import java.time.Duration
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -118,12 +120,12 @@ class LookupTest {
       }
       assertNull(lookupIdIn(body))
     }
-    // The same view as a fragment, with the retry button instead of Back.
+    // The same view as a fragment, without a retry button (the stage has one static back arrow).
     val fragment = lookup(osm = "", headers = mapOf("X-VG-Fragment" to "1"))
     assertEquals(HttpStatusCode.BadRequest, fragment.status)
     assertEquals("1", fragment.headers["X-VG-Fragment"])
     val body = fragment.bodyAsText()
-    assertTrue(body.startsWith("<div class=\"vg-pick-step\">") && "Please pick a suggestion" in body && "data-vg-retry" in body, body)
+    assertTrue(body.startsWith("<div class=\"vg-pick-step\">") && "Please pick a suggestion" in body && "data-vg-retry" !in body, body)
     assertEquals(0, t.placeSource.findByIdCalls.get())
     assertTrue(t.scraper.calls.isEmpty())
     assertEquals(0, t.rowCount())
@@ -437,5 +439,63 @@ class LookupTest {
     assertEquals(21, statuses.count { it == HttpStatusCode.TooManyRequests })
     // With the per-network limiter outermost the 21 refused requests would have drained the /24.
     assertEquals(HttpStatusCode.OK, statusFrom("10.1.2.4"))
+  }
+
+  @Test
+  fun aLookupRightAfterDetailsReusesTheCachedPlaceWithoutASecondOverpassRequest() = testApplication {
+    val t = module("LOOKUP_GLOBAL_PER_HOUR" to "1")
+    t.placeSource.details[n1] = OsmPlace("node/1", "Hiltl", null, "info@hiltl.ch", street = "Sihlstrasse 28", place = "Zürich")
+    install(t)
+    assertEquals(HttpStatusCode.OK, details(osm = "N1", headers = mapOf("X-VG-Fragment" to "1")).status)
+    val id = pickForLanguage("N1")
+    assertNotNull(id)
+    assertEquals(1, t.placeSource.findDetailsCalls.get())
+    assertEquals(0, t.placeSource.findByIdCalls.get())
+    // The budget (1 per hour) was spent once, by the details request.
+    assertEquals(HttpStatusCode.ServiceUnavailable, lookup(osm = "N2").status)
+  }
+
+  @Test
+  fun aLookupWithoutDetailsStillFetchesById() = testApplication {
+    val t = module()
+    t.seedPick("N1")
+    install(t)
+    pickForLanguage("N1")
+    assertEquals(1, t.placeSource.findByIdCalls.get())
+    assertEquals(0, t.placeSource.findDetailsCalls.get())
+  }
+
+  @Test
+  fun anImportedRefAnswersTheListedViewWithoutAFetchAFormOrAPendingLookup() = testApplication {
+    val t = module()
+    t.seedPick("N1")
+    runBlocking { t.osmListings.upsert("node/1", "CH", "Hiltl", "Zürich", null, "only", 1) }
+    install(t)
+    for (headers in listOf(emptyMap(), mapOf("X-VG-Fragment" to "1"))) {
+      val response = lookup(osm = "N1", headers = headers)
+      assertEquals(HttpStatusCode.OK, response.status)
+      val body = response.bodyAsText()
+      assertTrue("Already listed" in body && "href=\"/catalogue\"" in body, body)
+      assertNull(lookupIdIn(body))
+      assertFalse("<form" in body || "name=\"email\"" in body || "vegan" in body.lowercase(), body)
+    }
+    assertEquals(0, t.placeSource.findByIdCalls.get())
+    assertEquals(0, t.requestCount())
+    assertTrue("lookup_resolve_total{outcome=\"listed\"} 2.0" in metrics())
+  }
+
+  @Test
+  fun aPendingMatchThatBecameImportedListedIsRefusedNeutrallyAndStoresNothing() = testApplication {
+    val t = module()
+    t.seedPick("N1")
+    install(t)
+    val id = pickForLanguage("N1")
+    runBlocking { t.osmListings.upsert("node/1", "CH", "Hiltl", "Zürich", null, "yes", 1) }
+    val response = request(id)
+    assertEquals(HttpStatusCode.OK, response.status)
+    assertTrue(CHECK_INBOX_TEXT in response.bodyAsText())
+    assertEquals(0, t.requestCount())
+    assertNull(t.lastConfirmToken())
+    assertTrue("request_total{outcome=\"refused\"} 1.0" in metrics())
   }
 }

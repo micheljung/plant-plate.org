@@ -26,11 +26,12 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Schema v1/v2/v3 -> v4: the recipient table gains pixel_token and opened_at (v2), then osm_ref,
+ * Schema v1/v2/v3/v4 -> v5: the recipient table gains pixel_token and opened_at (v2), then osm_ref,
  * business_name, business_city, business_website and delisted_at (v3), always in CREATE order; the
  * discovery tables (v2) and the submission table (v3) are added; v4 adds `request` and `outbox` and
  * backfills one `legacy` request and one `restaurant` mail per recipient with its send state (B1, B2),
- * then freezes queued and sending recipients as failed/internal (B3).
+ * then freezes queued and sending recipients as failed/internal (B3). v5 adds `osm_listing`, `osm_delisted`,
+ * `import_job` and the `recipient_osm_ref` index and runs no backfill.
  */
 class MigrationTest {
   private val dir = Files.createTempDirectory("plant-plate-migration").toFile()
@@ -146,11 +147,11 @@ class MigrationTest {
    * recipient is left queued or sending (B3 freezes those as failed/internal; their mail keeps the state).
    */
   private fun assertV4(rowsBefore: Map<String, List<Any?>>, v3Columns: Boolean = false) {
-    assertEquals(4L, userVersion())
-    assertEquals(V4_INDEXES, indexNames())
+    assertEquals(5L, userVersion())
+    assertEquals(V5_INDEXES, indexNames())
     assertEquals(freshColumns(), columnNames("recipient"), "column order equals a fresh file's")
     assertEquals(listOf("pixel_token", "opened_at") + V3_COLUMNS, columnNames("recipient").takeLast(7))
-    for (table in listOf("search_job", "candidate", "submission", "request", "outbox")) assertTrue(columnNames(table).isNotEmpty(), table)
+    for (table in listOf("search_job", "candidate", "submission", "request", "outbox", "osm_listing", "osm_delisted", "import_job")) assertTrue(columnNames(table).isNotEmpty(), table)
     val frozen = rowsBefore.mapValues { (_, row) ->
       if (row[4] in setOf("queued", "sending")) row.toMutableList().also { it[4] = "failed"; it[5] = "internal" } else row
     }
@@ -382,6 +383,39 @@ class MigrationTest {
     }
   }
 
+  /** A v4 file (the fresh schema minus the v5 additions) with live queued rows: v5 changes none of them. */
+  @Test
+  fun v4FileGainsTheV5TablesAndKeepsLiveOutboxRows() = runBlocking<Unit> {
+    val db = Database.open(path)
+    try {
+      val repo = RecipientRepository(db, clock)
+      val seed = Seed(repo, OutboxRepository(db, clock, Duration.ofSeconds(60), 10), testRequests(db, clock))
+      assertEquals(QueueResult.Queued, seed.enqueue("a@restaurant.ch", "de", business = Business("node/1", "Hiltl", "Zürich", null)))
+      assertEquals("queued", seed.mail("a@restaurant.ch").status)
+    } finally {
+      db.close()
+    }
+    exec(
+      "DROP TABLE osm_listing", "DROP TABLE osm_delisted", "DROP TABLE import_job",
+      "DROP INDEX recipient_osm_ref", "PRAGMA user_version = 4",
+    )
+    val outbox = query("SELECT * FROM outbox")
+    val requests = query("SELECT * FROM request")
+    val recipients = query("SELECT * FROM recipient")
+    assertTrue(outbox.size >= 2, "confirm and restaurant mail")
+    assertEquals(4L, userVersion())
+
+    openAndClose()
+    assertEquals(5L, userVersion())
+    assertEquals(outbox, query("SELECT * FROM outbox"), "live outbox rows are untouched")
+    assertEquals(requests, query("SELECT * FROM request"))
+    assertEquals(recipients, query("SELECT * FROM recipient"), "no backfill freezes a queued row")
+    assertEquals(V5_INDEXES, indexNames())
+    for (table in listOf("osm_listing", "osm_delisted", "import_job")) assertTrue(columnNames(table).isNotEmpty(), table)
+    openAndClose()
+    assertEquals(outbox, query("SELECT * FROM outbox"))
+  }
+
   private companion object {
     /** The literal v1 DDL of `Recipient.sq`. */
     const val V1_TABLE = """CREATE TABLE IF NOT EXISTS recipient (
@@ -435,6 +469,8 @@ class MigrationTest {
       "outbox_recipient_kind_last_attempt",
       "outbox_status_updated_at",
     )
+
+    val V5_INDEXES = V4_INDEXES + setOf("recipient_osm_ref", "osm_listing_country", "import_job_status")
 
     /** The literal v3 DDL of `Recipient.sq`. */
     const val V3_RECIPIENT_TABLE = """CREATE TABLE IF NOT EXISTS recipient (

@@ -87,6 +87,9 @@ class LandingPageTest {
     assertTrue("data-vg-suggest=\"/suggest\"" in body, body)
     assertTrue("data-vg-msg-results=\"{n} suggestions" in body, body)
     val german = client.get("/?lang=de").bodyAsText()
+    assertTrue("data-vg-details=\"/details\"" in body && "data-vg-details=\"/details?lang=de\"" in german, body)
+    assertTrue(Regex("""<button type="button" class="vg-back" data-vg-retry="" aria-label="Back to search">""").containsMatchIn(body), body)
+    assertTrue("aria-label=\"Zurück zur Suche\"" in german, german)
     assertTrue("data-vg-suggest=\"/suggest?lang=de\"" in german, german)
     assertTrue("data-vg-country-ch=\"Schweiz\"" in german, german)
     // The messages for a submit without a pick and for failed suggestions, in the UI language.

@@ -61,6 +61,44 @@ class MapCountsTest {
   }
 
   @Test
+  fun importedPlacesArePublishedAsListedUnlessDelistedOrStale() = testApplication {
+    install(t)
+    t.osmListings.upsert("node/10", "CH", "Imported", "Bern", null, "yes", 1)
+    t.osmListings.upsert("node/11", "CH", "Gone", "Bern", null, "only", 1)
+    t.osmListings.upsert("node/12", "CH", "Stale", "Bern", null, "yes", 1)
+    t.osmListings.upsert("node/13", "CH", "Owner Too", "Bern", null, "yes", 1)
+    assertTrue(t.osmListings.delist("node/11"))
+    assertEquals(4L, t.osmListings.markStale("CH", 2)) // run 2 saw none of the four
+    t.osmListings.upsert("node/10", "CH", "Imported", "Bern", null, "yes", 2) // seen again: returns
+    t.osmListings.upsert("node/13", "CH", "Owner Too", "Bern", null, "yes", 2)
+    t.seed.sent("a@one.ch", business = business("node/13", "Owner Too")) // one request on an imported ref
+    t.seed.sent("b@two.ch", business = business("node/10", "Imported")) // a visitor request on node/10
+
+    val body = client.get("/map/counts.json").counts()
+    assertEquals(setOf("node/10", "node/13"), body.keys, "delisted and stale refs are not published")
+    assertEquals(1L to true, body.entry("node/10"))
+    assertEquals(1L to true, body.entry("node/13"))
+  }
+
+  @Test
+  fun importedPlaceWithoutRequestsHasCountZero() = testApplication {
+    install(t)
+    t.osmListings.upsert("way/20", "DE", "Quiet", null, null, "only", 1)
+    assertEquals(0L to true, client.get("/map/counts.json").counts().entry("way/20"))
+  }
+
+  @Test
+  fun invalidateRebuildsTheSnapshotAtOnce() = kotlinx.coroutines.runBlocking {
+    var calls = 0
+    val snapshot = MapCountsSnapshot(t.clock) { "{\"v\":${++calls}}" }
+    assertEquals("{\"v\":1}", snapshot.get())
+    assertEquals("{\"v\":1}", snapshot.get())
+    snapshot.invalidate()
+    assertEquals("{\"v\":2}", snapshot.get())
+    assertEquals("{\"v\":2}", snapshot.get())
+  }
+
+  @Test
   fun snapshotIsReusedWithinAnHourAndRecomputedAfter() = testApplication {
     install(t)
     t.seed.sent("a@one.ch", business = business("node/1", "One"))

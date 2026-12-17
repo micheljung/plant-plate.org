@@ -25,7 +25,7 @@ class NameLookupTest {
   private fun lookup(
     vararg overrides: Pair<String, String>,
     budget: GlobalBudget = GlobalBudget(120, clock),
-  ): NameLookup = NameLookup(places, scraper, testConfig(*overrides), budget)
+  ): NameLookup = NameLookup(places, scraper, testConfig(*overrides), budget, com.plantplate.discovery.PlaceDetailsCache(clock))
 
   private fun NameLookup.run(timeout: Duration = Duration.ofSeconds(10)): LookupOutcome =
     runBlocking { resolve(n1, timeout) }

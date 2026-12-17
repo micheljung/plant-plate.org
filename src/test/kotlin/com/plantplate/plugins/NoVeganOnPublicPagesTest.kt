@@ -71,6 +71,8 @@ class NoVeganOnPublicPagesTest {
     for (submission in t.submissions.listPending(10)) assertTrue(t.submissions.approve(submission.id))
     t.sentBusiness("owner@silent.ch", "Silent Garden", website = "https://silent.example/")
     t.clock.advance(Duration.ofDays(30))
+    t.osmListings.upsert("node/901", "CH", "Imported Yes", "Bern", "https://imported-yes.example/", "yes", 1)
+    t.osmListings.upsert("node/902", "DE", "Imported Only", "Berlin", null, "only", 1)
     for (lang in listOf("de", "en")) {
       bodies["/catalogue $lang"] = client.get("/catalogue?lang=$lang")
       bodies["/no-reaction $lang"] = client.get("/no-reaction?lang=$lang")
@@ -81,6 +83,7 @@ class NoVeganOnPublicPagesTest {
     assertEquals(HttpStatusCode.ServiceUnavailable, bodies.getValue("resolve-failed en").status)
     assertTrue("name=\"offer_confirmed\"" in bodies.getValue("upload-form en").bodyAsText())
     assertTrue("Linde de" in bodies.getValue("/catalogue de").bodyAsText())
+    assertTrue("Imported Only" in bodies.getValue("/catalogue en").bodyAsText() && "Imported Yes" in bodies.getValue("/catalogue de").bodyAsText())
     assertTrue("Silent Garden" in bodies.getValue("/no-reaction en").bodyAsText())
     for ((name, response) in bodies) {
       val body = response.bodyAsText()

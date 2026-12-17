@@ -213,11 +213,11 @@ class LookupResolveTest {
         assertFalse("<script" in body, label)
         assertFalse("Zq7Picked" in body, label)
         for (secret in listOf("zq7tag", "@")) assertFalse(secret in body, secret)
-        // As a fragment: the same message with the retry button.
+        // As a fragment: the same message without a retry button.
         val fragment = resolve(path = "/lookup?lang=en", headers = sameSite + ("X-VG-Fragment" to "1"))
         assertEquals(HttpStatusCode.ServiceUnavailable, fragment.status, label)
         val part = fragment.bodyAsText()
-        assertTrue("We couldn't look up this place just now." in part && "data-vg-retry" in part, part)
+        assertTrue("We couldn't look up this place just now." in part && "data-vg-retry" !in part, part)
         assertTrue("lookup_resolve_total{outcome=\"$label\"} 2.0" in metrics(), label)
         assertEquals(0, t.rowCount())
       }

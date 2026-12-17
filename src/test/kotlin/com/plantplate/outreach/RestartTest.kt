@@ -100,7 +100,7 @@ class RestartTest {
     assertEquals(2L, count("SELECT count(*) FROM request"))
     assertEquals(2L, count("SELECT count(*) FROM outbox"))
     DriverManager.getConnection("jdbc:sqlite:$path").use { c ->
-      c.createStatement().executeQuery("PRAGMA user_version").use { assertEquals(4, it.getInt(1)) }
+      c.createStatement().executeQuery("PRAGMA user_version").use { assertEquals(5, it.getInt(1)) }
     }
   }
 

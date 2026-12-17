@@ -92,8 +92,8 @@ class PickFragmentTest {
     return body
   }
 
-  private fun assertRetry(body: String) =
-    assertTrue(Regex("""<button type="button" class="btn (?:btn-primary|btn-outline-secondary)" data-vg-retry="">\s*Back\s*</button>""").containsMatchIn(body), body)
+  /** The way back is the stage's one static arrow, never a button inside a fragment. */
+  private fun assertRetry(body: String) = assertFalse("data-vg-retry" in body, body)
 
   // --- POST /lookup ---
 
@@ -148,7 +148,7 @@ class PickFragmentTest {
     install(module())
     val response = pick(path = "/lookup?lang=de")
     val body = assertFragment(response)
-    assertTrue("In welcher Sprache sollen wir schreiben?" in body && "Zurück" in body, body)
+    assertTrue("In welcher Sprache sollen wir schreiben?" in body && "Zurück" !in body, body)
     assertTrue("action=\"/request?lang=de\"" in body, body)
     assertTrue(body.indexOf("value=\"de\" lang=\"de\"") in 0 until body.indexOf("value=\"en\" lang=\"en\""), body)
     // ?lang chosen: Accept-Language was not consulted.

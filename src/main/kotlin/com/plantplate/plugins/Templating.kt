@@ -69,14 +69,14 @@ internal fun HTML.statusPage(
 
 internal fun HTML.statusPage(ui: UiLang, view: StatusView) = page(view.title, ui) { statusBody(ui, view) }
 
-/** The result card itself; [back] adds the Back link (full page), else the retry button (fragment). */
+/** The result card itself; [back] adds the Back link (full page); a fragment relies on the stage's static back arrow. */
 internal fun FlowContent.statusBody(ui: UiLang, view: StatusView, back: Boolean = true) {
   section(classes = "vg-status ${view.status.css}") {
     div(classes = "vg-status-icon") { attributes["aria-hidden"] = "true" }
     h1(classes = "h3") { +view.heading }
     p(classes = "text-body-secondary mb-4") { +view.message }
     view.extra(this)
-    if (back) backLink(ui) else retryButton(ui)
+    if (back) backLink(ui)
   }
 }
 
@@ -324,6 +324,7 @@ private fun FlowContent.lookupForm(ui: UiLang) {
   form(action = ui.href("/lookup"), method = FormMethod.post, encType = FormEncType.applicationXWwwFormUrlEncoded, classes = "vg-form vg-narrow card card-body p-4") {
     // Read by static/js/suggest.js: the endpoint and every visible string of the dropdown.
     attributes["data-vg-suggest"] = ui.href("/suggest")
+    attributes["data-vg-details"] = ui.href("/details")
     attributes["data-vg-msg-results"] = ui.t(de = "{n} Vorschläge, Auswahl mit den Pfeiltasten", en = "{n} suggestions, use the arrow keys to choose")
     attributes["data-vg-msg-none"] = ui.t(de = "Keine Vorschläge. Versuche eine andere Schreibweise.", en = "No suggestions. Try another spelling.")
     attributes["data-vg-msg-pick"] = ui.t(de = "Tippe den Namen und wähle den Betrieb aus der Vorschlagsliste.", en = "Type the name and choose the place from the suggestion list.")
@@ -452,6 +453,11 @@ private fun FlowContent.pickStage(ui: UiLang, lookupTimeout: Duration) {
     attributes["tabindex"] = "-1"
     // The client gives up a little after the server's own lookup budget.
     attributes["data-vg-pick-timeout-ms"] = lookupTimeout.plusSeconds(5).toMillis().toString()
+    button(type = ButtonType.button, classes = "vg-back") {
+      attributes["data-vg-retry"] = ""
+      attributes["aria-label"] = ui.t(de = "Zurück zur Suche", en = "Back to search")
+      span { attributes["aria-hidden"] = "true"; +"←" }
+    }
     div(classes = "vg-form card card-body p-4") {
       id = "vg-pick-progress"
       label(classes = "form-label") {

@@ -1,9 +1,11 @@
 package com.plantplate.plugins
 
 import com.plantplate.config.AppConfig
+import com.plantplate.discovery.DetailsOutcome
 import com.plantplate.discovery.LookupOutcome
 import com.plantplate.discovery.Match
 import com.plantplate.discovery.NameLookup
+import com.plantplate.discovery.OsmPlace
 import com.plantplate.discovery.OsmRef
 import java.net.URLEncoder
 import com.plantplate.discovery.PendingLookups
@@ -13,6 +15,7 @@ import com.plantplate.i18n.UiLang
 import com.plantplate.i18n.uiLang
 import com.plantplate.outreach.Business
 import com.plantplate.outreach.IntakeResult
+import com.plantplate.outreach.OsmListingRepository
 import com.plantplate.outreach.RecipientRepository
 import com.plantplate.outreach.RequestRepository
 import com.plantplate.outreach.VisitorAddressCheck
@@ -68,11 +71,13 @@ fun Application.configureLookup(
   lookup: NameLookup,
   pending: PendingLookups,
   registry: MeterRegistry,
+  osmListings: OsmListingRepository,
 ) {
   val publicHost = URI(config.publicBaseUrl).host.lowercase()
   fun counted(outcome: String) = Counter.builder("lookup").tag("outcome", outcome).register(registry).increment()
   fun resolveCounted(outcome: String) = Counter.builder("lookup.resolve").tag("outcome", outcome).register(registry).increment()
   fun requestCounted(outcome: String) = Counter.builder("request").tag("outcome", outcome).register(registry).increment()
+  fun detailsCounted(outcome: String) = Counter.builder("details").tag("outcome", outcome).register(registry).increment()
   val confirmHours = config.confirmTtl.toHours()
 
   routing {
@@ -102,6 +107,11 @@ fun Application.configureLookup(
             resolveCounted("invalid")
             return@post call.respondStatus(HttpStatusCode.BadRequest, ui, pickSuggestionView(ui))
           }
+          // 5. An imported listed place needs no request: answered before any fetch, nothing is kept for a form.
+          if (osmListings.isImportedListedRef(ref.osmId())) {
+            resolveCounted("listed")
+            return@post call.respondStatus(ui = ui, view = importedListedView(ui))
+          }
           when (val outcome = lookup.resolve(ref)) {
             is LookupOutcome.Found -> {
               resolveCounted("found")
@@ -118,10 +128,7 @@ fun Application.configureLookup(
               )
               call.respondView(
                 full = { intakePage(ui, intake) },
-                fragment = {
-                  intakeBody(ui, intake)
-                  retryButton(ui, primary = false)
-                },
+                fragment = { intakeBody(ui, intake) },
               )
             }
             is LookupOutcome.NotFound -> {
@@ -130,6 +137,44 @@ fun Application.configureLookup(
             }
             LookupOutcome.Unavailable, LookupOutcome.LockBusy, LookupOutcome.GlobalLimited, LookupOutcome.Paused -> {
               resolveCounted(failureLabel(outcome))
+              call.respondStatus(HttpStatusCode.ServiceUnavailable, ui, resolveFailedView(ui))
+            }
+          }
+        }
+      }
+    }
+    rateLimit(DetailsRateLimit) {
+      rateLimit(DetailsNetRateLimit) {
+        post("/details") {
+          val ui = call.uiLang()
+          call.response.header(HttpHeaders.CacheControl, "no-store")
+          val params = call.receiveParameters()
+          if (!params["website"].isNullOrEmpty()) return@post call.respondStatus(ui = ui, view = notFoundDetailsView(ui))
+          if (!sameOrigin(call.request.headers[HttpHeaders.Origin], call.request.headers[HttpHeaders.Referrer], publicHost) ||
+            !call.fragmentSiteAllowed()
+          ) {
+            return@post call.respondStatus(HttpStatusCode.Forbidden, ui, forbiddenView(ui))
+          }
+          val ref = OsmRef.parse(params["osm"])
+          if (ref == null) {
+            detailsCounted("invalid")
+            return@post call.respondStatus(HttpStatusCode.BadRequest, ui, pickSuggestionView(ui))
+          }
+          when (val outcome = lookup.details(ref)) {
+            is DetailsOutcome.Found -> {
+              val place = outcome.place
+              val osmId = ref.osmId()
+              val label = osmListings.importedLabel(osmId)
+              detailsCounted(if (label != null) "listed" else "found")
+              val details = Details(place, osmId, repo.countRequestsByRef(osmId), label)
+              call.respondView(full = { detailsPage(ui, details) }, fragment = { detailsBody(ui, details) })
+            }
+            DetailsOutcome.NotFound -> {
+              detailsCounted("not_found")
+              call.respondStatus(HttpStatusCode.NotFound, ui, notFoundDetailsView(ui))
+            }
+            is DetailsOutcome.Failed -> {
+              detailsCounted(failureLabel(outcome.outcome))
               call.respondStatus(HttpStatusCode.ServiceUnavailable, ui, resolveFailedView(ui))
             }
           }
@@ -168,10 +213,7 @@ fun Application.configureLookup(
             confirmHours = confirmHours,
             error = view.message,
           )
-          call.respondView(HttpStatusCode.BadRequest, full = { intakePage(ui, intake) }, fragment = {
-            intakeBody(ui, intake)
-            retryButton(ui, primary = false)
-          })
+          call.respondView(HttpStatusCode.BadRequest, full = { intakePage(ui, intake) }, fragment = { intakeBody(ui, intake) })
         }
         val language = params["language"]?.takeIf { it in languages }
         if (language == null) {
@@ -188,6 +230,11 @@ fun Application.configureLookup(
         if (match == null) {
           requestCounted("expired")
           return@post call.respondStatus(HttpStatusCode.BadRequest, ui, expiredView(ui))
+        }
+        // An imported listed place starts no request: the neutral answer, nothing stored.
+        if (osmListings.isImportedListedRef(match.osmId)) {
+          requestCounted("refused")
+          return@post call.respondStatus(ui = ui, view = checkInboxView(ui, confirmHours))
         }
         // 6. One unconfirmed request and its confirm mail; consent (b) only for a restaurant not yet listed.
         val result = requests.createUnconfirmed(
@@ -267,21 +314,7 @@ private fun FlowContent.intakeBody(ui: UiLang, intake: Intake) {
   val where = listOfNotNull(match.street, match.place).joinToString(", ")
   if (where.isNotEmpty()) p(classes = "text-body-secondary mb-0") { +where }
   match.websiteHost?.let { p(classes = "small text-body-secondary mb-0") { +it } }
-  val googleQuery = URLEncoder.encode(listOf(match.name, match.street, match.place).filterNotNull().joinToString(", "), Charsets.UTF_8)
-  p(classes = "small mb-0 mt-2") {
-    id = "vg-map-links"
-    a(href = "https://www.google.com/maps/search/?api=1&query=$googleQuery") {
-      rel = "noopener noreferrer"
-      target = "_blank"
-      +"Google Maps"
-    }
-    +" · "
-    a(href = "https://www.openstreetmap.org/${match.osmId}") {
-      rel = "noopener noreferrer"
-      target = "_blank"
-      +"OpenStreetMap"
-    }
-  }
+  mapLinks(match.name, match.street, match.place, match.osmId)
   p(classes = "fw-semibold mt-3") {
     id = "vg-request-count"
     +requestCountText(ui, intake.count)
@@ -370,6 +403,108 @@ private fun FlowContent.intakeBody(ui: UiLang, intake: Intake) {
     honeypot(ui)
   }
 }
+
+/** Links to the place on Google Maps and OpenStreetMap. */
+private fun FlowContent.mapLinks(name: String, street: String?, place: String?, osmId: String) {
+  val googleQuery = URLEncoder.encode(listOfNotNull(name, street, place).joinToString(", "), Charsets.UTF_8)
+  p(classes = "small mb-0 mt-2") {
+    id = "vg-map-links"
+    a(href = "https://www.google.com/maps/search/?api=1&query=$googleQuery") {
+      rel = "noopener noreferrer"
+      target = "_blank"
+      +"Google Maps"
+    }
+    +" · "
+    a(href = "https://www.openstreetmap.org/$osmId") {
+      rel = "noopener noreferrer"
+      target = "_blank"
+      +"OpenStreetMap"
+    }
+  }
+}
+
+/** What the details view shows: the sanitised [place], its public [count] and, for an imported place, its [label] (`yes`|`only`). */
+private class Details(val place: OsmPlace, val osmId: String, val count: Long, val label: String?)
+
+/** The details view as a full page (the pick posted without the script's stage). */
+private fun HTML.detailsPage(ui: UiLang, details: Details) =
+  page(ui.t(de = "Betrieb", en = "Place"), ui) {
+    section(classes = "vg-narrow") {
+      div(classes = "card vg-match card-body p-4 mb-3") { detailsBody(ui, details) }
+      newSearchLink(ui)
+    }
+  }
+
+/**
+ * The picked place without any address lookup: name, street, city, website host, the public request
+ * count, a neutral label for an imported place, and the button that runs the contact-address lookup
+ * (`button[data-vg-lookup]`) only for a place with a website or e-mail tag that is not imported-listed.
+ * The root carries the point for the map zoom. Never echoes the posted name.
+ */
+private fun FlowContent.detailsBody(ui: UiLang, details: Details) {
+  val place = details.place
+  div(classes = "vg-details") {
+    place.lat?.let { attributes["data-vg-lat"] = "%.5f".format(java.util.Locale.ROOT, it) }
+    place.lon?.let { attributes["data-vg-lon"] = "%.5f".format(java.util.Locale.ROOT, it) }
+    h1(classes = "h3 mb-2") { +checkNotNull(place.name) }
+    val where = listOfNotNull(place.street, place.place).joinToString(", ")
+    if (where.isNotEmpty()) p(classes = "text-body-secondary mb-0") { +where }
+    storableUrl(place.website)?.let { url ->
+      p(classes = "small mb-0") { a(href = url) { rel = "noopener noreferrer"; +(url.toHttpUrlOrNull()?.host ?: url) } }
+    }
+    mapLinks(checkNotNull(place.name), place.street, place.place, details.osmId)
+    p(classes = "fw-semibold mt-3") {
+      id = "vg-request-count"
+      +requestCountText(ui, details.count)
+    }
+    when {
+      details.label != null -> p(classes = "vg-listed-label mb-0") {
+        +if (details.label == "only") {
+          ui.t(de = "Dieser Betrieb ist laut OpenStreetMap rein pflanzlich.", en = "According to OpenStreetMap, this place is purely plant-based.")
+        } else {
+          ui.t(de = "Dieser Betrieb bietet laut OpenStreetMap pflanzliche Optionen an.", en = "According to OpenStreetMap, this place offers plant-based options.")
+        }
+      }
+      storableUrl(place.website) != null || place.email != null -> p(classes = "mb-0 mt-3") {
+        button(type = ButtonType.button, classes = "btn btn-primary") {
+          attributes["data-vg-lookup"] = ""
+          +ui.t(de = "Kontaktadresse suchen", en = "Find the contact address")
+        }
+      }
+      else -> p(classes = "text-body-secondary mb-0 mt-3") {
+        +ui.t(
+          de = "Für diesen Betrieb sind keine Kontaktdaten in OpenStreetMap hinterlegt, deshalb können wir ihn nicht anschreiben.",
+          en = "OpenStreetMap has no contact details for this place, so we can't write to it.",
+        )
+      }
+    }
+  }
+}
+
+/** The pick resolved to no restaurant, café or fast-food place. */
+private fun notFoundDetailsView(ui: UiLang) = StatusView(
+  Status.Warn,
+  title = ui.t(de = "Nichts gefunden", en = "Nothing found"),
+  message = ui.t(
+    de = "Zu diesem Vorschlag haben wir keinen Betrieb gefunden.",
+    en = "We could not find a place for this suggestion.",
+  ),
+)
+
+/** A pick of an imported listed place on `/lookup`: nothing to request. */
+private fun importedListedView(ui: UiLang) = StatusView(
+  Status.Ok,
+  title = ui.t(de = "Schon im Verzeichnis", en = "Already listed"),
+  message = ui.t(
+    de = "Dieser Betrieb steht bereits im Verzeichnis. Eine Anfrage ist nicht nötig.",
+    en = "This place is already in the directory. No request is needed.",
+  ),
+) {
+  p(classes = "mb-4") { a(href = ui.href("/catalogue")) { +ui.t(de = "Zum Verzeichnis", en = "Open the directory") } }
+}
+
+/** The key of a ref in the stored businesses and listings, like `node/123`. */
+private fun OsmRef.osmId() = "${type.overpass}/$id"
 
 /** One unchecked consent checkbox posting `[name]=yes`. */
 private fun FlowContent.consent(name: String, text: String) {

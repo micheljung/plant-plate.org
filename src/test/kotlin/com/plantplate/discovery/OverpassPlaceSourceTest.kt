@@ -243,4 +243,106 @@ class OverpassPlaceSourceTest {
     adminJob.await()
     assertEquals(1, server.requestCount)
   }
+
+  @Test
+  fun theDetailsQueryHasNoAddressFilterAndReturnsTheCentre() {
+    val expected = """
+      [out:json][timeout:10];
+      (area["ISO3166-1"="CH"]["admin_level"="2"];area["ISO3166-1"="DE"]["admin_level"="2"];)->.c;
+      node(123)["amenity"~"^(restaurant|cafe|fast_food)$"](area.c);
+      out center 1;
+
+    """.trimIndent()
+    assertEquals(expected, overpassDetailsQuery(OsmRef.parse("N123")!!))
+    assertEquals(expected.replace("node(123)", "way(45)"), overpassDetailsQuery(OsmRef.parse("W45")!!))
+    assertEquals(expected.replace("node(123)", "relation(6)"), overpassDetailsQuery(OsmRef.parse("R6")!!))
+    assertFalse("website" in expected || "email" in expected)
+  }
+
+  @Test
+  fun findDetailsReadsANodesPointAndAWaysCentreRoundedToFiveDecimals() {
+    server.enqueue(json(fixture("details-node.json")))
+    val charges = AtomicInteger()
+    val node = runBlocking { source().findDetails(OsmRef.parse("N1234567890")!!, noWait) { charges.incrementAndGet(); true } }
+    assertEquals(1, charges.get())
+    assertEquals(overpassDetailsQuery(OsmRef.parse("N1234567890")!!), queryOf(server.takeRequest()))
+    assertEquals(
+      OsmPlace(
+        "node/1234567890", "Hiltl", "https://hiltl.ch/", null,
+        street = "Sihlstrasse 28", place = "Zürich", postcode = "8001", lat = 47.37168, lon = 8.53684,
+      ),
+      node,
+    )
+    server.enqueue(json(fixture("details-way.json")))
+    val way = runBlocking { source().findDetails(OsmRef.parse("W98765432")!!, noWait) { true } }
+    assertEquals(OsmPlace("way/98765432", "Café Beispiel", null, null, place = "Berlin", lat = 52.52001, lon = 13.40495), way)
+    server.enqueue(json("""{"elements":[]}"""))
+    assertNull(runBlocking { source().findDetails(OsmRef.parse("N5")!!, noWait) { true } })
+  }
+
+  @Test
+  fun findDetailsIgnoresOutOfRangeCoordinates() {
+    server.enqueue(json("""{"elements":[{"type":"node","id":1,"lat":91.0,"lon":"x","tags":{"name":"A"}}]}"""))
+    val place = runBlocking { source().findDetails(OsmRef.parse("N1")!!, noWait) { true } }
+    assertEquals(OsmPlace("node/1", "A", null, null), place)
+  }
+
+  @Test
+  fun findDetailsWithARefusedChargeOrAHeldLockSendsNothing() = runBlocking {
+    assertFailsWith<GlobalBudgetExhausted> { source().findDetails(OsmRef.parse("N1")!!, noWait) { false } }
+    assertEquals(0, server.requestCount)
+  }
+
+  @Test
+  fun theTaggedQueryProjectsPublicFieldsOnlyPerCountry() {
+    val expected = """
+      [out:json][timeout:80];
+      area["ISO3166-1"="CH"]["admin_level"="2"]->.c;
+      nwr["amenity"~"^(restaurant|cafe|fast_food)$"]["diet:vegan"~"^(yes|only)$"](area.c);
+      convert item ::id=id(), osm_type=type(), name=t["name"], city=t["addr:city"], website=t["website"], contact_website=t["contact:website"], diet=t["diet:vegan"];
+      out;
+
+    """.trimIndent()
+    assertEquals(expected, overpassTaggedQuery(Country.CH))
+    assertEquals(expected.replace("\"CH\"", "\"DE\""), overpassTaggedQuery(Country.DE))
+    assertFalse("email" in expected)
+  }
+
+  @Test
+  fun findTaggedParsesTheConvertItemsAndSkipsIncompleteOnes() {
+    server.enqueue(json(fixture("tagged-ch.json")))
+    val places = runBlocking { source().findTagged(Country.CH) }
+    assertEquals(overpassTaggedQuery(Country.CH), queryOf(server.takeRequest()))
+    assertEquals(
+      listOf(
+        TaggedPlace("node/1234567890", "Hiltl", "Zürich", "https://hiltl.ch/", "yes"),
+        TaggedPlace("way/98765432", "Café Beispiel", null, "https://beispiel.ch", "only"),
+        TaggedPlace("relation/555", null, null, null, "only"),
+      ),
+      places,
+    )
+  }
+
+  @Test
+  fun findTaggedFailsOnARuntimeErrorAndSharesTheLockWithTheOtherQueries() = runBlocking {
+    server.enqueue(json("""{"elements":[],"remark":"runtime error: Query ran out of memory"}"""))
+    assertTrue(assertFailsWith<DiscoveryException> { source().findTagged(Country.DE) }.message!!.contains("narrow the search"))
+    val inFlight = AtomicInteger()
+    val maxInFlight = AtomicInteger()
+    server.dispatcher = object : Dispatcher() {
+      override fun dispatch(request: RecordedRequest): MockResponse {
+        maxInFlight.accumulateAndGet(inFlight.incrementAndGet(), ::maxOf)
+        Thread.sleep(150)
+        inFlight.decrementAndGet()
+        return json("""{"elements":[]}""")
+      }
+    }
+    val source = source()
+    listOf(
+      async(Dispatchers.Default) { source.findTagged(Country.CH) },
+      async(Dispatchers.Default) { source.find(Country.CH, "Bern", null) },
+      async(Dispatchers.Default) { source.findTagged(Country.DE) },
+    ).awaitAll()
+    assertEquals(1, maxInFlight.get())
+  }
 }

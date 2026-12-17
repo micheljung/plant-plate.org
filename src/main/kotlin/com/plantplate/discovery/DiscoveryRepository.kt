@@ -2,6 +2,7 @@ package com.plantplate.discovery
 
 import com.plantplate.db.Candidate
 import com.plantplate.db.Database
+import com.plantplate.db.Import_job
 import com.plantplate.db.ListByJob
 import com.plantplate.db.Search_job
 import com.plantplate.outreach.io
@@ -11,6 +12,7 @@ import java.time.Clock
 class DiscoveryRepository(private val db: Database, private val clock: Clock) {
   private val jobs = db.searchJobQueries
   private val candidates = db.candidateQueries
+  private val imports = db.importJobQueries
 
   /** Queues a search; returns the job id. */
   suspend fun insertJob(country: Country, city: String, region: String?): Long =
@@ -37,8 +39,32 @@ class DiscoveryRepository(private val db: Database, private val clock: Clock) {
     db.io { jobs.failJob(message, clock.millis(), id) }
   }
 
-  /** Startup: a job left `running` by a stop is failed, never resumed. */
-  suspend fun failRunningJobs(): Long = db.io { jobs.failRunningJobs(INTERRUPTED, clock.millis()).value }
+  /** Startup: a search or import job left `running` by a stop is failed, never resumed; returns how many. */
+  suspend fun failRunningJobs(): Long = db.io {
+    jobs.failRunningJobs(INTERRUPTED, clock.millis()).value + imports.failRunning("interrupted", clock.millis()).value
+  }
+
+  /** Queues an OSM import; null if one is already queued or running (one statement, no race). */
+  suspend fun enqueueImport(): Long? = db.io { imports.enqueue(clock.millis()).executeAsOneOrNull() }
+
+  suspend fun nextQueuedImport(): Import_job? = db.io { imports.selectNextQueued().executeAsOneOrNull() }
+
+  /** `queued` -> `running`; false if the import was already claimed. */
+  suspend fun claimImport(id: Long): Boolean = db.io { imports.claim(clock.millis(), id).value == 1L }
+
+  suspend fun finishImport(id: Long, chSeen: Int, deSeen: Int, added: Int, updated: Int, stale: Long) {
+    db.io { imports.finish(chSeen.toLong(), deSeen.toLong(), added.toLong(), updated.toLong(), stale, clock.millis(), id) }
+  }
+
+  /** [kind] is a fixed word (`overpass`, `prune_guard`, `internal`), never a message with data. */
+  suspend fun failImport(id: Long, kind: String) {
+    db.io { imports.fail(kind, clock.millis(), id) }
+  }
+
+  suspend fun findImport(id: Long): Import_job? = db.io { imports.find(id).executeAsOneOrNull() }
+
+  /** The most recent import, for the admin dashboard. */
+  suspend fun lastImport(): Import_job? = db.io { imports.findLast().executeAsOneOrNull() }
 
   suspend fun listJobs(limit: Int): List<Search_job> = db.io { jobs.listJobs(limit.toLong()).executeAsList() }
 

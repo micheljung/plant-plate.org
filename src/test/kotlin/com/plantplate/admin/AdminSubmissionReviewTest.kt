@@ -1,5 +1,8 @@
 package com.plantplate.admin
 
+import com.plantplate.discovery.Country
+import com.plantplate.discovery.TaggedPlace
+import com.plantplate.outreach.Business
 import com.plantplate.support.CookieJar
 import com.plantplate.support.TestModule
 import com.plantplate.support.csrfOf
@@ -16,6 +19,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** AC5 and AC12: the submissions card on `/admin` (approve/reject) and the Listings section (delist). */
@@ -177,5 +181,60 @@ class AdminSubmissionReviewTest {
     assertEquals(HttpStatusCode.SeeOther, post(action).status)
     assertEquals(emptyList(), names(client.get("/catalogue").bodyAsText()))
     assertEquals(0, count(client.get("/").bodyAsText(), "catalogue-count"))
+  }
+
+  @Test
+  fun osmImportCardStartsOneImportAndShowsTheLastRun() = withAdmin {
+    val empty = get("/admin").bodyAsText()
+    assertTrue("No import yet." in empty && "action=\"/admin/osm-import\"" in empty)
+    assertEquals(HttpStatusCode.Forbidden, post("/admin/osm-import", csrf = null).status)
+    assertNull(t.discoveryRepo.lastImport())
+
+    val queued = post("/admin/osm-import")
+    assertEquals(HttpStatusCode.SeeOther, queued.status)
+    assertEquals("/admin", queued.headers[HttpHeaders.Location])
+    val id = assertNotNull(t.discoveryRepo.lastImport()).id
+    assertTrue("Queued" in get("/admin").bodyAsText())
+    post("/admin/osm-import") // one at a time
+    assertEquals(id, assertNotNull(t.discoveryRepo.lastImport()).id)
+
+    t.placeSource.tagged[Country.CH] = listOf(TaggedPlace("node/1", "Zq8 Imported", "Bern", null, "yes"))
+    t.placeSource.tagged[Country.DE] = listOf(TaggedPlace("way/2", "Zq8 Ort", "Berlin", null, "only"))
+    assertTrue(t.discoveryWorker().processNext())
+    val done = get("/admin").bodyAsText()
+    assertTrue("Done" in done && "1 / 1" in done && "2 / 0 / 0" in done, "counts of the last run")
+    assertFalse("Zq8" in done || "node/1" in done, "no name or ref on the dashboard")
+  }
+
+  @Test
+  fun listingsShowImportedPlacesAndDelistThem() = withAdmin {
+    t.seed.sent("zq8@owner.ch", business = Business("node/7", "Zq8 Owner Place", "Bern", null))
+    t.osmListings.upsert("node/1", "CH", "Zq8 Imported One", "Bern", null, "yes", 1)
+    t.osmListings.upsert("way/2", "DE", "Zq8 Imported Two", null, null, "only", 1)
+    val body = get("/admin/listings").bodyAsText()
+    assertTrue("Zq8 Owner Place" in body && "Zq8 Imported One" in body && "Zq8 Imported Two" in body)
+    assertEquals(2, Regex("badge text-bg-secondary\">OSM<").findAll(body).count())
+    assertEquals("action=\"/admin/listings/osm/delist\"", Regex("action=\"/admin/listings/osm/delist\"").find(body)?.value)
+
+    val filtered = get("/admin/listings?q=imported%20two").bodyAsText()
+    assertTrue("Zq8 Imported Two" in filtered && "Zq8 Imported One" !in filtered && "Zq8 Owner Place" !in filtered)
+
+    val form = listOf("id" to "node/1")
+    assertEquals(HttpStatusCode.Forbidden, client.postWith(jar, "/admin/listings/osm/delist", null, fields = form).status)
+    assertTrue(t.osmListings.isImportedListedRef("node/1"))
+    val delisted = client.postWith(jar, "/admin/listings/osm/delist", csrf, fields = form)
+    assertEquals(HttpStatusCode.SeeOther, delisted.status)
+    assertEquals("/admin/listings", delisted.headers[HttpHeaders.Location])
+    assertFalse(t.osmListings.isImportedListedRef("node/1"))
+    assertTrue(t.osmListings.isImportedListedRef("way/2"))
+    assertTrue("Zq8 Imported One" !in get("/admin/listings").bodyAsText())
+    assertEquals(HttpStatusCode.SeeOther, client.postWith(jar, "/admin/listings/osm/delist", csrf, fields = form).status, "idempotent")
+
+    // An owner delist of a business with an OSM ref also removes the imported place.
+    t.osmListings.upsert("node/7", "CH", "Zq8 Owner Place", "Bern", null, "yes", 1)
+    assertTrue(t.osmListings.isImportedListedRef("node/7"))
+    val action = formAction(get("/admin/listings?q=Owner").bodyAsText(), "/admin/listings/\\d+/delist")
+    assertEquals(HttpStatusCode.SeeOther, post(action).status)
+    assertFalse(t.osmListings.isImportedListedRef("node/7"))
   }
 }

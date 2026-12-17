@@ -33,6 +33,8 @@ be >= 1 (except `LOOKUP_GLOBAL_PER_HOUR` and `SUGGEST_GLOBAL_PER_HOUR`, which ma
 | `RATE_LIMIT_PER_HOUR` | `5` | no | Requests (`POST /request`) per client IP per hour; the confirmation link's POST and the upload POST each have their own bucket of the same size. |
 | `LOOKUP_RATE_LIMIT_PER_HOUR` | `10` | no | Lookups (`POST /lookup`) per client IP per hour. |
 | `LOOKUP_NET_RATE_LIMIT_PER_HOUR` | `30` | no | Lookups per IPv4 /24 or IPv6 /48 per hour. |
+| `DETAILS_RATE_LIMIT_PER_HOUR` | `30` | no | Pick details (`POST /details`) per client IP per hour. Integer > 0. |
+| `DETAILS_NET_RATE_LIMIT_PER_HOUR` | `90` | no | Pick details per IPv4 /24 or IPv6 /48 per hour. Integer > 0. `LOOKUP_GLOBAL_PER_HOUR` is the shared Overpass budget; `0` pauses details too. |
 | `LOOKUP_GLOBAL_PER_HOUR` | `120` | no | Overpass requests per hour for visitor lookups, process-wide. Integer >= 0; `0` pauses the lookup (see Pausing the lookup). |
 | `LOOKUP_TIMEOUT_SECONDS` | `25` | no | Time budget of one lookup (Overpass and website scrapes together). |
 | `LOOKUP_LOCK_WAIT_SECONDS` | `2` | no | Longest a lookup waits behind an admin job's Overpass query before answering "try later". Must be less than `LOOKUP_TIMEOUT_SECONDS`. |
@@ -151,6 +153,12 @@ never listed, and their upload link shows the neutral page.
   have no submission (pending, approved or rejected), under the neutral heading "Keine Rückmeldung
   erhalten" / "No reply received". A business with failed mails only never appears; a rejected
   business is in neither list.
+- Below the owner list `/catalogue` shows, when there are any, a separate section "From OpenStreetMap" with
+  an ODbL source note: places imported from OSM (see "OSM import" below) in two groups, "Purely plant-based"
+  (`diet:vegan=only`) and "Offers plant-based options" (`yes`), paged independently by `?osm=n` (the owner
+  list by `?page=n`; each pager keeps the other parameter and `?lang`). A place that is also in the owner
+  catalogue appears only there. Imported places are not counted on `/` (sent, catalogue and the bar mean
+  owner-confirmed).
 - Both lists are always on (no flag), 50 rows per `?page=n`, sorted by name, without any address,
   token or date, and carry a removal-request line linking `/impressum`. `/` shows three counts: sent
   (businesses with at least one sent restaurant mail), catalogue and no-reaction (the list totals).
@@ -187,6 +195,36 @@ never listed, and their upload link shows the neutral page.
 4. **Old links**: follow the [upgrade note](#upgrade-note-upload_base_url-and-directory_url-retired)
    (compare the old link bases, count `sent` rows with `inspectDb`).
 5. **Rollback**: see [Schema v4](#schema-v4-upgrade-and-rollback): never run a pre-v4 binary on a v4 file.
+
+## OSM import
+
+An admin starts an import with "Start import" on `/admin` (`POST /admin/osm-import`; only one queued or
+running at a time). The discovery worker runs it: for CH, then DE, one Overpass query (JSON, `timeout:80`)
+for `amenity=restaurant|cafe|fast_food` with `diet:vegan=yes|only`, requesting only OSM ref, name, city,
+website and the tag value (never an e-mail tag). Rows go to `osm_listing` (public OSM data, no address);
+the dashboard card shows the last run (status, seen CH/DE, added, updated, hidden, failure kind, times).
+
+- **Run it off-peak.** The import holds the shared Overpass lock for up to 80 s per country (released
+  between the countries), so visitor picks, details and admin searches answer 503 "try later" meanwhile.
+  Cadence is manual; once a month is plenty, since OSM tags change slowly.
+- **Measure DE once.** The response is capped at 16 MiB (the Overpass client's body cap). Run the first
+  import, check that the DE run is `done` (a `failed`/`overpass` run with a "too large" log line means the
+  cap is hit), and record the seen counts and the duration here.
+- **Freshness.** Places a successful import of both countries no longer sees are hidden (`stale_at`); a
+  place reappearing returns. A country is pruned only if the run saw at least half of its active rows,
+  else the run is `failed`/`prune_guard` and nothing is hidden.
+- **Delisting.** `/admin/listings` lists owner and imported rows together (`?q=` filters both, imported rows
+  carry an "OSM" tag and no domain). Removing an imported place writes `osm_delisted`, which a re-import never
+  touches; removing an owner business with an OSM ref also delists that place. Owners ask for removal via
+  `/impressum`.
+- **Intake-only guarantee.** An imported place cannot be picked into a new visitor request (`/details`,
+  `/lookup`, `/request` check the ref). A request confirmed before the import, or a restaurant mail already
+  queued, still sends within the existing caps. A delisted or stale imported place is mailable again through a
+  visitor request like any unlisted place.
+- **Counts.** `/map/counts.json` (with `TILES_BASE_URL`) now also publishes the refs of imported places
+  (not stale, not delisted) with `listed: true` and their request count; the snapshot is rebuilt right after
+  a successful import. `/privacy` states this. The imported count by ref and the post-lookup count by address
+  can differ for chains sharing an address (accepted).
 
 ## Visitor requests
 
@@ -559,6 +597,7 @@ restaurants, whose `status` column is frozen.
 
 ## Known limitations
 
+- A shared-link hash (`#node/123`) works only with JavaScript; without it the link just opens the landing page.
 - Bounces and delivery reports go to the `SMTP_FROM` mailbox and are never processed. A
   delivered-then-bounced address stays `sent` and its business appears on `/no-reaction` after 30
   days until an admin delists it.
@@ -589,7 +628,7 @@ visibility under the repository's Packages settings if the image should be pulla
 
 ## Map counts
 
-With `TILES_BASE_URL` set, `GET /map/counts.json` publishes `{"<osm_ref>": {"n": <public request count>, "listed": <in the catalogue>}}` for named, not delisted businesses with `n > 0` or a catalogue entry; no dates, submission state or other field. The key is the stored OSM ref in the form `node/123`, `way/45` or `relation/6` (lower-case type, slash, decimal id; anything else is left out). The dataset script for the points layer must emit the same form in its `osm_ref` property. The hero map (`static/js/map.js`) reads `<TILES_BASE_URL>/basemap.pmtiles` (Protomaps basemap schema) and `<TILES_BASE_URL>/places.pmtiles` (source layer `places`, properties `osm_ref`, `name`, `street` (street and house number, may be empty), `city`, `website`; never an e-mail address); the tile host must answer range requests with CORS for this site's origin. Its view (CH and DE), pan bounds and zoom range are constants at the top of `map.js`. The body is an in-memory snapshot rebuilt at most once an hour (a new request, delist or approval shows up within the hour); the response is `Cache-Control: public, max-age=3600` and sets no cookie. The route counts per recipient (restaurants sharing an e-mail address chain show the first branch's ref), while the pick result counts per restaurant address, so the two numbers can differ. Without `TILES_BASE_URL` the route answers 404.
+With `TILES_BASE_URL` set, `GET /map/counts.json` publishes `{"<osm_ref>": {"n": <public request count>, "listed": <in the catalogue or imported>}}` for named, not delisted businesses with `n > 0` or a catalogue entry, and for imported OSM places; no dates, submission state or other field. The key is the stored OSM ref in the form `node/123`, `way/45` or `relation/6` (lower-case type, slash, decimal id; anything else is left out). The dataset script for the points layer must emit the same form in its `osm_ref` property. The hero map (`static/js/map.js`) reads `<TILES_BASE_URL>/basemap.pmtiles` (Protomaps basemap schema) and `<TILES_BASE_URL>/places.pmtiles` (source layer `places`, properties `osm_ref`, `name`, `street` (street and house number, may be empty), `city`, `website`; never an e-mail address); the tile host must answer range requests with CORS for this site's origin. Its view (CH and DE), pan bounds and zoom range are constants at the top of `map.js`. The body is an in-memory snapshot rebuilt at most once an hour (a new request, delist or approval shows up within the hour); the response is `Cache-Control: public, max-age=3600` and sets no cookie. The route counts per recipient (restaurants sharing an e-mail address chain show the first branch's ref), while the pick result counts per restaurant address, so the two numbers can differ. Imported OSM places (not stale, not delisted) are included with `listed: true` (see OSM import); the snapshot is also rebuilt after an import. Without `TILES_BASE_URL` the route answers 404.
 
 ## Map datasets
 

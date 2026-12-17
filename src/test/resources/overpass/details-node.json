@@ -1,0 +1,29 @@
+{
+  "version": 0.6,
+  "generator": "Overpass API 0.7.62.7 375dc6be",
+  "osm3s": {
+    "timestamp_osm_base": "2026-12-01T09:12:41Z",
+    "timestamp_areas_base": "2026-12-01T08:41:02Z",
+    "copyright": "The data included in this document is from www.openstreetmap.org. The data is made available under ODbL."
+  },
+  "elements": [
+    {
+      "type": "node",
+      "id": 1234567890,
+      "lat": 47.3716812,
+      "lon": 8.5368449,
+      "tags": {
+        "addr:city": "Zürich",
+        "addr:housenumber": "28",
+        "addr:postcode": "8001",
+        "addr:street": "Sihlstrasse",
+        "amenity": "restaurant",
+        "cuisine": "vegetarian",
+        "diet:vegan": "yes",
+        "name": "Hiltl",
+        "opening_hours": "Mo-Su 06:00-24:00",
+        "website": "https://hiltl.ch/"
+      }
+    }
+  ]
+}

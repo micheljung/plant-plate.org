@@ -14,6 +14,7 @@ answers through its link.
 - Built: the upload page behind `{{Upload-URL}}` (`/upload/<token>`, a confirmation with an optional
   menu link or note, reviewed by an admin), the public catalogue behind `{{Verzeichnis-URL}}`
   (`/catalogue`), the public non-responder list `/no-reaction`, landing-page counts and admin delisting.
+- Built: an admin-started import of OSM places tagged `diet:vegan=yes|only` (CH, DE) shown in a separate, labelled OpenStreetMap section of `/catalogue` (ODbL), published on the hero map counts and delistable on `/admin/listings`; imported places never get mail.
 - Not built: bounce processing.
 - Tips: `/tips/en` carries the English tips article; `/tips/de` is a placeholder until the German
   copy is supplied.

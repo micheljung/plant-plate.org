@@ -4,6 +4,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -77,6 +78,35 @@ fun overpassIdQuery(ref: OsmRef): String = buildString {
 }
 
 /**
+ * Overpass QL for the pick details of one object [ref]: any restaurant, café or fast-food place inside CH
+ * or DE, whether or not it has a contact tag. `out center 1;` returns the body (tags, a node's point) and
+ * a way's or relation's centre. The id is a number, so nothing needs escaping.
+ */
+fun overpassDetailsQuery(ref: OsmRef): String = buildString {
+  append("[out:json][timeout:10];\n")
+  append("(")
+  for (country in Country.entries) append("area[\"ISO3166-1\"=\"${country.iso}\"][\"admin_level\"=\"2\"];")
+  append(")->.c;\n")
+  append("${ref.type.overpass}(${ref.id})[\"amenity\"~\"^(restaurant|cafe|fast_food)$\"](area.c);\n")
+  append("out center 1;\n")
+}
+
+/**
+ * Overpass QL for the OSM import of one [country]: every restaurant, café or fast-food place tagged
+ * `diet:vegan` `yes` or `only`, projected by `convert` to the few public fields the import keeps (no
+ * e-mail tag is requested). Elements arrive as `item`s whose tags hold `osm_type`, `name`, `city`,
+ * `website`, `contact_website` and `diet`.
+ */
+fun overpassTaggedQuery(country: Country): String = buildString {
+  append("[out:json][timeout:80];\n")
+  append("area[\"ISO3166-1\"=\"${country.iso}\"][\"admin_level\"=\"2\"]->.c;\n")
+  append("nwr[\"amenity\"~\"^(restaurant|cafe|fast_food)$\"][\"diet:vegan\"~\"^(yes|only)$\"](area.c);\n")
+  append("convert item ::id=id(), osm_type=type(), name=t[\"name\"], city=t[\"addr:city\"], ")
+  append("website=t[\"website\"], contact_website=t[\"contact:website\"], diet=t[\"diet:vegan\"];\n")
+  append("out;\n")
+}
+
+/**
  * Overpass QL for restaurants, cafés and fast-food places in a city. Areas are selected by tag only
  * (the `(area.x)` filter does not apply to `area` statements) and intersected on the element query.
  * A region (canton or German state) is matched by `name` or `name:de`, because many Swiss cantons
@@ -132,6 +162,13 @@ class OverpassPlaceSource internal constructor(
   override suspend fun findById(ref: OsmRef, lockWait: Duration, charge: () -> Boolean): OsmPlace? =
     parse(chargedPost(overpassIdQuery(ref), lockWait, charge)).firstOrNull()
 
+  override suspend fun findDetails(ref: OsmRef, lockWait: Duration, charge: () -> Boolean): OsmPlace? =
+    parse(chargedPost(overpassDetailsQuery(ref), lockWait, charge)).firstOrNull()
+
+  /** One request per call; the lock is released between countries, so a visitor pick can run in between. */
+  override suspend fun findTagged(country: Country): List<TaggedPlace> =
+    parseTagged(mutex.withLock { post(overpassTaggedQuery(country)) })
+
   /**
    * Waits at most [lockWait] for the lock ([OverpassLockBusy] otherwise, nothing charged), then
    * [charge] inside the lock right before the request (false: [GlobalBudgetExhausted], nothing sent).
@@ -176,7 +213,8 @@ class OverpassPlaceSource internal constructor(
     }
   }
 
-  private fun parse(body: String): List<OsmPlace> {
+  /** The `elements` of an Overpass body; a runtime-error remark or unreadable body is a [DiscoveryException]. */
+  private fun elements(body: String): List<JsonObject> {
     val root = try {
       Json.parseToJsonElement(body).jsonObject
     } catch (e: Exception) {
@@ -186,26 +224,53 @@ class OverpassPlaceSource internal constructor(
     val remark = (root["remark"] as? JsonPrimitive)?.contentOrNull
     if (remark != null && "error" in remark) throw DiscoveryException("Overpass could not finish the query; narrow the search")
     return try {
-      root["elements"]?.jsonArray.orEmpty().mapNotNull { element ->
-        val obj = element.jsonObject
-        val type = obj["type"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-        val id = obj["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-        val tags = obj["tags"] as? JsonObject ?: JsonObject(emptyMap())
-        fun tag(name: String) = (tags[name] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
-        OsmPlace(
-          osmId = "$type/$id",
-          name = tag("name"),
-          website = tag("website") ?: tag("contact:website"),
-          email = tag("email") ?: tag("contact:email"),
-          street = tag("addr:street")?.let { street -> tag("addr:housenumber")?.let { "$street $it" } ?: street },
-          place = tag("addr:city"),
-          postcode = tag("addr:postcode"),
-          country = tag("addr:country"),
-        )
-      }
+      root["elements"]?.jsonArray.orEmpty().map { it.jsonObject }
     } catch (e: IllegalArgumentException) {
       throw DiscoveryException("Could not read the Overpass response")
     }
+  }
+
+  private fun JsonObject.tag(name: String): String? =
+    ((this["tags"] as? JsonObject)?.get(name) as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+
+  private fun parse(body: String): List<OsmPlace> = try {
+    elements(body).mapNotNull { obj ->
+      val type = obj["type"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+      val id = obj["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+      val point = obj["center"] as? JsonObject ?: obj
+      OsmPlace(
+        osmId = "$type/$id",
+        name = obj.tag("name"),
+        website = obj.tag("website") ?: obj.tag("contact:website"),
+        email = obj.tag("email") ?: obj.tag("contact:email"),
+        street = obj.tag("addr:street")?.let { street -> obj.tag("addr:housenumber")?.let { "$street $it" } ?: street },
+        place = obj.tag("addr:city"),
+        postcode = obj.tag("addr:postcode"),
+        country = obj.tag("addr:country"),
+        lat = coordinate(point["lat"], 90.0),
+        lon = coordinate(point["lon"], 180.0),
+      )
+    }
+  } catch (e: IllegalArgumentException) {
+    throw DiscoveryException("Could not read the Overpass response")
+  }
+
+  /** A valid WGS84 number within +-[limit], rounded to 5 decimals, else null. */
+  private fun coordinate(value: JsonElement?, limit: Double): Double? {
+    val d = (value as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()?.takeIf { it.isFinite() && kotlin.math.abs(it) <= limit }
+    return d?.let { Math.round(it * 100_000.0) / 100_000.0 }
+  }
+
+  /** The `item` elements of [overpassTaggedQuery]; one without a type, id or a `yes`/`only` diet is skipped. */
+  private fun parseTagged(body: String): List<TaggedPlace> = try {
+    elements(body).mapNotNull { obj ->
+      val id = obj["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+      val type = obj.tag("osm_type")?.takeIf { it in setOf("node", "way", "relation") } ?: return@mapNotNull null
+      val label = obj.tag("diet")?.takeIf { it == "yes" || it == "only" } ?: return@mapNotNull null
+      TaggedPlace("$type/$id", obj.tag("name"), obj.tag("city"), obj.tag("website") ?: obj.tag("contact_website"), label)
+    }
+  } catch (e: IllegalArgumentException) {
+    throw DiscoveryException("Could not read the Overpass response")
   }
 
   companion object {

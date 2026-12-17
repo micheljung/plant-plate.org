@@ -24,6 +24,7 @@ import com.plantplate.support.requestAndConfirm
 import com.plantplate.support.TestModule
 import com.plantplate.support.csrfOf
 import com.plantplate.support.getWith
+import com.plantplate.support.details
 import com.plantplate.support.install
 import com.plantplate.support.postWith
 import com.plantplate.support.lookup
@@ -387,6 +388,45 @@ class PrivacyLogTest {
       }
     }
     for (secret in secrets) assertTrue(secret !in metrics, "metrics leak a secret")
+    assertNoneLogged(secrets)
+  }
+
+  /**
+   * `POST /details` (found, not found, invalid, lock busy, paused by a spent budget) and the follow-up
+   * lookup that reuses the cache: no name, street, city, website, e-mail tag, ref or coordinate appears in
+   * any log event or in `/metrics-micrometer`, and the posted name is never echoed.
+   */
+  @Test
+  fun noDetailsDataInAnyLogEventOrMetric() {
+    val refs = listOf("N7751", "W7752")
+    val secrets = (listOf("Zq7DetName", "Zq7detstrasse 9", "Zq7detstadt", "zq7det@detpick.ch", "zq7det", "detpick.ch", "47.98765", "8.12345", "Zq7Typed") + refs).toMutableList()
+    val fragment = mapOf("X-VG-Fragment" to "1")
+    val metrics = StringBuilder()
+    val bodies = mutableListOf<String>()
+    TestModule(
+      "RATE_LIMIT_PER_HOUR" to "100",
+      "LOOKUP_RATE_LIMIT_PER_HOUR" to "100",
+      "LOOKUP_NET_RATE_LIMIT_PER_HOUR" to "100",
+      "DETAILS_RATE_LIMIT_PER_HOUR" to "100",
+      "DETAILS_NET_RATE_LIMIT_PER_HOUR" to "100",
+    ).use { m ->
+      m.placeSource.details[OsmRef.parse(refs[0])!!] =
+        OsmPlace("node/7751", "Zq7DetName", "https://detpick.ch/", "zq7det@detpick.ch", street = "Zq7detstrasse 9", place = "Zq7detstadt", lat = 47.98765, lon = 8.12345)
+      testApplication {
+        install(m)
+        for (h in listOf(fragment, emptyMap())) {
+          for (osm in listOf(refs[0], refs[1], "bad")) bodies += details(osm = osm, name = "Zq7Typed", headers = h).bodyAsText()
+        }
+        m.placeSource.lockHeld = true
+        assertEquals(HttpStatusCode.ServiceUnavailable, details(osm = refs[0], name = "Zq7Typed", headers = fragment).status)
+        m.placeSource.lockHeld = false
+        bodies += lookup(osm = refs[0], name = "Zq7Typed", headers = fragment).bodyAsText()
+        metrics.append(client.get("/metrics-micrometer").bodyAsText())
+      }
+    }
+    assertTrue("details_total" in metrics, "outcome counter exists")
+    for (secret in secrets) assertTrue(secret !in metrics, "metrics leak a secret")
+    assertTrue(bodies.none { "Zq7Typed" in it }, "the typed name is never echoed")
     assertNoneLogged(secrets)
   }
 

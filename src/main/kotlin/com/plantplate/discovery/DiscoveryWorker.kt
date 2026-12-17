@@ -1,9 +1,12 @@
 package com.plantplate.discovery
 
 import com.plantplate.config.AppConfig
+import com.plantplate.db.Import_job
 import com.plantplate.db.Search_job
 import com.plantplate.outreach.AddressCheck
 import com.plantplate.outreach.EmailAddress
+import com.plantplate.outreach.OsmListingRepository
+import com.plantplate.outreach.UpsertResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -25,6 +28,11 @@ import org.slf4j.LoggerFactory
  * stopped job left unscraped is adopted and scraped. On cancellation nothing more is written: the
  * job stays `running` and [DiscoveryRepository.failRunningJobs] fails it at the next start.
  *
+ * An OSM import job (`import_job`, queued by an admin) comes first: [PlaceSource.findTagged] for CH, then
+ * DE, then every named place is upserted into [listings] (no address or e-mail is ever read) and a
+ * country's rows the run did not see are hidden, only if both countries succeeded and the prune guard
+ * allows it. [onImportDone] runs after a successful import (the map snapshot is invalidated there).
+ *
  * Logs carry only the job id, counts and exception class names; no address, name or URL.
  */
 class DiscoveryWorker(
@@ -32,6 +40,8 @@ class DiscoveryWorker(
   private val placeSource: PlaceSource,
   private val scraper: Scraper,
   private val config: AppConfig,
+  private val listings: OsmListingRepository? = null,
+  private val onImportDone: () -> Unit = {},
 ) {
   private val nudges = Channel<Unit>(Channel.CONFLATED)
 
@@ -53,8 +63,9 @@ class DiscoveryWorker(
     }
   }
 
-  /** Runs the oldest queued job; false if there was none. */
+  /** Runs one queued job, an import before a search; false if there was none. */
   suspend fun processNext(): Boolean {
+    repo.nextQueuedImport()?.let { return processImport(it) }
     val job = repo.nextQueued() ?: return false
     if (!repo.claimJob(job.id)) return true
     try {
@@ -75,6 +86,62 @@ class DiscoveryWorker(
       }
     }
     return true
+  }
+
+  private suspend fun processImport(job: Import_job): Boolean {
+    if (!repo.claimImport(job.id)) return true
+    try {
+      val summary = runImport(job.id)
+      repo.finishImport(job.id, summary.chSeen, summary.deSeen, summary.added, summary.updated, summary.stale)
+      log.info("import {}: done, {} added, {} updated, {} hidden", job.id, summary.added, summary.updated, summary.stale)
+      onImportDone()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      currentCoroutineContext().ensureActive()
+      val kind = when (e) {
+        is ImportRefused -> "prune_guard"
+        is DiscoveryException -> "overpass"
+        else -> "internal"
+      }
+      log.warn("import {}: failed ({}, {})", job.id, kind, e.javaClass.simpleName)
+      repo.failImport(job.id, kind)
+    }
+    return true
+  }
+
+  private class ImportRefused : RuntimeException("import refused by the prune guard")
+
+  private class ImportSummary(val chSeen: Int, val deSeen: Int, val added: Int, val updated: Int, val stale: Long)
+
+  /**
+   * Fetches every country first (nothing is written if one fails), upserts all, then prunes. A prune
+   * the guard refuses fails the run with nothing hidden; the upserts of that run stay.
+   */
+  private suspend fun runImport(runId: Long): ImportSummary {
+    val store = checkNotNull(listings) { "no OSM listing repository" }
+    val fetched = Country.entries.associateWith { country ->
+      val seen = LinkedHashMap<String, TaggedPlace>()
+      for (raw in placeSource.findTagged(country)) {
+        val place = sanitize(OsmPlace(raw.osmId, raw.name, raw.website, null, place = raw.city))
+        val name = place.name ?: continue
+        seen.putIfAbsent(raw.osmId, TaggedPlace(raw.osmId, name, place.place, storableUrl(place.website), raw.label))
+      }
+      seen.values.toList()
+    }
+    var added = 0
+    var updated = 0
+    for ((country, places) in fetched) {
+      for (p in places) {
+        when (store.upsert(p.osmId, country.iso, checkNotNull(p.name), p.city, p.website, p.label, runId)) {
+          UpsertResult.Added -> added++
+          UpsertResult.Updated -> updated++
+        }
+      }
+    }
+    for ((country, places) in fetched) if (!store.canPrune(country.iso, places.size)) throw ImportRefused()
+    val stale = fetched.keys.sumOf { store.markStale(it.iso, runId) }
+    return ImportSummary(fetched.getValue(Country.CH).size, fetched.getValue(Country.DE).size, added, updated, stale)
   }
 
   private suspend fun runJob(job: Search_job) {

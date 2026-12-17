@@ -7,6 +7,7 @@ import com.plantplate.admin.adminPostForm
 import com.plantplate.admin.adminSession
 import com.plantplate.config.AppConfig
 import com.plantplate.db.Candidate
+import com.plantplate.db.Import_job
 import com.plantplate.db.ListByJob
 import com.plantplate.db.Search_job
 import com.plantplate.discovery.Country
@@ -20,6 +21,8 @@ import com.plantplate.outreach.AddressCheck
 import com.plantplate.outreach.EmailAddress
 import com.plantplate.outreach.Listable
 import com.plantplate.outreach.MailKind
+import com.plantplate.outreach.OsmAdminRow
+import com.plantplate.outreach.OsmListingRepository
 import com.plantplate.outreach.OutboxRepository
 import com.plantplate.outreach.PendingSubmission
 import com.plantplate.outreach.RecipientRepository
@@ -56,9 +59,13 @@ private val whenFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm 'UTC'").w
  *   split into "looks safe" and "needs review" by [ReviewHeuristic];
  * - `POST /admin/candidates/{id}/approve|ignore|edit` and `POST /admin/jobs/{id}/approve-safe`;
  * - `POST /admin/submissions/{id}/approve|reject`: one conditional statement each, 409 unless pending;
+ * - `POST /admin/osm-import`: queues an OSM import (one at a time) and nudges the worker; the dashboard shows
+ *   the last run (status, counts, failure kind, times; no ref or name);
  * - `GET /admin/listings?q=`: named, not delisted businesses (recipient domain only, never the full
- *   address), each with a delist form; `POST /admin/listings/{id}/delist` removes one from both public
- *   lists. Neither route logs anything (no `q`, no row field).
+ *   address) and OSM-imported places (tag "OSM", no domain), each with a delist form;
+ *   `POST /admin/listings/{id}/delist` removes an owner row from both public lists (and from the OSM
+ *   section if it has a ref), `POST /admin/listings/osm/delist` (field `id` = the ref) an imported one.
+ *   None of these routes logs anything (no `q`, no row field).
  *
  * Approval is [RequestRepository.createAdmin]: an `admin` request under the admin cap
  * `DAILY_QUEUE_CAP - ADMIN_QUEUE_RESERVE` (requests confirmed today), refused for a restaurant that is
@@ -70,6 +77,7 @@ private val whenFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm 'UTC'").w
 fun Route.configureAdminReview(
   config: AppConfig,
   recipients: RecipientRepository,
+  osm: OsmListingRepository,
   requests: RequestRepository,
   outbox: OutboxRepository,
   submissions: SubmissionRepository,
@@ -106,7 +114,8 @@ fun Route.configureAdminReview(
       unconfirmed = requests.countUnconfirmed(),
       oldestRestaurantSeconds = outbox.oldestQueuedSeconds(MailKind.Restaurant),
     )
-    call.respondHtml { dashboardPage(ui, call.adminSession, room, jobs, opened, pending, queue) }
+    val lastImport = discovery.lastImport()
+    call.respondHtml { dashboardPage(ui, call.adminSession, room, jobs, opened, pending, queue, lastImport) }
   }
 
   route("/submissions/{id}") {
@@ -131,7 +140,25 @@ fun Route.configureAdminReview(
     val ui = call.uiLang()
     val q = call.request.queryParameters["q"]?.trim()?.takeIf { it.isNotEmpty() && it.length <= MAX_LISTING_QUERY }
     val rows = recipients.listable(q)
-    call.respondHtml { listingsPage(ui, call.adminSession, q, rows) }
+    val osmRows = osm.listAdmin(q)
+    call.respondHtml { listingsPage(ui, call.adminSession, q, rows, osmRows) }
+  }
+
+  post("/listings/osm/delist") {
+    val ui = call.uiLang()
+    val ref = call.adminForm["id"]?.takeIf { it.isNotBlank() }
+      ?: return@post call.respondHtml(HttpStatusCode.NotFound) { notFoundPage(ui, call.adminSession) }
+    // Idempotent: an unknown or already delisted ref changes nothing.
+    osm.delist(ref)
+    call.seeOther(ui, "/admin/listings")
+  }
+
+  post("/osm-import") {
+    val ui = call.uiLang()
+    // Null: an import is already queued or running; either way one runs.
+    discovery.enqueueImport()
+    worker.nudge()
+    call.seeOther(ui, "/admin")
   }
 
   post("/listings/{id}/delist") {
@@ -380,6 +407,7 @@ private fun HTML.dashboardPage(
   opened: Long?,
   pending: List<PendingSubmission>,
   queue: QueueStats,
+  lastImport: Import_job?,
 ) =
   adminPage("Admin", ui, navEnd = { adminNav(session, ui) }) {
     h1(classes = "h2 mb-3") { +"Admin" }
@@ -400,6 +428,7 @@ private fun HTML.dashboardPage(
       )
     }
     submissionsCard(ui, session, pending)
+    osmImportCard(ui, session, lastImport)
     div(classes = "card shadow-sm mb-4") {
       div(classes = "card-body") {
         h2(classes = "h5 card-title") { +ui.t(de = "Neue Suche", en = "New search") }
@@ -494,6 +523,57 @@ private fun HTML.dashboardPage(
     osmAttribution(ui)
   }
 
+private fun importStatusText(ui: UiLang, status: String): String = when (status) {
+  "queued" -> ui.t(de = "Wartet", en = "Queued")
+  "running" -> ui.t(de = "Läuft", en = "Running")
+  "done" -> ui.t(de = "Fertig", en = "Done")
+  "failed" -> ui.t(de = "Fehlgeschlagen", en = "Failed")
+  else -> status
+}
+
+/** The OSM import: a start button and the last run (status, counts, failure kind, times in UTC). */
+private fun FlowContent.osmImportCard(ui: UiLang, session: AdminSession, last: Import_job?) {
+  div(classes = "card shadow-sm mb-4") {
+    id = "osm-import"
+    div(classes = "card-body") {
+      div(classes = "d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2") {
+        h2(classes = "h5 card-title mb-0") { +ui.t(de = "OSM-Import", en = "OSM import") }
+        adminPostForm(ui.href("/admin/osm-import"), session) {
+          button(type = ButtonType.submit, classes = "btn btn-sm btn-outline-primary") { +ui.t(de = "Import starten", en = "Start import") }
+        }
+      }
+      p(classes = "small text-body-secondary") {
+        +ui.t(
+          de = "Hält die gemeinsame Overpass-Sperre je Land bis zu 80 s; Auswahlen antworten währenddessen mit 503. Am besten außerhalb der Stoßzeiten starten. Zeiten in UTC.",
+          en = "Holds the shared Overpass lock for up to 80 s per country, so picks answer 503 meanwhile. Best started off-peak. Times are UTC.",
+        )
+      }
+      if (last == null) {
+        p(classes = "text-body-secondary mb-0") { +ui.t(de = "Noch kein Import.", en = "No import yet.") }
+        return@div
+      }
+      dl(classes = "row mb-0 small") {
+        id = "osm-import-last"
+        dt(classes = "col-sm-3") { +"Status" }
+        dd(classes = "col-sm-9") {
+          span(classes = "badge ${jobStatusBadge(last.status)}") { +importStatusText(ui, last.status) }
+          last.failure_kind?.let { +" "; code { +it } }
+        }
+        dt(classes = "col-sm-3") { +ui.t(de = "Gesehen CH / DE", en = "Seen CH / DE") }
+        dd(classes = "col-sm-9") { +"${last.ch_seen} / ${last.de_seen}" }
+        dt(classes = "col-sm-3") { +ui.t(de = "Neu / aktualisiert / ausgeblendet", en = "Added / updated / hidden") }
+        dd(classes = "col-sm-9") { +"${last.added} / ${last.updated} / ${last.stale}" }
+        dt(classes = "col-sm-3") { +ui.t(de = "Zeiten", en = "Times") }
+        dd(classes = "col-sm-9") {
+          whenText(last.created_at)
+          last.started_at?.let { +" → "; whenText(it) }
+          last.finished_at?.let { +" → "; whenText(it) }
+        }
+      }
+    }
+  }
+}
+
 private fun FlowContent.submissionsCard(ui: UiLang, session: AdminSession, pending: List<PendingSubmission>) {
   div(classes = "card shadow-sm mb-4") {
     id = "submissions"
@@ -571,7 +651,7 @@ private fun listableStatusText(ui: UiLang, status: String?): String = when (stat
 }
 
 /** [q] is the applied filter (null: none); rows carry the recipient domain only. */
-private fun HTML.listingsPage(ui: UiLang, session: AdminSession, q: String?, rows: List<Listable>) =
+private fun HTML.listingsPage(ui: UiLang, session: AdminSession, q: String?, rows: List<Listable>, osmRows: List<OsmAdminRow>) =
   adminPage(ui.t(de = "Einträge", en = "Listings"), ui, navEnd = { adminNav(session, ui) }) {
     backToDashboard(ui)
     h1(classes = "h2 mb-3") { +ui.t(de = "Einträge", en = "Listings") }
@@ -602,7 +682,7 @@ private fun HTML.listingsPage(ui: UiLang, session: AdminSession, q: String?, row
         button(type = ButtonType.submit, classes = "btn btn-primary w-100") { +ui.t(de = "Filtern", en = "Filter") }
       }
     }
-    if (rows.isEmpty()) {
+    if (rows.isEmpty() && osmRows.isEmpty()) {
       div(classes = "card card-body text-center text-body-secondary") { +ui.t(de = "Keine Einträge.", en = "No listings.") }
       return@adminPage
     }
@@ -629,6 +709,26 @@ private fun HTML.listingsPage(ui: UiLang, session: AdminSession, q: String?, row
               td { code { +row.domain } }
               td(classes = "vg-actions") {
                 adminPostForm(ui.href("/admin/listings/${row.id}/delist"), session) {
+                  button(type = ButtonType.submit, classes = "btn btn-sm btn-outline-danger") { +ui.t(de = "Entfernen", en = "Remove") }
+                }
+              }
+            }
+          }
+          for (row in osmRows) {
+            tr {
+              id = "osm-listing-" + row.osmRef.replace('/', '-')
+              td(classes = "fw-semibold") {
+                +row.name
+                +" "
+                span(classes = "badge text-bg-secondary") { +"OSM" }
+              }
+              td { +(row.city ?: "–") }
+              td { span(classes = "badge text-bg-light border") { +row.label } }
+              td { +row.requests.toString() }
+              td { }
+              td(classes = "vg-actions") {
+                adminPostForm(ui.href("/admin/listings/osm/delist"), session) {
+                  hiddenInput(name = "id") { value = row.osmRef }
                   button(type = ButtonType.submit, classes = "btn btn-sm btn-outline-danger") { +ui.t(de = "Entfernen", en = "Remove") }
                 }
               }

@@ -1,0 +1,49 @@
+-- An OSM import started by an admin (CH, then DE). All times are epoch millis UTC.
+CREATE TABLE IF NOT EXISTS import_job (
+  id INTEGER PRIMARY KEY,
+  status TEXT NOT NULL CHECK (status IN ('queued','running','done','failed')),
+  ch_seen INTEGER NOT NULL DEFAULT 0,
+  de_seen INTEGER NOT NULL DEFAULT 0,
+  added INTEGER NOT NULL DEFAULT 0,
+  updated INTEGER NOT NULL DEFAULT 0,
+  stale INTEGER NOT NULL DEFAULT 0,
+  failure_kind TEXT,
+  created_at INTEGER NOT NULL,
+  started_at INTEGER,
+  finished_at INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS import_job_status ON import_job(status, id);
+
+-- One queued or running import at a time: null id when one exists.
+enqueue:
+INSERT INTO import_job (status, created_at)
+SELECT 'queued', :now
+WHERE NOT EXISTS (SELECT 1 FROM import_job WHERE status IN ('queued','running'))
+RETURNING id;
+
+selectNextQueued:
+SELECT * FROM import_job WHERE status = 'queued' ORDER BY id LIMIT 1;
+
+claim:
+UPDATE import_job SET status = 'running', started_at = :now
+WHERE id = :id AND status = 'queued';
+
+finish:
+UPDATE import_job SET status = 'done', ch_seen = :chSeen, de_seen = :deSeen, added = :added,
+  updated = :updated, stale = :stale, finished_at = :now
+WHERE id = :id AND status = 'running';
+
+fail:
+UPDATE import_job SET status = 'failed', failure_kind = :kind, finished_at = :now
+WHERE id = :id AND status = 'running';
+
+failRunning:
+UPDATE import_job SET status = 'failed', failure_kind = :kind, finished_at = :now
+WHERE status = 'running';
+
+findLast:
+SELECT * FROM import_job ORDER BY id DESC LIMIT 1;
+
+find:
+SELECT * FROM import_job WHERE id = ?;

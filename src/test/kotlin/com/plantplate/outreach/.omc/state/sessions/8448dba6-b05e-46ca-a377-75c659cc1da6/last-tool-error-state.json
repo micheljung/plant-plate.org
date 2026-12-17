@@ -1,0 +1,7 @@
+{
+  "tool_name": "Bash",
+  "tool_input_preview": "{\"command\":\"sed -i 's/assertEquals(4L, userVersion())/assertEquals(5L, userVersion())/' RecipientRepositoryTest.kt && sed -i '103s/assertEquals(4, /assertEquals(5, /' RestartTest.kt && sed -n 244,268p...",
+  "error": "Exit code 2\n    val first = openDb()\n    repo(first).seed.enqueue(\"info@restaurant.ch\", \"de\")\n    first.close()\n    val expected = setOf(\n      \"recipient_status_next_attempt\",\n      \"recipient_created_at\",\n      \"recipient_updated_at\",\n      \"recipient_pixel_token\",\n      \"recipient_status_sent_at\",\n      \"search_job_status\",\n      \"candidate_job\",\n      \"submission_status\",\n      \"request_visitor_hash_confirmed\",\n      \"request_recipient_confirmed\",\n      \"request_confirmed_expires\",\n      \"re...",
+  "timestamp": "2026-12-17T23:37:11.234Z",
+  "retry_count": 1
+}

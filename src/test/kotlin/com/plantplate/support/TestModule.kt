@@ -10,6 +10,7 @@ import com.plantplate.discovery.OsmRef
 import com.plantplate.module
 import com.plantplate.db.Recipient
 import com.plantplate.outreach.Business
+import com.plantplate.outreach.OsmListingRepository
 import com.plantplate.outreach.OutboxRepository
 import com.plantplate.outreach.OutreachWorker
 import com.plantplate.outreach.RecipientRepository
@@ -52,10 +53,11 @@ class TestModule(vararg overrides: Pair<String, String>) : AutoCloseable {
   val lookupScraper: FakeScraper get() = scraper
   val oidc = FakeOidcClient()
   val discoveryRepo = DiscoveryRepository(db, clock)
+  val osmListings = OsmListingRepository(db, clock)
 
   fun worker(): OutreachWorker = OutreachWorker(outbox, mailer, config, clock, SimpleMeterRegistry())
 
-  fun discoveryWorker(): DiscoveryWorker = DiscoveryWorker(discoveryRepo, placeSource, scraper, config)
+  fun discoveryWorker(): DiscoveryWorker = DiscoveryWorker(discoveryRepo, placeSource, scraper, config, osmListings)
 
   /**
    * Seeds [placeSource] so a pick of [ref] finds [name] with the e-mail tag [address] and no website.
@@ -133,6 +135,24 @@ suspend fun ApplicationTestBuilder.lookup(
   website: String? = null,
   headers: Map<String, String> = emptyMap(),
   path: String = "/lookup",
+): HttpResponse = client.submitForm(
+  url = path,
+  formParameters = parameters {
+    name?.let { append("name", it) }
+    website?.let { append("website", it) }
+    osm?.let { append("osm", it) }
+  },
+) {
+  headers.forEach { (name, value) -> header(name, value) }
+}
+
+/** Posts the pick to `/details` (or [path]); like [lookup], [osm] null leaves the field out. */
+suspend fun ApplicationTestBuilder.details(
+  osm: String?,
+  name: String? = "Hiltl",
+  website: String? = null,
+  headers: Map<String, String> = emptyMap(),
+  path: String = "/details",
 ): HttpResponse = client.submitForm(
   url = path,
   formParameters = parameters {

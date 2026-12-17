@@ -55,6 +55,17 @@ sealed interface LookupOutcome {
   data object Paused : LookupOutcome
 }
 
+sealed interface DetailsOutcome {
+  /** The sanitised place (named); its e-mail tag is for the cache only. */
+  class Found(val place: OsmPlace) : DetailsOutcome
+
+  /** No such restaurant, café or fast-food place in CH/DE, or one without a name. */
+  data object NotFound : DetailsOutcome
+
+  /** Unavailable, lock busy, budget spent or paused ([outcome] is one of those [LookupOutcome]s). */
+  class Failed(val outcome: LookupOutcome) : DetailsOutcome
+}
+
 /**
  * The visitor lookup of a picked suggestion, synchronous within one time budget: the one object through
  * Overpass (the global budget is charged inside the Overpass lock), its OSM e-mail tag, else its
@@ -68,7 +79,24 @@ class NameLookup(
   private val scraper: Scraper,
   private val config: AppConfig,
   private val budget: GlobalBudget,
+  private val cache: PlaceDetailsCache,
 ) {
+  /**
+   * The public facts of the picked object [ref] (details query: no address filter, centre point): the one
+   * Overpass request charges the budget once, and the place goes into the [PlaceDetailsCache] for the
+   * follow-up [resolve]. Nothing is scraped.
+   */
+  suspend fun details(ref: OsmRef, timeout: Duration = config.lookupTimeout): DetailsOutcome {
+    if (config.lookupGlobalPerHour == 0) return DetailsOutcome.Failed(LookupOutcome.Paused)
+    val places = when (val fetched = fetch(timeout.toKotlinDuration()) { listOfNotNull(placeSource.findDetails(ref, config.lookupLockWait, budget::tryCharge)) }) {
+      is Fetched.Places -> fetched.places
+      is Fetched.Failed -> return DetailsOutcome.Failed(fetched.outcome)
+    }
+    val place = places.map(DiscoveryWorker::sanitize).firstOrNull { it.name != null } ?: return DetailsOutcome.NotFound
+    cache.put(ref, place)
+    return DetailsOutcome.Found(place)
+  }
+
   /**
    * A picked suggestion: the one object [ref] through Overpass (lock, global budget, [timeout]), then
    * the address logic: its e-mail tag, else its website scraped on its own domain.
@@ -80,10 +108,12 @@ class NameLookup(
     val budgetTime = timeout.toKotlinDuration()
     fun remaining() = budgetTime - start.elapsedNow()
 
-    val found = when (val fetched = fetch(remaining()) { listOfNotNull(placeSource.findById(ref, config.lookupLockWait, budget::tryCharge)) }) {
-      is Fetched.Places -> fetched.places
-      is Fetched.Failed -> return fetched.outcome
-    }
+    // A place `details` fetched a moment ago costs no second Overpass request.
+    val found = cache.get(ref)?.let { listOf(it) }
+      ?: when (val fetched = fetch(remaining()) { listOfNotNull(placeSource.findById(ref, config.lookupLockWait, budget::tryCharge)) }) {
+        is Fetched.Places -> fetched.places
+        is Fetched.Failed -> return fetched.outcome
+      }
     return settle(null, found.map(DiscoveryWorker::sanitize).filter { it.name != null }, ::remaining)
   }
 

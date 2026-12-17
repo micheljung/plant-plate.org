@@ -1,0 +1,16 @@
+{
+  "version": 0.6,
+  "generator": "Overpass API 0.7.62.7 375dc6be",
+  "osm3s": {
+    "timestamp_osm_base": "2026-12-01T09:12:41Z",
+    "timestamp_areas_base": "2026-12-01T08:41:02Z",
+    "copyright": "The data included in this document is from www.openstreetmap.org. The data is made available under ODbL."
+  },
+  "elements": [
+    {"type": "item", "id": 1234567890, "tags": {"city": "Zürich", "diet": "yes", "name": "Hiltl", "osm_type": "node", "website": "https://hiltl.ch/"}},
+    {"type": "item", "id": 98765432, "tags": {"contact_website": "https://beispiel.ch", "diet": "only", "name": "Café Beispiel", "osm_type": "way"}},
+    {"type": "item", "id": 555, "tags": {"diet": "only", "osm_type": "relation"}},
+    {"type": "item", "id": 777, "tags": {"diet": "limited", "name": "Skipped", "osm_type": "node"}},
+    {"type": "item", "id": 888, "tags": {"diet": "yes", "name": "No type"}}
+  ]
+}

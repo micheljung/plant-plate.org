@@ -108,6 +108,10 @@ data class AppConfig(
   val lookupRateLimitPerHour: Int,
   /** `LOOKUP_NET_RATE_LIMIT_PER_HOUR`: name lookups per IPv4 /24 or IPv6 /48 per hour. */
   val lookupNetRateLimitPerHour: Int,
+  /** `DETAILS_RATE_LIMIT_PER_HOUR`: pick details (`POST /details`) per client IP per hour. */
+  val detailsRateLimitPerHour: Int,
+  /** `DETAILS_NET_RATE_LIMIT_PER_HOUR`: pick details per IPv4 /24 or IPv6 /48 per hour. */
+  val detailsNetRateLimitPerHour: Int,
   /** `LOOKUP_GLOBAL_PER_HOUR`: visitor Overpass requests per hour, process-wide; 0 pauses the lookup. */
   val lookupGlobalPerHour: Int,
   /** `LOOKUP_TIMEOUT_SECONDS`: time budget of one name lookup. */
@@ -349,6 +353,8 @@ data class AppConfig(
         discoveryMaxPlaces = int("DISCOVERY_MAX_PLACES", 300),
         lookupRateLimitPerHour = int("LOOKUP_RATE_LIMIT_PER_HOUR", 10),
         lookupNetRateLimitPerHour = int("LOOKUP_NET_RATE_LIMIT_PER_HOUR", 30),
+        detailsRateLimitPerHour = int("DETAILS_RATE_LIMIT_PER_HOUR", 30),
+        detailsNetRateLimitPerHour = int("DETAILS_NET_RATE_LIMIT_PER_HOUR", 90),
         lookupGlobalPerHour = nonNegativeInt("LOOKUP_GLOBAL_PER_HOUR", 120),
         lookupTimeout = lookupTimeout,
         lookupLockWait = lookupLockWait,

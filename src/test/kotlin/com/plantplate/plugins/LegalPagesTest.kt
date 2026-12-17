@@ -63,6 +63,18 @@ class LegalPagesTest {
   }
 
   @Test
+  fun privacyPageDescribesImportedPlaces() = testApplication {
+    install(t)
+    val en = client.get("/privacy").bodyAsText()
+    assertTrue("places that OpenStreetMap tags as plant-based" in en)
+    assertTrue("OpenStreetMap id, name, city, website and the tag value" in en)
+    assertTrue("© OpenStreetMap contributors, ODbL" in en)
+    val de = client.get("/privacy?lang=de").bodyAsText()
+    assertTrue("OpenStreetMap-Kennung, Name, Ort, Website und die Kennzeichnung" in de)
+    assertTrue("ODbL" in de)
+  }
+
+  @Test
   fun privacyPageListsCandidateDataOnlyWithAdmin() {
     val line = "To find restaurants we store publicly available details"
     val admin = arrayOf(

@@ -246,7 +246,7 @@ class StaticAssetsTest {
   @Test
   fun appClassNamesAreNotBootstrapSelectors() {
     val bootstrap = String(resource("static/css/bootstrap.min.css"), Charsets.UTF_8)
-    for (name in listOf("vg-placeholder", "vg-actions", "vg-progress", "vg-nav", "vg-hero", "vg-hero-card", "vg-form", "vg-steps", "vg-vision", "vg-points", "vg-status", "vg-prose", "vg-narrow", "vg-skip", "vg-stats", "vg-stat", "vg-stat-value", "vg-stat-label", "vg-stat-link", "vg-listing", "vg-note", "vg-status-icon", "vg-status-ok", "vg-status-warn", "vg-status-error", "vg-suggest", "vg-suggest-list", "vg-suggest-item", "vg-suggest-active", "vg-suggest-name", "vg-suggest-meta", "vg-suggest-none", "vg-pick-stage", "vg-pick-step", "vg-match", "vg-empty", "vg-brand", "vg-brand-tld", "vg-mainnav", "vg-footer", "vg-footer-links", "vg-display", "vg-eyebrow", "vg-lead", "vg-accent", "vg-how", "vg-step", "vg-step-num", "vg-numbers", "vg-numbers-head", "vg-numbers-note", "vg-bar-block", "vg-bar-label", "vg-bar", "vg-bar-seg", "vg-bar-replied", "vg-bar-open", "vg-bar-none", "vg-bar-legend", "vg-bar-dot", "vg-vision-card", "vg-invitation", "vg-businesses", "vg-business-card", "vg-business-text", "vg-business-links", "vg-pill", "vg-pill-dark", "vg-pill-light", "vg-map", "vg-map-frame", "vg-map-canvas", "vg-map-hover", "vg-map-legend", "vg-map-dot", "vg-map-dot-none", "vg-map-dot-asked", "vg-map-dot-listed", "vg-map-status", "vg-map-off", "vg-map-attrib", "hp", "token", "mail-preview") + (0..100).map { "vg-pct-$it" }) {
+    for (name in listOf("vg-placeholder", "vg-actions", "vg-progress", "vg-nav", "vg-hero", "vg-hero-card", "vg-form", "vg-steps", "vg-vision", "vg-points", "vg-status", "vg-prose", "vg-narrow", "vg-skip", "vg-stats", "vg-stat", "vg-stat-value", "vg-stat-label", "vg-stat-link", "vg-listing", "vg-note", "vg-status-icon", "vg-status-ok", "vg-status-warn", "vg-status-error", "vg-suggest", "vg-suggest-list", "vg-suggest-item", "vg-suggest-active", "vg-suggest-name", "vg-suggest-meta", "vg-suggest-none", "vg-pick-stage", "vg-pick-step", "vg-back", "vg-picked", "vg-details", "vg-match", "vg-empty", "vg-brand", "vg-brand-tld", "vg-mainnav", "vg-footer", "vg-footer-links", "vg-display", "vg-eyebrow", "vg-lead", "vg-accent", "vg-how", "vg-step", "vg-step-num", "vg-numbers", "vg-numbers-head", "vg-numbers-note", "vg-bar-block", "vg-bar-label", "vg-bar", "vg-bar-seg", "vg-bar-replied", "vg-bar-open", "vg-bar-none", "vg-bar-legend", "vg-bar-dot", "vg-vision-card", "vg-invitation", "vg-businesses", "vg-business-card", "vg-business-text", "vg-business-links", "vg-pill", "vg-pill-dark", "vg-pill-light", "vg-map", "vg-map-frame", "vg-map-canvas", "vg-map-hover", "vg-map-legend", "vg-map-dot", "vg-map-dot-none", "vg-map-dot-asked", "vg-map-dot-listed", "vg-map-status", "vg-map-off", "vg-map-attrib", "hp", "token", "mail-preview") + (0..100).map { "vg-pct-$it" }) {
       assertFalse(Regex("""\.${Regex.escape(name)}(?![\w-])""").containsMatchIn(bootstrap), name)
     }
   }
@@ -254,7 +254,7 @@ class StaticAssetsTest {
   private companion object {
 
     /** Bootstrap 5.3.9 `dist/css/bootstrap.min.css`, the SRI hash published on getbootstrap.com. */
-    const val SUGGEST_JS_SHA384 = "sha384-Eo0akt0RAMxWETCMnzi/nRsAGTohiQKkbMMYoGe79sEwy9IdH+lGe5EPLecea3+z"
+    const val SUGGEST_JS_SHA384 = "sha384-w0yCxhtuuEnQxvYy4vRJFl3yKFQHQDrOg819gFZVCQnCsuJuJXmY8bmG2y1kF1Jw"
 
     const val MAP_JS_SHA384 = "sha384-eO5SE1gKURdvDHEPIWQfiw1D2lDeeCuIfh9wJZI5iTCIrX7XcAl79SmfcHu+10Mn"
 

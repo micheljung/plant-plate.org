@@ -1,0 +1,121 @@
+-- Places imported from OSM (amenity restaurant|cafe|fast_food with a diet tag of yes|only). Public
+-- OSM data only: never an address or e-mail. osm_ref is `node/123` like recipient.osm_ref. A place
+-- the last successful import did not see gets stale_at and is hidden; a reappearing one returns.
+-- import_run_id is the import_job id that last saw the row. All times are epoch millis UTC.
+CREATE TABLE IF NOT EXISTS osm_listing (
+  osm_ref TEXT PRIMARY KEY,
+  country TEXT NOT NULL,
+  name TEXT NOT NULL,
+  city TEXT,
+  website TEXT,
+  label TEXT NOT NULL CHECK (label IN ('yes','only')),
+  import_run_id INTEGER NOT NULL,
+  stale_at INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS osm_listing_country ON osm_listing(country, stale_at);
+
+-- The only delist mark of an imported place (also written by an owner delist of a recipient with an
+-- osm_ref). A re-import never touches it.
+CREATE TABLE IF NOT EXISTS osm_delisted (
+  osm_ref TEXT PRIMARY KEY,
+  at INTEGER NOT NULL
+);
+
+isPresent:
+SELECT EXISTS (SELECT 1 FROM osm_listing WHERE osm_ref = ?);
+
+upsert:
+INSERT INTO osm_listing (osm_ref, country, name, city, website, label, import_run_id, stale_at, created_at, updated_at)
+VALUES (:osmRef, :country, :name, :city, :website, :label, :runId, NULL, :now, :now)
+ON CONFLICT (osm_ref) DO UPDATE SET
+  country = excluded.country,
+  name = excluded.name,
+  city = excluded.city,
+  website = excluded.website,
+  label = excluded.label,
+  import_run_id = excluded.import_run_id,
+  stale_at = NULL,
+  updated_at = excluded.updated_at;
+
+countActive:
+SELECT count(*) FROM osm_listing WHERE country = ? AND stale_at IS NULL;
+
+-- Rows of the country that run :runId did not see.
+markStale:
+UPDATE osm_listing SET stale_at = :now
+WHERE country = :country AND stale_at IS NULL AND import_run_id <> :runId;
+
+-- Present, not stale, not delisted.
+isImportedListed:
+SELECT EXISTS (
+  SELECT 1 FROM osm_listing l
+  WHERE l.osm_ref = :osmRef AND l.stale_at IS NULL
+    AND NOT EXISTS (SELECT 1 FROM osm_delisted d WHERE d.osm_ref = l.osm_ref)
+);
+
+-- The label (`yes`|`only`) of a place that is present, not stale and not delisted.
+importedLabel:
+SELECT l.label FROM osm_listing l
+WHERE l.osm_ref = :osmRef AND l.stale_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM osm_delisted d WHERE d.osm_ref = l.osm_ref);
+
+-- Public list of one label: not stale, not delisted, and not already in the owner catalogue.
+listByLabel:
+SELECT l.osm_ref, l.name, l.city, l.website, l.label
+FROM osm_listing l
+WHERE l.label = :label AND l.stale_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM osm_delisted d WHERE d.osm_ref = l.osm_ref)
+  AND NOT EXISTS (
+    SELECT 1 FROM recipient r JOIN submission s ON s.recipient_id = r.id
+    WHERE r.osm_ref = l.osm_ref AND s.status = 'approved' AND r.business_name IS NOT NULL AND r.delisted_at IS NULL)
+ORDER BY l.name, l.osm_ref
+LIMIT :limit OFFSET :offset;
+
+countByLabel:
+SELECT count(*) FROM osm_listing l
+WHERE l.label = :label AND l.stale_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM osm_delisted d WHERE d.osm_ref = l.osm_ref)
+  AND NOT EXISTS (
+    SELECT 1 FROM recipient r JOIN submission s ON s.recipient_id = r.id
+    WHERE r.osm_ref = l.osm_ref AND s.status = 'approved' AND r.business_name IS NOT NULL AND r.delisted_at IS NULL);
+
+-- Delists a known imported place; changes nothing for an unknown or already delisted ref.
+delist:
+INSERT INTO osm_delisted (osm_ref, at)
+SELECT :osmRef, :now WHERE EXISTS (SELECT 1 FROM osm_listing WHERE osm_ref = :osmRef)
+ON CONFLICT (osm_ref) DO NOTHING;
+
+-- The owner delist of a recipient with an osm_ref also removes the OSM entry of that place.
+delistRecipientRef:
+INSERT INTO osm_delisted (osm_ref, at)
+SELECT osm_ref, :now FROM recipient WHERE id = :id AND osm_ref IS NOT NULL
+ON CONFLICT (osm_ref) DO NOTHING;
+
+-- Same filters as mapCounts in Recipient.sq.
+countRequestsByRef:
+SELECT count(*) FROM request q JOIN recipient r ON r.id = q.recipient_id
+WHERE r.osm_ref = ? AND q.confirmed_at IS NOT NULL
+  AND (q.origin = 'visitor' OR (q.origin = 'legacy' AND q.business_name IS NOT NULL));
+
+-- Admin Listings: imported places that are not stale and not delisted, filtered by an optional
+-- name substring (:q already escaped for %, _ and \), with the public request count of the ref.
+listAdmin:
+SELECT l.osm_ref, l.name, l.city, l.label,
+  (SELECT count(*) FROM request q JOIN recipient r ON r.id = q.recipient_id
+    WHERE r.osm_ref = l.osm_ref AND q.confirmed_at IS NOT NULL
+      AND (q.origin = 'visitor' OR (q.origin = 'legacy' AND q.business_name IS NOT NULL))) AS requests
+FROM osm_listing l
+WHERE l.stale_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM osm_delisted d WHERE d.osm_ref = l.osm_ref)
+  AND (:q IS NULL OR l.name LIKE '%' || :q || '%' ESCAPE '\')
+ORDER BY l.name, l.osm_ref
+LIMIT :limit;
+
+-- Imported places for the map counts: not stale, not delisted.
+listActiveRefs:
+SELECT l.osm_ref FROM osm_listing l
+WHERE l.stale_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM osm_delisted d WHERE d.osm_ref = l.osm_ref);

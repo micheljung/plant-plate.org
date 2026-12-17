@@ -165,15 +165,28 @@ private fun FlowContent.storedData(
           de = "Die Karte auf der Startseite lädt ihre Kartendaten direkt von $tileHost. Dieser Server sieht dabei Ihre " +
             "IP-Adresse und die üblichen Anfragedaten, sobald die Startseite geladen wird. Es werden keine Cookies gesetzt. " +
             "Unser Server veröffentlicht unter /map/counts.json die OpenStreetMap-Kennungen der Betriebe, zu denen Anfragen " +
-            "gestellt wurden, mit der Zahl der Anfragen (stündlich aktualisiert). Wählen Sie einen Vorschlag, lädt die " +
+            "gestellt wurden, mit der Zahl der Anfragen (stündlich aktualisiert), und die der aus OpenStreetMap " +
+            "übernommenen Orte (siehe oben). Wählen Sie einen Vorschlag, lädt die " +
             "Karte auch die Kartendaten für die Umgebung dieses Orts von diesem Server.",
           en = "The map on the start page loads its map data directly from $tileHost. That server sees your IP address and " +
             "the usual request data when the start page loads. No cookies are set. Our server publishes at " +
             "/map/counts.json the OpenStreetMap ids of businesses that visitors asked about, with their number of " +
-            "requests (refreshed hourly). When you pick a suggestion, the map also loads map data for the area around " +
+            "requests (refreshed hourly), and those of the places imported from OpenStreetMap (see above). When you pick a suggestion, the map also loads map data for the area around " +
             "that place from this server.",
         )
       }
+    }
+    li {
+      +ui.t(
+        de = "Orte, die in OpenStreetMap als pflanzlich oder mit pflanzlichen Optionen gekennzeichnet sind, übernehmen wir " +
+          "regelmäßig in unser Verzeichnis: OpenStreetMap-Kennung, Name, Ort, Website und die Kennzeichnung. Die Daten stammen " +
+          "von OpenStreetMap (© OpenStreetMap-Mitwirkende, ODbL); wir übernehmen weder E-Mail-Adressen noch Adressen, und an " +
+          "diese Orte wird keine Nachricht gesendet.",
+        en = "We regularly import places that OpenStreetMap tags as plant-based or offering plant-based options into our " +
+          "directory: OpenStreetMap id, name, city, website and the tag value. The data comes from OpenStreetMap " +
+          "(© OpenStreetMap contributors, ODbL); we import no e-mail addresses or street addresses, and no message is sent " +
+          "to these places.",
+      )
     }
     li { +ui.t(de = "Der Versandstatus jeder Nachricht.", en = "The send status of each message.") }
     if (readReceiptEnabled) {

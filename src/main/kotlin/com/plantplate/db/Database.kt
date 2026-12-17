@@ -23,6 +23,8 @@ class Database internal constructor(val driver: SqlDriver) {
   val submissionQueries: SubmissionQueries = db.submissionQueries
   val requestQueries: RequestQueries = db.requestQueries
   val outboxQueries: OutboxQueries = db.outboxQueries
+  val osmListingQueries: OsmListingQueries = db.osmListingQueries
+  val importJobQueries: ImportJobQueries = db.importJobQueries
 
   private val closed = AtomicBoolean(false)
 
@@ -35,7 +37,7 @@ class Database internal constructor(val driver: SqlDriver) {
   }
 
   companion object {
-    private const val SCHEMA_VERSION = 4L
+    private const val SCHEMA_VERSION = 5L
 
     fun open(path: String): Database {
       File(path).absoluteFile.parentFile?.mkdirs()
@@ -70,7 +72,7 @@ class Database internal constructor(val driver: SqlDriver) {
     )
 
     /**
-     * Brings a file at `user_version` 0 (new, or a v1 run that crashed before setting it), 1, 2 or 3 to
+     * Brings a file at `user_version` 0 (new, or a v1 run that crashed before setting it), 1, 2, 3 or 4 to
      * [SCHEMA_VERSION]. Every step is one idempotent statement and `user_version` is set last, so a run
      * that crashed half-way is completed by the next one:
      * 1. add each missing column of [addedColumns], in list order, if a recipient table already exists
@@ -80,8 +82,11 @@ class Database internal constructor(val driver: SqlDriver) {
      * 4. v4 backfill, each statement guarded by NOT EXISTS: B1 a `legacy` request per recipient, B2 its
      *    `restaurant` outbox row with the recipient's send state, B3 freeze the recipient's queued and
      *    sending rows as failed/internal, so a pre-v4 binary on this file mails nothing.
+     * v5 only adds tables and indexes (step 3): `osm_listing`, `osm_delisted`, `import_job` and
+     * `recipient_osm_ref`; the backfill (step 4) runs only for a file below v4, so live outbox rows of a
+     * v4 file are never touched.
      * The columns come first because Schema.create skips an existing recipient table and would then
-     * fail on the pixel_token index of a v1-era table. A v4 file never runs step 4 again.
+     * fail on the pixel_token index of a v1-era table. A v4 or newer file never runs step 4 again.
      */
     internal fun ensureSchema(driver: SqlDriver) {
       val version = driver.executeQuery(
@@ -111,9 +116,11 @@ class Database internal constructor(val driver: SqlDriver) {
       }
       PlantPlateDb.Schema.create(driver)
       val db = PlantPlateDb(driver)
-      db.requestQueries.adoptOrphanRecipients()
-      db.outboxQueries.backfillLegacy()
-      db.recipientQueries.freezeBackfilled()
+      if (version < 4) {
+        db.requestQueries.adoptOrphanRecipients()
+        db.outboxQueries.backfillLegacy()
+        db.recipientQueries.freezeBackfilled()
+      }
       driver.execute(null, "PRAGMA user_version = $SCHEMA_VERSION", 0)
     }
   }

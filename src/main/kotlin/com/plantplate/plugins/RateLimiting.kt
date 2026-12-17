@@ -15,6 +15,8 @@ import kotlin.time.Duration.Companion.hours
 val SubmitRateLimit = RateLimitName("submit")
 val LookupRateLimit = RateLimitName("lookup")
 val LookupNetRateLimit = RateLimitName("lookup-net")
+val DetailsRateLimit = RateLimitName("details")
+val DetailsNetRateLimit = RateLimitName("details-net")
 val SuggestRateLimit = RateLimitName("suggest")
 val SuggestNetRateLimit = RateLimitName("suggest-net")
 val UploadRateLimit = RateLimitName("upload")
@@ -23,6 +25,7 @@ val ConfirmRequestRateLimit = RateLimitName("confirm-request")
 /**
  * Per-client rate limits: [SubmitRateLimit] for `POST /request`, and for `POST /lookup`
  * [LookupRateLimit] per client ([clientKey]) outside [LookupNetRateLimit] per network ([networkKey]);
+ * `POST /details` likewise with [DetailsRateLimit] and [DetailsNetRateLimit];
  * `POST /suggest` likewise with [SuggestRateLimit] outside [SuggestNetRateLimit]; [UploadRateLimit] for
  * `POST /upload/{token}` and [ConfirmRequestRateLimit] for `POST /request/confirm/{token}`, both per
  * client with `RATE_LIMIT_PER_HOUR`.
@@ -45,6 +48,14 @@ fun Application.configureRateLimiting(config: AppConfig) {
     }
     register(LookupNetRateLimit) {
       rateLimiter(limit = config.lookupNetRateLimitPerHour, refillPeriod = 1.hours)
+      requestKey { call -> networkKey(call.request.origin.remoteAddress) }
+    }
+    register(DetailsRateLimit) {
+      rateLimiter(limit = config.detailsRateLimitPerHour, refillPeriod = 1.hours)
+      requestKey { call -> clientKey(call.request.origin.remoteAddress) }
+    }
+    register(DetailsNetRateLimit) {
+      rateLimiter(limit = config.detailsNetRateLimitPerHour, refillPeriod = 1.hours)
       requestKey { call -> networkKey(call.request.origin.remoteAddress) }
     }
     register(SuggestRateLimit) {
