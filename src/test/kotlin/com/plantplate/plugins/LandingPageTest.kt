@@ -206,7 +206,7 @@ class LandingPageTest {
           val map = assertNotNull(Regex("<div\\b[^>]*id=\"vg-map\"[^>]*>").find(body), path).value
           for (attribute in listOf(
             "class=\"vg-map\"", "hidden", "role=\"region\"", "data-vg-tiles=\"https://tiles.example.org/plant-plate\"",
-            "data-vg-counts=\"/map/counts.json\"", "data-vg-style=\"${StaticAssets.url("map/style.json")}\"",
+            "data-vg-counts=\"/map/counts.json\"", "data-vg-style=\"${StaticAssets.url(if (path.endsWith("en")) "map/style.en.json" else "map/style.json")}\"",
             "data-vg-worker=\"${StaticAssets.url("vendor/maplibre-gl-csp-worker.js")}\"",
           ) + strings) {
             assertTrue(attribute in map, "$path: $attribute in $map")

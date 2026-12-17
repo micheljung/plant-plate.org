@@ -3,7 +3,7 @@ SHA-384 in StaticAssetsTest; regenerate, review, then update the pins.
 
 style.json
   Generated on 2026-12-14 with Node 22 from npm @protomaps/basemaps 5.7.2 (Protomaps basemap schema,
-  flavor "light", labels lang "de"), minified, one line, by this script (gen-style.mjs, run in a
+  flavor "light", labels lang "de"; style.en.json: lang "en"), minified, one line, by this script (gen-style.mjs, run in a
   scratch directory after `npm install @protomaps/basemaps@5.7.2`, `node gen-style.mjs > style.json`):
 
     import { layers, namedFlavor } from "@protomaps/basemaps";
@@ -12,7 +12,7 @@ style.json
     const swap = (v) => Array.isArray(v) ? v.map(swap)
       : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, swap(x)]))
       : typeof v === "string" && FONT[v] ? FONT[v] : v;
-    const out = layers("protomaps", namedFlavor("light"), { lang: "de" })
+    const out = layers("protomaps", namedFlavor("light"), { lang: process.argv[2] })
       .filter((l) => !DROP.has(l.id))
       .map((l) => {
         const layer = swap(l);
@@ -30,8 +30,9 @@ style.json
     };
     process.stdout.write(JSON.stringify(style) + "\n");
 
-  Labels are generated in German (lang "de"), so the EN page also shows German place names (known
-  limitation; one style per language would be needed).
+  style.en.json is the same script with lang "en" (`node gen-style.mjs en > style.en.json`, the
+  language is a command-line argument; style.json is "de"). The server serves the style of the UI
+  language (data-vg-style), so each page shows place names in its own language.
 
   Changes against the upstream layers: no sprite, so the icon layers (one-way arrows, road shields,
   POIs) are dropped and the icon properties of the remaining layers removed; the italic and Devanagari
