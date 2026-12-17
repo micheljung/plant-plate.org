@@ -34,7 +34,7 @@ private const val FALLBACK_JSON = """{"fallback":true}"""
 /**
  * `POST /suggest` (form field `q`, never a query string, so typed names stay out of access logs):
  * the name suggestions for the landing form, from [source] (Photon), as
- * `{"items":[{"ref","name","street"?,"city"?,"country"}]}`. Any refusal or failure answers JSON
+ * `{"items":[{"ref","name","street"?,"city"?,"country","lat"?,"lon"?}]}` (`lat`/`lon` JSON numbers, 5 decimals, only when Photon gave a valid point). Any refusal or failure answers JSON
  * `{"fallback":true}` with a non-200 status, on which the form announces that suggestions are
  * unavailable (there is no other search); the shared `StatusPages` handler answers a 429 in HTML,
  * which the script treats the same way. `SUGGEST_GLOBAL_PER_HOUR=0` or `LOOKUP_GLOBAL_PER_HOUR=0`
@@ -102,6 +102,8 @@ fun Application.configureSuggest(
                   row.street?.let { put("street", it) }
                   row.city?.let { put("city", it) }
                   put("country", row.country.iso)
+                  row.lat?.let { put("lat", it) }
+                  row.lon?.let { put("lon", it) }
                 }
               }
             }

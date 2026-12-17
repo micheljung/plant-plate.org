@@ -25,10 +25,19 @@ data class OsmRef(val type: Type, val id: Long) {
 }
 
 /**
- * One dropdown row: [street] includes the house number when known. Never stored. [toString] prints
- * only the type name, so a name or street never reaches a log line by accident.
+ * One dropdown row: [street] includes the house number when known; [lat] and [lon] are Photon's point
+ * (WGS84, 5 decimals) or null when it gave no valid one. Never stored. [toString] prints
+ * only the type name, so a name, street or coordinate never reaches a log line by accident.
  */
-data class Suggestion(val ref: OsmRef, val name: String, val street: String?, val city: String?, val country: Country) {
+data class Suggestion(
+  val ref: OsmRef,
+  val name: String,
+  val street: String?,
+  val city: String?,
+  val country: Country,
+  val lat: Double? = null,
+  val lon: Double? = null,
+) {
   override fun toString(): String = "Suggestion"
 }
 

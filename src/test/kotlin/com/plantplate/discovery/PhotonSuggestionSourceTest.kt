@@ -32,7 +32,7 @@ class PhotonSuggestionSourceTest {
 
   private fun json(body: String) = MockResponse.Builder().addHeader("Content-Type", "application/json").body(body).build()
 
-  private fun feature(type: String, id: Long, name: String?, street: String? = null, number: String? = null, city: String? = null, country: String = "CH"): String {
+  private fun feature(type: String, id: Long, name: String?, street: String? = null, number: String? = null, city: String? = null, country: String = "CH", geometry: String = """{"type":"Point","coordinates":[8.5,47.3]}"""): String {
     val props = listOfNotNull(
       "\"osm_type\":\"$type\"",
       "\"osm_id\":$id",
@@ -44,7 +44,7 @@ class PhotonSuggestionSourceTest {
       city?.let { "\"city\":\"$it\"" },
       "\"countrycode\":\"$country\"",
     ).joinToString(",")
-    return """{"type":"Feature","geometry":{"type":"Point","coordinates":[8.5,47.3]},"properties":{$props}}"""
+    return """{"type":"Feature","geometry":$geometry,"properties":{$props}}"""
   }
 
   private fun collection(vararg features: String) = """{"type":"FeatureCollection","features":[${features.joinToString(",")}]}"""
@@ -104,13 +104,35 @@ class PhotonSuggestionSourceTest {
     )
     assertEquals(
       listOf(
-        Suggestion(OsmRef(OsmRef.Type.N, 4941865455), "Hiltl am Strand", "Mythenquai 95", "Zürich", Country.CH),
-        Suggestion(OsmRef(OsmRef.Type.W, 12), "Hiltl Berlin", null, "Berlin", Country.DE),
-        Suggestion(OsmRef(OsmRef.Type.N, 16), "Lower case", null, null, Country.CH),
-        Suggestion(OsmRef(OsmRef.Type.N, 17), "No street number", "Seestrasse", null, Country.CH),
+        Suggestion(OsmRef(OsmRef.Type.N, 4941865455), "Hiltl am Strand", "Mythenquai 95", "Zürich", Country.CH, 47.3, 8.5),
+        Suggestion(OsmRef(OsmRef.Type.W, 12), "Hiltl Berlin", null, "Berlin", Country.DE, 47.3, 8.5),
+        Suggestion(OsmRef(OsmRef.Type.N, 16), "Lower case", null, null, Country.CH, 47.3, 8.5),
+        Suggestion(OsmRef(OsmRef.Type.N, 17), "No street number", "Seestrasse", null, Country.CH, 47.3, 8.5),
       ),
       suggest(limit = 10),
     )
+  }
+
+  @Test
+  fun coordinatesAreRoundedAndAnInvalidGeometryKeepsTheRow() {
+    val geometries = listOf(
+      """{"type":"Point","coordinates":[8.541694444,47.376888888]}""",
+      """null""",
+      """{"type":"Polygon","coordinates":[[[8.5,47.3]]]}""",
+      """{"type":"Point","coordinates":["8.5","47.3"]}""",
+      """{"type":"Point","coordinates":[8.5]}""",
+      """{"type":"Point","coordinates":[181,47.3]}""",
+      """{"type":"Point","coordinates":[8.5,91]}""",
+    )
+    server.enqueue(json(collection(*geometries.mapIndexed { i, g -> feature("N", i + 1L, "Place $i", geometry = g) }.toTypedArray())))
+    val rows = suggest(limit = 10)
+    assertEquals(7, rows.size)
+    assertEquals(47.37689, rows[0].lat)
+    assertEquals(8.54169, rows[0].lon)
+    for (row in rows.drop(1)) {
+      assertNull(row.lat)
+      assertNull(row.lon)
+    }
   }
 
   @Test

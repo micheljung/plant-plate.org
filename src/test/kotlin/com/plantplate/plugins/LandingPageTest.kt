@@ -171,7 +171,7 @@ class LandingPageTest {
           assertTrue("id=\"vg-pick-stage\"" in body, env.toList().toString())
           tag(body, "input", "osm")
           // Without TILES_BASE_URL the hero has no map: no container, no map script or stylesheet.
-          for (absent in listOf("vg-map", "maplibre", "pmtiles", "js/map.js", "data-vg-tiles")) assertFalse(absent in body, absent)
+          for (absent in listOf("vg-map", "vg-hero-card", "maplibre", "pmtiles", "js/map.js", "data-vg-tiles")) assertFalse(absent in body, absent)
         }
       }
     }
@@ -219,6 +219,9 @@ class LandingPageTest {
           // In the hero, after the form and the pick stage; the canvas, legend, status and hidden panel inside.
           val hero = body.substringAfter("id=\"vg-hero\"").substringBefore("id=\"how\"")
           assertTrue(hero.indexOf("id=\"vg-map\"") > hero.indexOf("id=\"vg-pick-stage\""), path)
+          val card = hero.indexOf("class=\"vg-hero-card\"")
+          assertTrue(card in 0 until hero.indexOf("id=\"vg-pick-stage\""), path)
+          assertTrue(hero.indexOf("id=\"vg-pick-stage\"") < hero.indexOf("id=\"vg-map\""), path)
           val inside = body.substringAfter(map).substringBefore("</section>")
           for (part in listOf("id=\"vg-map-canvas\"", "class=\"vg-map-legend\"", "id=\"vg-map-status\"")) assertTrue(part in inside, "$path: $part")
           assertTrue(Regex("<div\\b[^>]*id=\"vg-map-panel\"[^>]*hidden[^>]*></div>").containsMatchIn(inside), "$path: empty hidden panel")

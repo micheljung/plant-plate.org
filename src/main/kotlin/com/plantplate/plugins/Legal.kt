@@ -165,11 +165,13 @@ private fun FlowContent.storedData(
           de = "Die Karte auf der Startseite lädt ihre Kartendaten direkt von $tileHost. Dieser Server sieht dabei Ihre " +
             "IP-Adresse und die üblichen Anfragedaten, sobald die Startseite geladen wird. Es werden keine Cookies gesetzt. " +
             "Unser Server veröffentlicht unter /map/counts.json die OpenStreetMap-Kennungen der Betriebe, zu denen Anfragen " +
-            "gestellt wurden, mit der Zahl der Anfragen (stündlich aktualisiert).",
+            "gestellt wurden, mit der Zahl der Anfragen (stündlich aktualisiert). Wählen Sie einen Vorschlag, lädt die " +
+            "Karte auch die Kartendaten für die Umgebung dieses Orts von diesem Server.",
           en = "The map on the start page loads its map data directly from $tileHost. That server sees your IP address and " +
             "the usual request data when the start page loads. No cookies are set. Our server publishes at " +
             "/map/counts.json the OpenStreetMap ids of businesses that visitors asked about, with their number of " +
-            "requests (refreshed hourly).",
+            "requests (refreshed hourly). When you pick a suggestion, the map also loads map data for the area around " +
+            "that place from this server.",
         )
       }
     }

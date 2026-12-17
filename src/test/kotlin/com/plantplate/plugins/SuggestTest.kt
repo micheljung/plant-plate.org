@@ -36,7 +36,7 @@ class SuggestTest {
   private fun module(vararg overrides: Pair<String, String>): TestModule = TestModule(*overrides).also { t ->
     modules += t
     t.suggestions.items = listOf(
-      Suggestion(OsmRef.parse("N4941865455")!!, "Hiltl am Strand", "Mythenquai 95", "Zürich", Country.CH),
+      Suggestion(OsmRef.parse("N4941865455")!!, "Hiltl am Strand", "Mythenquai 95", "Zürich", Country.CH, 47.37689, 8.54169),
       Suggestion(OsmRef.parse("W77")!!, "Hiltl Berlin", null, null, Country.DE),
     )
   }
@@ -67,7 +67,7 @@ class SuggestTest {
     val rows = items(response.bodyAsText())
     assertEquals(2, rows.size)
     assertEquals(
-      mapOf("ref" to "N4941865455", "name" to "Hiltl am Strand", "street" to "Mythenquai 95", "city" to "Zürich", "country" to "CH"),
+      mapOf("ref" to "N4941865455", "name" to "Hiltl am Strand", "street" to "Mythenquai 95", "city" to "Zürich", "country" to "CH", "lat" to "47.37689", "lon" to "8.54169"),
       rows[0].mapValues { it.value.jsonPrimitive.content },
     )
     assertEquals(mapOf("ref" to "W77", "name" to "Hiltl Berlin", "country" to "DE"), rows[1].mapValues { it.value.jsonPrimitive.content })
