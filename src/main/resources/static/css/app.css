@@ -587,6 +587,104 @@ body > footer a:hover {
   }
 }
 
+/* Desktop with the map (only with TILES_BASE_URL): the map is the hero's background. Text, form and pick
+   stage sit in a left column on a paper fade (::after, no pointer events), the map stays live on the
+   right; its legend, status and panel move to the right edge. Below 992px the map stays under the form. */
+@media (min-width: 992px) {
+  .vg-hero:has(.vg-map) {
+    position: relative;
+    min-height: 680px;
+    padding: 3.5rem 0;
+    text-align: left;
+    background: var(--vg-map-bg);
+    overflow: hidden;
+  }
+
+  .vg-hero:has(.vg-map)::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    background: linear-gradient(
+      90deg,
+      var(--vg-bg) 0,
+      rgba(245, 243, 236, 0.97) calc(max(0px, 50% - 600px) + 560px),
+      rgba(245, 243, 236, 0.55) calc(max(0px, 50% - 600px) + 760px),
+      rgba(245, 243, 236, 0) calc(max(0px, 50% - 600px) + 980px)
+    );
+  }
+
+  .vg-hero:has(.vg-map) .container > :not(.vg-map) {
+    position: relative;
+    z-index: 2;
+    max-width: 580px;
+    margin-inline: 0;
+  }
+
+  .vg-hero:has(.vg-map) h1 {
+    font-size: clamp(2.25rem, 4vw, 3.25rem);
+  }
+
+  .vg-hero:has(.vg-map) .vg-lead {
+    margin-left: 0;
+  }
+
+  .vg-hero .vg-map {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    display: block;
+    margin: 0;
+  }
+
+  .vg-hero .vg-map-frame {
+    height: 100%;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .vg-hero .vg-map-legend {
+    left: auto;
+    right: 1.25rem;
+    bottom: 2.25rem;
+    z-index: 2;
+  }
+
+  .vg-hero .vg-map-status {
+    left: auto;
+    right: 4.5rem;
+    top: 1.25rem;
+    max-width: 22rem;
+    z-index: 2;
+  }
+
+  .vg-hero .vg-map-panel,
+  .vg-hero .vg-map:has(.vg-map-panel:not([hidden])) .vg-map-panel {
+    position: absolute;
+    top: 4.5rem;
+    right: 1.25rem;
+    z-index: 3;
+    width: 320px;
+    max-height: calc(100% - 9rem);
+    overflow: auto;
+    grid-column: auto;
+    box-shadow: var(--vg-shadow-lg);
+    text-align: left;
+  }
+
+  .vg-hero .vg-map-attrib {
+    position: absolute;
+    right: 1.25rem;
+    bottom: 0.5rem;
+    z-index: 2;
+    margin: 0;
+    padding: 0.1rem 0.5rem;
+    background: rgba(255, 255, 255, 0.75);
+    border-radius: 8px;
+  }
+}
+
 /* How it works: three white step cards with a numbered square each. */
 .vg-how {
   padding: 4.5rem 0 5rem;
