@@ -280,6 +280,8 @@ private fun FlowContent.heroMap(ui: UiLang, tilesBaseUrl: String) {
     attributes["data-vg-msg-title"] = ui.t(de = "Karte", en = "Map")
     attributes["data-vg-msg-zoom-in"] = ui.t(de = "Hineinzoomen", en = "Zoom in")
     attributes["data-vg-msg-zoom-out"] = ui.t(de = "Herauszoomen", en = "Zoom out")
+    attributes["data-vg-msg-locate"] = ui.t(de = "Meinen Standort anzeigen", en = "Show my location")
+    attributes["data-vg-msg-locate-unavailable"] = ui.t(de = "Standort nicht verfügbar", en = "Location not available")
     attributes["data-vg-msg-gesture-windows"] = ui.t(de = "Zum Zoomen Strg + Scrollen verwenden", en = "Use Ctrl + scroll to zoom the map")
     attributes["data-vg-msg-gesture-mac"] = ui.t(de = "Zum Zoomen ⌘ + Scrollen verwenden", en = "Use ⌘ + scroll to zoom the map")
     attributes["data-vg-msg-gesture-mobile"] = ui.t(de = "Die Karte mit zwei Fingern verschieben", en = "Use two fingers to move the map")

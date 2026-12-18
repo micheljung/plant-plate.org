@@ -55,6 +55,7 @@
   var START = startBounds();
   var MIN_ZOOM = 4;
   var MAX_ZOOM = 17;
+  var LOCATE_MAX_ZOOM = 11;
   var LAYER = "vg-places";
   var REF = /^(node|way|relation)\/([1-9][0-9]{0,11})$/;
   var TYPE_LETTER = { node: "N", way: "W", relation: "R" };
@@ -362,6 +363,8 @@
           "Map.Title": text("title"),
           "NavigationControl.ZoomIn": text("zoom-in"),
           "NavigationControl.ZoomOut": text("zoom-out"),
+          "GeolocateControl.FindMyLocation": text("locate"),
+          "GeolocateControl.LocationNotAvailable": text("locate-unavailable"),
           "CooperativeGesturesHandler.WindowsHelpText": text("gesture-windows"),
           "CooperativeGesturesHandler.MacHelpText": text("gesture-mac"),
           "CooperativeGesturesHandler.MobileHelpText": text("gesture-mobile")
@@ -374,6 +377,13 @@
     map.keyboard.disableRotation();
     map.touchZoomRotate.disableRotation();
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+    /* One-shot: flies to the visitor's position, but never closer than a nearby overview. */
+    map.addControl(new maplibregl.GeolocateControl({
+      positionOptions: { enableHighAccuracy: false, timeout: 10000 },
+      fitBoundsOptions: { maxZoom: LOCATE_MAX_ZOOM },
+      trackUserLocation: false,
+      showUserLocation: false
+    }), "top-right");
 
     var keys = node("p", "visually-hidden", text("keys"));
     keys.id = "vg-map-keys";
