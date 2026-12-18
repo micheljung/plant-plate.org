@@ -129,15 +129,15 @@ internal fun HTML.landingPage(
     id = "vg-hero"
     div(classes = "container") {
       val heroContent: FlowContent.() -> Unit = {
-        p(classes = "vg-eyebrow") { +ui.t(de = "Einladungen für pflanzliche Menüs", en = "Invitations for plant-based menus") }
+        p(classes = "vg-eyebrow") { +ui.t(de = "Anfragen für pflanzliche Menüs", en = "Requests for plant-based menus") }
         h1 {
           +ui.t(de = "Wo gibt's pflanzlich – ", en = "Where's the plant-based food – ")
           span(classes = "vg-accent") { +ui.t(de = "klar gekennzeichnet?", en = "clearly labelled?") }
         }
         p(classes = "vg-lead") {
           +ui.t(
-            de = "Kennst du ein Restaurant, das pflanzliche Gerichte anbieten und klar kennzeichnen sollte? Wähl es aus, bestätige deine Anfrage per E-Mail, und wir laden es in deinem Auftrag freundlich ein.",
-            en = "Know a restaurant that should offer and clearly label plant-based dishes? Pick it, confirm your request by e-mail, and we'll send it a friendly invitation on your behalf.",
+            de = "Kennst du ein Restaurant, das pflanzliche Gerichte anbieten und klar kennzeichnen sollte? Wähl es aus, bestätige deine Anfrage per E-Mail, und wir kontaktieren es in deinem Auftrag freundlich.",
+            en = "Know a restaurant that should offer and clearly label plant-based dishes? Pick it, confirm your request by e-mail, and we'll contact it, politely, on your behalf.",
           )
         }
         lookupForm(ui)
@@ -159,7 +159,7 @@ internal fun HTML.landingPage(
             de = "Tippe den Namen und wähle den Betrieb aus den Vorschlägen.",
             en = "Type the name and pick the place from the suggestions.",
           ),
-          ui.t(de = "Einladen", en = "Invite") to ui.t(
+          ui.t(de = "Kontaktieren", en = "Contact") to ui.t(
             de = "Du bestätigst per E-Mail; wir finden die Kontaktadresse, ohne sie anzuzeigen, und leiten deine Anfrage weiter.",
             en = "You confirm by e-mail; we find the contact address without showing it and pass your request on.",
           ),
@@ -211,7 +211,7 @@ internal fun HTML.landingPage(
   section(classes = "vg-invitation") {
     id = "vg-invitation"
     div(classes = "container") {
-      h2 { +ui.t(de = "Unsere Einladung im Wortlaut", en = "Our invitation, word for word") }
+      h2 { +ui.t(de = "Unsere Nachricht im Wortlaut", en = "Our message, word for word") }
       val (shown, other) = when (ui.lang) {
         Lang.DE -> GermanTemplate to EnglishTemplate
         Lang.EN -> EnglishTemplate to GermanTemplate
@@ -231,7 +231,7 @@ internal fun HTML.landingPage(
       div(classes = "vg-business-card") {
         div(classes = "vg-business-text") {
           p(classes = "vg-eyebrow") { +ui.t(de = "Für Betriebe", en = "For businesses") }
-          h2 { +ui.t(de = "Sie haben unsere Einladung erhalten?", en = "Received our invitation?") }
+          h2 { +ui.t(de = "Sie haben unsere Nachricht erhalten?", en = "Received our message?") }
           p {
             +ui.t(
               de = "Über den persönlichen Link in der E-Mail bestätigen Sie Ihr pflanzliches Angebot, auf Wunsch mit Link zur Speisekarte. Nach unserer Prüfung erscheinen Sie im Verzeichnis. Ohne Anmeldung, ohne Konto.",
@@ -385,8 +385,8 @@ private fun FlowContent.numbersBand(ui: UiLang, counts: LandingCounts) {
       // Three stat tiles: the value large, the label below; the list counts link to their lists.
       div(classes = "vg-stats") {
         stat(ui, "sent-count", counts.sent, href = null,
-          one = ui.t(de = "Restaurant eingeladen", en = "restaurant invited"),
-          many = ui.t(de = "Restaurants eingeladen", en = "restaurants invited"))
+          one = ui.t(de = "Restaurant kontaktiert", en = "restaurant contacted"),
+          many = ui.t(de = "Restaurants kontaktiert", en = "restaurants contacted"))
         stat(ui, "catalogue-count", counts.catalogue, href = "/catalogue",
           one = ui.t(de = "Betrieb im Verzeichnis", en = "business in the directory"),
           many = ui.t(de = "Betriebe im Verzeichnis", en = "businesses in the directory"))
@@ -401,7 +401,7 @@ private fun FlowContent.numbersBand(ui: UiLang, counts: LandingCounts) {
       )
       val percents = barPercents(counts.replied, counts.open, counts.noReaction)
       div(classes = "vg-bar-block") {
-        p(classes = "vg-bar-label") { +ui.t(de = "Was aus den Einladungen wurde", en = "What became of the invitations") }
+        p(classes = "vg-bar-label") { +ui.t(de = "Was aus den Kontaktaufnahmen wurde", en = "What became of our messages") }
         div(classes = "vg-bar") {
           attributes["aria-hidden"] = "true"
           for ((segment, percent) in segments.zip(percents)) {
