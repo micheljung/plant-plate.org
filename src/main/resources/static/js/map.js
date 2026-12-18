@@ -4,7 +4,7 @@
    the same card appears: the existing flow posts it to /lookup. Builds every node with textContent; all visible text and every URL come from data-*
    attributes rendered by the server (the tile base too); the style and the glyphs come from /static.
    Never an HTML string, never an absolute URL in this file.
-   Selection (padded beside the card from 1200px up, centred below): suggest.js sends vg:focus (detail
+   Selection (padded beside the card from 1200px up, below it centred above the pick sheet, if open): suggest.js sends vg:focus (detail
    {ref, lon, lat}) on a pick and vg:clear when the name is edited, on "Back" and on a bfcache
    restore. A focus flies to the place beside the floating card, draws the picked pin larger and
    ringed on the layer vg-places-selected, dims every other pin (fill and stroke) and, when no such
@@ -67,6 +67,8 @@
   var CARD_GAP = 24;
   var DIM = 0.45;
   var ZERO = { top: 0, right: 0, bottom: 0, left: 0 };
+  /* The pick sheet's max-height in app.css (.vg-sheet, 65% of the map frame). */
+  var SHEET_SHARE = 0.65;
   var SELECTED = "vg-places-selected";
   var POINT = "vg-pick-point";
   var NO_REF = ["==", ["get", "osm_ref"], ""];
@@ -240,7 +242,9 @@
     }
   }
 
-  /* Flies to the picked place and emphasizes its pin; from 1200px up beside the floating card, below it centred (the map sits under the form). */
+  /* Flies to the picked place and emphasizes its pin; from 1200px up beside the floating card, below it
+     centred above suggest.js's pick sheet (.vg-sheet). The room left is the sheet's largest height
+     (SHEET_SHARE, as in app.css), so the pin stays clear while the sheet grows and a later focus does not move it. */
   function select(focus) {
     var wide = !!(WIDE && WIDE.matches);
     var ref = focus.ref;
@@ -254,10 +258,11 @@
     var card = document.querySelector(".vg-hero-card");
     var left = card ? card.offsetLeft + card.offsetWidth + CARD_GAP : CARD_GAP;
     left = Math.max(CARD_GAP, Math.min(left, Math.floor(map.getCanvas().clientWidth / 2)));
+    var bottom = root.querySelector(".vg-sheet:not([hidden])") ? Math.floor(map.getCanvas().clientHeight * SHEET_SHARE) : 0;
     var camera = {
       center: center,
       zoom: FOCUS_ZOOM,
-      padding: wide ? { top: CARD_GAP, right: CARD_GAP, bottom: CARD_GAP, left: left } : ZERO
+      padding: wide ? { top: CARD_GAP, right: CARD_GAP, bottom: CARD_GAP, left: left } : { top: 0, right: 0, bottom: bottom, left: 0 }
     };
     if (reduced) {
       map.jumpTo(camera);

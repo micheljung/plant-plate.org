@@ -511,6 +511,39 @@ body > footer a:hover {
   }
 }
 
+/* Below 1200px a pin's pick opens the pick stage as a bottom sheet over the map (suggest.js moves it
+   into .vg-map-frame and sets .vg-sheet): the card above the map keeps its height, so the map does not
+   move. The sheet scrolls on its own; its progress and result cards lose their own frame. Its max-height
+   is SHEET_SHARE in map.js, which leaves that much room under a picked pin. */
+.vg-hero .vg-pick-stage.vg-sheet {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 4;
+  max-width: none;
+  max-height: 65%;
+  margin: 0;
+  padding: 0.75rem 1.25rem 1.25rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: #fff;
+  border-top: 1px solid var(--vg-line);
+  border-radius: var(--vg-radius-lg) var(--vg-radius-lg) 0 0;
+  box-shadow: var(--vg-shadow-lg);
+}
+
+.vg-sheet .vg-back {
+  display: inline-flex;
+}
+
+.vg-sheet .vg-form {
+  padding: 0 !important;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
 /* Wide screens with a running map (only with TILES_BASE_URL): the hero's content column becomes one rounded
    card with the map filling it. Eyebrow, headline, lead, form and pick stage sit in a white card
    (.vg-hero-card) floating top-left over the map; the legend and status stay at the right edge. No

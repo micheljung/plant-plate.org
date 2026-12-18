@@ -14,7 +14,10 @@
    A pick first shows the place's details (data-vg-details, no address lookup); its button
    [data-vg-lookup] runs the contact-address lookup. A pick is kept in the URL hash
    (#node/123, #way/123, #relation/123), restored on load, hashchange and popstate; an empty or
-   invalid hash means the idle search. */
+   invalid hash means the idle search.
+   Below 1200px a pin's pick opens the stage as a bottom sheet (.vg-sheet) inside the map frame, so
+   the card above the map keeps its height and the map does not move; "Back", an edit of the name,
+   an empty hash and a bfcache restore put the stage back after the form, as does crossing 1200px. */
 (function () {
   "use strict";
 
@@ -58,6 +61,11 @@
   var inPlace = !!(progressBox && bar && barLabel && pickStatus && result && timeoutMs > 0 &&
     window.DOMParser && window.URLSearchParams && window.FormData && window.Promise && result.replaceChildren);
   var hero = document.getElementById("vg-hero");
+  var mapFrame = document.querySelector("#vg-map .vg-map-frame");
+  var home = stage ? stage.parentNode : null;
+  var homeNext = stage ? stage.nextSibling : null;
+  var WIDE = window.matchMedia ? window.matchMedia("(min-width: 1200px)") : null;
+  var sheet = false;
   var detailsUrl = form.getAttribute("data-vg-details");
   var current = "";
   var busy = null;
@@ -148,7 +156,7 @@
   /* Marks the pick as the current one: hero state and, unless it came from the hash, a history entry. */
   function markPicked(ref, fromHash) {
     current = ref;
-    if (hero) hero.classList.add("vg-picked");
+    if (hero && !sheet) hero.classList.add("vg-picked");
     if (!fromHash && window.history && history.pushState && window.location.hash !== hashOf(ref)) {
       history.pushState(null, "", window.location.pathname + window.location.search + hashOf(ref));
     }
@@ -241,12 +249,29 @@
     form.hidden = false;
     current = "";
     if (hero) hero.classList.remove("vg-picked");
+    dock(false);
     clearHash();
+  }
+
+  /* Moves the stage into the map frame as a bottom sheet (on) or back after the form (off). */
+  function dock(on) {
+    if (on === sheet || !home) return;
+    sheet = on;
+    stage.classList.toggle("vg-sheet", on);
+    if (on) mapFrame.appendChild(stage);
+    else home.insertBefore(stage, homeNext);
+  }
+
+  /* Focus without scrolling the page while the sheet is shown; the card keeps the old behaviour. */
+  function focusQuietly(element) {
+    if (sheet) element.focus({ preventScroll: true });
+    else element.focus();
   }
 
   /* Back to the search: the form is shown and takes the focus, the pick is dropped; the name stays
      unless the visitor went back on purpose (clearName). */
   function restore(clearName) {
+    var wasSheet = sheet;
     resetStage();
     osm.value = "";
     if (clearName) {
@@ -254,7 +279,10 @@
       close();
       announce("");
     }
-    name.focus();
+    /* From the sheet the focus goes back to the map (no on-screen keyboard), else to the name. */
+    var canvas = wasSheet ? mapFrame.querySelector("canvas") : null;
+    if (canvas) canvas.focus({ preventScroll: true });
+    else name.focus();
   }
 
   function failPick() {
@@ -271,7 +299,7 @@
     var heading = result.querySelector("h1, h2, h3");
     if (heading) {
       heading.setAttribute("tabindex", "-1");
-      heading.focus();
+      focusQuietly(heading);
       pickStatus.textContent = heading.textContent;
     }
     if (centre && current) {
@@ -282,6 +310,15 @@
       }) : null;
       focusMap(current, point);
     }
+    if (sheet && centre) reveal();
+  }
+
+  /* Scrolls the sheet fully into view once its content is in, only when part of it is off screen. */
+  function reveal() {
+    var box = stage.getBoundingClientRect();
+    if (box.top >= 0 && box.bottom <= window.innerHeight) return;
+    var smooth = !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    stage.scrollIntoView({ block: "nearest", behavior: smooth ? "smooth" : "auto" });
   }
 
   /* Only the request still waited for may swap: a late answer never replaces a newer view. */
@@ -304,12 +341,12 @@
     var token = {};
     var body = new URLSearchParams(new FormData(form));
     busy = token;
-    form.hidden = true;
+    form.hidden = !sheet;
     result.replaceChildren();
     result.hidden = true;
     progressBox.hidden = false;
     stage.hidden = false;
-    stage.focus();
+    focusQuietly(stage);
     /* The details step only reads our own data: it is named for what it does and never held back,
        while the address lookup keeps its label and a minimum wait so the bar does not flash. */
     barLabel.textContent = centre ? detailsLabel : lookupLabel;
@@ -440,6 +477,7 @@
     osm.value = "";
     clearMap();
     cancelPending();
+    if (sheet) resetStage();
     var query = name.value.trim();
     if (query.length < MIN_CHARS) {
       close();
@@ -485,6 +523,12 @@
   form.addEventListener("submit", function (event) {
     cancelPending();
     close();
+    /* With the sheet open the pick lives there: the form stays on screen but never posts. */
+    if (sheet) {
+      event.preventDefault();
+      focusQuietly(stage);
+      return;
+    }
     if (osm.value === "") {
       event.preventDefault();
       announce(text("pick"));
@@ -522,8 +566,9 @@
   }
 
   /* A pick handed over by the hero map (map.js, detail {name, ref}, optionally lon and lat): the
-     same flow as a picked suggestion, then below 1200px the stage (or, without it, the filled form)
-     is scrolled into view; from 1200px up the card over the map is already in view. */
+     same flow as a picked suggestion. Below 1200px the stage opens as a sheet over the map (the card
+     above it is left as it is, so the map stays put); without the stage the filled form is scrolled
+     into view. From 1200px up the card over the map is already in view. */
   form.addEventListener("vg:pick", function (event) {
     var detail = event.detail;
     if (!detail || typeof detail.name !== "string" || detail.name === "" ||
@@ -536,18 +581,38 @@
     close();
     name.value = detail.name;
     osm.value = detail.ref;
-    focusMap(detail.ref, coords(detail));
     var smooth = !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
-    var wide = !!(window.matchMedia && window.matchMedia("(min-width: 1200px)").matches);
+    var wide = !!(WIDE && WIDE.matches);
     if (!inPlace) {
+      focusMap(detail.ref, coords(detail));
       announce(text("picked"));
       if (!wide) form.scrollIntoView({ block: "start", behavior: smooth ? "smooth" : "auto" });
       return;
     }
+    if (!wide && mapFrame) {
+      /* A pick shown in the card first: the card returns to the search once, then the sheet takes over. */
+      if (!sheet && hero) hero.classList.remove("vg-picked");
+      dock(true);
+    }
     markPicked(detail.ref, false);
     runDetails();
-    if (!wide) stage.scrollIntoView({ block: "start", behavior: smooth ? "smooth" : "auto" });
+    /* After the stage is open, so the map can leave room for the sheet. */
+    focusMap(detail.ref, coords(detail));
   });
+
+  /* Crossing 1200px with the sheet open: the pick moves into the card, as from 1200px up. */
+  if (WIDE && WIDE.addEventListener) {
+    WIDE.addEventListener("change", function () {
+      if (!WIDE.matches || !sheet) return;
+      dock(false);
+      if (stage.hidden) return;
+      form.hidden = true;
+      if (hero) hero.classList.add("vg-picked");
+      /* Moving the stage dropped the focus; it goes back to the heading, else the stage. */
+      var heading = result.hidden ? null : result.querySelector("h1, h2, h3");
+      (heading || stage).focus();
+    });
+  }
 
   /* Shows the pick the hash names, or the idle search for an empty or invalid hash. */
   function applyHash() {
