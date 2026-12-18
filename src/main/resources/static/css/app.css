@@ -535,6 +535,53 @@ body > footer a:hover {
 
 .vg-sheet .vg-back {
   display: inline-flex;
+  margin: 0;
+}
+
+/* A grab bar marks it as a sheet; the result card loses its frame and padding, the name sits right under
+   the back link, and the action (the request button or form) stays reachable at the sheet's bottom edge. */
+.vg-sheet::before {
+  display: block;
+  width: 2.5rem;
+  height: 0.25rem;
+  margin: 0 auto 0.5rem;
+  content: "";
+  background: var(--vg-line);
+  border-radius: 999px;
+}
+
+.vg-sheet .vg-pick-step .vg-match {
+  padding: 0 !important;
+  margin-bottom: 0 !important;
+  background: none;
+  border: 0;
+}
+
+.vg-sheet .vg-pick-step h1 {
+  margin: 0.25rem 0 0.35rem !important;
+  font-size: 1.5rem;
+  line-height: 1.15;
+}
+
+.vg-sheet .vg-pick-step #vg-map-links {
+  margin-top: 0.4rem !important;
+}
+
+.vg-sheet .vg-pick-step #vg-request-count {
+  margin: 0.75rem 0 0 !important;
+  font-size: 0.95rem;
+}
+
+.vg-sheet .vg-pick-step p:has(> .btn-primary) {
+  position: sticky;
+  bottom: -1.25rem;
+  margin: 0.75rem -1.25rem -1.25rem !important;
+  padding: 0.75rem 1.25rem calc(1rem + env(safe-area-inset-bottom));
+  background: linear-gradient(rgba(255, 255, 255, 0), #fff 0.75rem);
+}
+
+.vg-sheet .vg-pick-step .btn-primary {
+  width: 100%;
 }
 
 .vg-sheet .vg-form {
