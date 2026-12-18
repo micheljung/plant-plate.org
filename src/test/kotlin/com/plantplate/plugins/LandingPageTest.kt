@@ -292,7 +292,7 @@ class LandingPageTest {
 
     val en = counters(client.get("/").bodyAsText())
     assertEquals(listOf("sent-count", "catalogue-count", "no-reaction-count"), en.keys.toList())
-    assertEquals(Triple(3L, "restaurants invited", null), en["sent-count"])
+    assertEquals(Triple(3L, "restaurants contacted", null), en["sent-count"])
     assertEquals(Triple(1L, "business in the directory", "/catalogue"), en["catalogue-count"])
     assertEquals(Triple(1L, "business yet to reply", "/no-reaction"), en["no-reaction-count"])
     val de = counters(client.get("/?lang=de").bodyAsText())
