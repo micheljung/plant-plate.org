@@ -468,7 +468,7 @@ private fun FlowContent.detailsBody(ui: UiLang, details: Details) {
       storableUrl(place.website) != null || place.email != null -> p(classes = "mb-0 mt-3") {
         button(type = ButtonType.button, classes = "btn btn-primary") {
           attributes["data-vg-lookup"] = ""
-          +ui.t(de = "Kontaktadresse suchen", en = "Find the contact address")
+          +ui.t(de = "Anfrage stellen", en = "Make a request")
         }
       }
       else -> p(classes = "text-body-secondary mb-0 mt-3") {

@@ -455,14 +455,16 @@ private fun FlowContent.pickStage(ui: UiLang, lookupTimeout: Duration) {
     attributes["tabindex"] = "-1"
     // The client gives up a little after the server's own lookup budget.
     attributes["data-vg-pick-timeout-ms"] = lookupTimeout.plusSeconds(5).toMillis().toString()
+    // The progress label names the step: the address lookup by default, the details while a pick loads.
+    attributes["data-vg-label-details"] = ui.t(de = "Wir laden die Details …", en = "Loading the details …")
     button(type = ButtonType.button, classes = "vg-back") {
       attributes["data-vg-retry"] = ""
-      attributes["aria-label"] = ui.t(de = "Zurück zur Suche", en = "Back to search")
       span { attributes["aria-hidden"] = "true"; +"←" }
+      +ui.t(de = " Zurück zur Suche", en = " Back to search")
     }
     div(classes = "vg-form card card-body p-4") {
       id = "vg-pick-progress"
-      label(classes = "form-label") {
+      label(classes = "form-label mb-2") {
         htmlFor = "vg-pick-bar"
         +ui.t(de = "Wir suchen die Kontaktadresse …", en = "Looking up the contact address …")
       }

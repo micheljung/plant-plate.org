@@ -65,7 +65,7 @@ class DetailsTest {
     val body = response.bodyAsText()
     assertTrue(body.startsWith("<div class=\"vg-pick-step\">") && "<div class=\"vg-details\" data-vg-lat=\"47.37691\" data-vg-lon=\"8.54169\">" in body, body)
     assertTrue("Zq7Veggie" in body && "Sihlstrasse 28, Zürich" in body && ">veggie.example.ch<" in body, body)
-    assertTrue("No requests yet" in body && "data-vg-lookup" in body && "Find the contact address" in body, body)
+    assertTrue("No requests yet" in body && "data-vg-lookup" in body && "Make a request" in body, body)
     assertTrue("https://www.openstreetmap.org/node/1" in body, body)
     assertFalse("<html" in body || "<script" in body || "data-vg-retry" in body || "name=\"lookup\"" in body, body)
     assertEquals(1, t.placeSource.findDetailsCalls.get())
@@ -261,7 +261,7 @@ class DetailsTest {
       for (h in listOf(fragment, emptyMap())) {
         val body = details(osm = osm, headers = h).bodyAsText()
         assertTrue(text in body, body)
-        assertFalse("data-vg-lookup" in body || "Find the contact address" in body, body)
+        assertFalse("data-vg-lookup" in body || "Make a request" in body, body)
         assertFalse("vegan" in body.lowercase(), body)
       }
     }

@@ -1345,23 +1345,30 @@ details > summary {
 .vg-back {
   display: none;
   align-items: center;
-  justify-content: center;
-  width: 2.25rem;
-  height: 2.25rem;
-  margin: 0 0 0.75rem;
-  padding: 0;
-  font-size: 1.25rem;
-  line-height: 1;
+  gap: 0.35rem;
+  margin: 0 0 0.5rem;
+  padding: 0.25rem 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+  line-height: 1.2;
   color: var(--vg-green-dark);
-  background: #fff;
-  border: 1px solid var(--vg-line);
-  border-radius: 50%;
+  background: none;
+  border: 0;
   cursor: pointer;
 }
 
 .vg-back:hover,
 .vg-back:focus-visible {
-  background: rgba(30, 107, 62, 0.08);
+  text-decoration: underline;
+}
+
+/* A pick leaves no empty band above the card: the hidden headline and lead take no room. */
+.vg-picked {
+  padding-top: 1rem;
+}
+
+.vg-picked .vg-pick-stage {
+  margin-top: 0;
 }
 
 .vg-picked .vg-back {

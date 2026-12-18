@@ -50,9 +50,12 @@
   var progressBox = stage && stage.querySelector("#vg-pick-progress");
   var bar = stage && stage.querySelector("progress");
   var pickStatus = stage && stage.querySelector("#vg-pick-status");
+  var barLabel = stage && stage.querySelector("#vg-pick-progress label");
+  var lookupLabel = barLabel ? barLabel.textContent : "";
+  var detailsLabel = stage ? stage.getAttribute("data-vg-label-details") || lookupLabel : "";
   var result = stage && stage.querySelector("#vg-pick-result");
   var timeoutMs = stage ? parseInt(stage.getAttribute("data-vg-pick-timeout-ms"), 10) : 0;
-  var inPlace = !!(progressBox && bar && pickStatus && result && timeoutMs > 0 &&
+  var inPlace = !!(progressBox && bar && barLabel && pickStatus && result && timeoutMs > 0 &&
     window.DOMParser && window.URLSearchParams && window.FormData && window.Promise && result.replaceChildren);
   var hero = document.getElementById("vg-hero");
   var detailsUrl = form.getAttribute("data-vg-details");
@@ -307,9 +310,12 @@
     progressBox.hidden = false;
     stage.hidden = false;
     stage.focus();
-    pickStatus.textContent = progressBox.textContent.trim();
+    /* The details step only reads our own data: it is named for what it does and never held back,
+       while the address lookup keeps its label and a minimum wait so the bar does not flash. */
+    barLabel.textContent = centre ? detailsLabel : lookupLabel;
+    pickStatus.textContent = barLabel.textContent;
     animate();
-    Promise.all([send(target, body), delay(MIN_WAIT_MS)]).then(function (done) {
+    Promise.all([send(target, body), centre ? 0 : delay(MIN_WAIT_MS)]).then(function (done) {
       if (!finished(token)) return;
       bar.value = 100;
       swap(done[0], centre);

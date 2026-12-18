@@ -88,8 +88,8 @@ class LandingPageTest {
     assertTrue("data-vg-msg-results=\"{n} suggestions" in body, body)
     val german = client.get("/?lang=de").bodyAsText()
     assertTrue("data-vg-details=\"/details\"" in body && "data-vg-details=\"/details?lang=de\"" in german, body)
-    assertTrue(Regex("""<button type="button" class="vg-back" data-vg-retry="" aria-label="Back to search">""").containsMatchIn(body), body)
-    assertTrue("aria-label=\"Zurück zur Suche\"" in german, german)
+    assertTrue(Regex("""<button type="button" class="vg-back" data-vg-retry=""><span aria-hidden="true">←</span> Back to search</button>""").containsMatchIn(body), body)
+    assertTrue("</span> Zurück zur Suche</button>" in german, german)
     assertTrue("data-vg-suggest=\"/suggest?lang=de\"" in german, german)
     assertTrue("data-vg-country-ch=\"Schweiz\"" in german, german)
     // The messages for a submit without a pick and for failed suggestions, in the UI language.
@@ -120,7 +120,7 @@ class LandingPageTest {
     }
     assertTrue("data-vg-suggest" in keys && "data-vg-country-ch" in keys && "data-vg-msg-results" in keys && "data-vg-msg-error" in keys && "data-vg-msg-busy" in keys, keys.toString())
     val stageKeys = Regex("""stage\.getAttribute\("(data-vg-[a-z-]*[a-z])"\)""").findAll(js).map { it.groupValues[1] }.toSet()
-    assertEquals(setOf("data-vg-pick-timeout-ms"), stageKeys)
+    assertEquals(setOf("data-vg-pick-timeout-ms", "data-vg-label-details"), stageKeys)
     for (path in listOf("/?lang=en", "/?lang=de")) {
       val body = client.get(path).bodyAsText()
       val form = assertNotNull(Regex("<form\\b[^>]*>").find(body)).value
@@ -147,7 +147,7 @@ class LandingPageTest {
       assertTrue(body.indexOf("id=\"vg-pick-stage\"") > body.indexOf("</form>"), "the stage is a sibling after the form")
       val inside = body.substringAfter(stage).substringBefore("<script")
       assertTrue(Regex("<div\\b[^>]*id=\"vg-pick-progress\"").containsMatchIn(inside), path)
-      assertTrue("<label class=\"form-label\" for=\"vg-pick-bar\">$label</label>" in inside, "$path: $inside")
+      assertTrue("<label class=\"form-label mb-2\" for=\"vg-pick-bar\">$label</label>" in inside, "$path: $inside")
       val progress = assertNotNull(Regex("<progress\\b[^>]*>").find(inside), path).value
       for (attribute in listOf("class=\"vg-progress\"", "id=\"vg-pick-bar\"", "max=\"100\"", "value=\"0\"")) assertTrue(attribute in progress, "$attribute in $progress")
       assertFalse("style=" in progress, progress)
