@@ -4,7 +4,7 @@
    the same card appears: the existing flow posts it to /lookup. Builds every node with textContent; all visible text and every URL come from data-*
    attributes rendered by the server (the tile base too); the style and the glyphs come from /static.
    Never an HTML string, never an absolute URL in this file.
-   Selection (only from 1200px up, checked when it is applied): suggest.js sends vg:focus (detail
+   Selection (padded beside the card from 1200px up, centred below): suggest.js sends vg:focus (detail
    {ref, lon, lat}) on a pick and vg:clear when the name is edited, on "Back" and on a bfcache
    restore. A focus flies to the place beside the floating card, draws the picked pin larger and
    ringed on the layer vg-places-selected, dims every other pin (fill and stroke) and, when no such
@@ -56,6 +56,7 @@
   var MIN_ZOOM = 4;
   var MAX_ZOOM = 17;
   var LOCATE_MAX_ZOOM = 11;
+  var LOCATE_MIN_ZOOM = 11;
   var LAYER = "vg-places";
   var REF = /^(node|way|relation)\/([1-9][0-9]{0,11})$/;
   var TYPE_LETTER = { node: "N", way: "W", relation: "R" };
@@ -239,9 +240,9 @@
     }
   }
 
-  /* Flies to the picked place beside the card and emphasizes its pin; below 1200px it does nothing. */
+  /* Flies to the picked place and emphasizes its pin; from 1200px up beside the floating card, below it centred (the map sits under the form). */
   function select(focus) {
-    if (!WIDE || !WIDE.matches) return;
+    var wide = !!(WIDE && WIDE.matches);
     var ref = focus.ref;
     var center = [focus.lon, focus.lat];
     selectedRef = ref;
@@ -256,7 +257,7 @@
     var camera = {
       center: center,
       zoom: FOCUS_ZOOM,
-      padding: { top: CARD_GAP, right: CARD_GAP, bottom: CARD_GAP, left: left }
+      padding: wide ? { top: CARD_GAP, right: CARD_GAP, bottom: CARD_GAP, left: left } : ZERO
     };
     if (reduced) {
       map.jumpTo(camera);
@@ -378,12 +379,22 @@
     map.touchZoomRotate.disableRotation();
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
     /* One-shot: flies to the visitor's position, but never closer than a nearby overview. */
-    map.addControl(new maplibregl.GeolocateControl({
+    var locate = new maplibregl.GeolocateControl({
       positionOptions: { enableHighAccuracy: false, timeout: 10000 },
       fitBoundsOptions: { maxZoom: LOCATE_MAX_ZOOM },
       trackUserLocation: false,
-      showUserLocation: false
-    }), "top-right");
+      showUserLocation: true,
+      showAccuracyCircle: false
+    });
+    map.addControl(locate, "top-right");
+    /* The accuracy fit of a coarse fix can leave the map near the overview: zoom in to at least LOCATE_MIN_ZOOM. */
+    locate.on("geolocate", function (event) {
+      var coords = event && event.coords;
+      if (!coords || !isFinite(coords.longitude) || !isFinite(coords.latitude)) return;
+      var camera = { center: [coords.longitude, coords.latitude], zoom: Math.max(map.getZoom(), LOCATE_MIN_ZOOM) };
+      if (reduced) map.jumpTo(camera);
+      else map.flyTo(camera);
+    });
 
     var keys = node("p", "visually-hidden", text("keys"));
     keys.id = "vg-map-keys";
