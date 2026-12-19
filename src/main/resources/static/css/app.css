@@ -507,7 +507,8 @@ body > footer a:hover {
 
 @media (max-width: 575.98px) {
   .vg-map-frame {
-    height: 420px;
+    height: clamp(480px, 80vh, 720px);
+    height: clamp(480px, 80svh, 720px);
   }
 }
 
