@@ -67,9 +67,10 @@ fun Application.configureMapCounts(config: AppConfig, repo: RecipientRepository,
     val owner = repo.mapCounts().filter { OSM_REF_FORM.matches(it.osmRef) }
       .groupBy { it.osmRef }
       .mapValues { (_, rows) -> rows.sumOf { it.n } to rows.any { it.listed } }
-    // The count by ref already covers the owner rows of the same ref, so an owner entry only gains listed.
+    // The count by linked ref already covers the owner rows of the same ref, so an owner entry only gains listed.
+    val byRef = osm.countRequestsByLinkedRef()
     val imported = osm.listedRefs().filter { OSM_REF_FORM.matches(it) }
-      .associateWith { ref -> (owner[ref]?.first ?: osm.countRequestsByRef(ref)) to true }
+      .associateWith { ref -> (owner[ref]?.first ?: byRef[ref] ?: 0L) to true }
     val entries = (owner + imported).mapValues { (_, v) ->
       JsonObject(mapOf("n" to JsonPrimitive(v.first), "listed" to JsonPrimitive(v.second)))
     }

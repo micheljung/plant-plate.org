@@ -422,6 +422,28 @@ Overpass connection) and otherwise answers 503 "try later". Rate limits need
 `User-Agent` naming the site, and the budget above keep the load small. For heavy use point
 `OVERPASS_URL` at another public Overpass endpoint over https.
 
+**Chains and several addresses.** The lookup reads the home, contact and impressum pages of the
+website and picks the address by the place's street, city and postcode near it in the page text (an
+OSM e-mail tag on the website's domain still wins; with one address on a completely read site it is
+that address; otherwise the generic `info`, `kontakt`, `contact`, `hello`, `hallo`, `mail`, `office`,
+`post`; otherwise not found, never a guess). A site that stays ambiguous ends as
+`lookup_resolve_total{outcome="not_found_website"}`; a partial read (a page timed out or answered
+403/5xx) that does not resolve ends not found with the "did not respond in time" line. Page text and contexts are never
+logged. The admin discovery keeps its early stop and takes the first address.
+
+*Monitoring and rollback (proposal).* Baseline: the share of `not_found_website` among all
+`lookup_resolve_total` outcomes over the 14 days before the deploy. Compare the rolling 7-day share
+after it. If it rises by more than 5 percentage points over baseline (with at least 50 resolves in the
+window), revert the address choice (`NameLookup.settle` uses `result.address` again and sets
+`incomplete` only for a null result; the lookup scraper can be set back to `stopEarly = true`); the
+list, map and delist changes do not depend on it and stay. Before reverting everything, check the
+share of the postcode vetoes (a phone number or year read as a postcode only lowers resolutions).
+
+*Optional offline replay (earlier signal).* Before the deploy, on an operator machine, resolve the
+websites of a sample of `osm_listing` rows with the old (first address) and the new choice and
+compare the shares that resolve. Print aggregate counts only (resolved old/new, not found old/new,
+incomplete): no host, address or context is printed or stored. It is not part of the build or image.
+
 ### Pausing the lookup
 
 Set `LOOKUP_GLOBAL_PER_HOUR=0` and restart. The form stays visible, `/suggest` answers 503
@@ -628,7 +650,7 @@ visibility under the repository's Packages settings if the image should be pulla
 
 ## Map counts
 
-With `TILES_BASE_URL` set, `GET /map/counts.json` publishes `{"<osm_ref>": {"n": <public request count>, "listed": <in the catalogue or imported>}}` for named, not delisted businesses with `n > 0` or a catalogue entry, and for imported OSM places; no dates, submission state or other field. The key is the stored OSM ref in the form `node/123`, `way/45` or `relation/6` (lower-case type, slash, decimal id; anything else is left out). The dataset script for the points layer must emit the same form in its `osm_ref` property. The hero map (`static/js/map.js`) reads `<TILES_BASE_URL>/basemap.pmtiles` (Protomaps basemap schema) and `<TILES_BASE_URL>/places.pmtiles` (source layer `places`, properties `osm_ref`, `name`, `street` (street and house number, may be empty), `city`, `website`; never an e-mail address); the tile host must answer range requests with CORS for this site's origin. Its view (CH and DE), pan bounds and zoom range are constants at the top of `map.js`. The body is an in-memory snapshot rebuilt at most once an hour (a new request, delist or approval shows up within the hour); the response is `Cache-Control: public, max-age=3600` and sets no cookie. The route counts per recipient (restaurants sharing an e-mail address chain show the first branch's ref), while the pick result counts per restaurant address, so the two numbers can differ. Imported OSM places (not stale, not delisted) are included with `listed: true` (see OSM import); the snapshot is also rebuilt after an import. Without `TILES_BASE_URL` the route answers 404.
+With `TILES_BASE_URL` set, `GET /map/counts.json` publishes `{"<osm_ref>": {"n": <public request count>, "listed": <in the catalogue or imported>}}` for named, not delisted businesses with `n > 0` or a catalogue entry, and for imported OSM places; no dates, submission state or other field. The key is the stored OSM ref in the form `node/123`, `way/45` or `relation/6` (lower-case type, slash, decimal id; anything else is left out). The dataset script for the points layer must emit the same form in its `osm_ref` property. The hero map (`static/js/map.js`) reads `<TILES_BASE_URL>/basemap.pmtiles` (Protomaps basemap schema) and `<TILES_BASE_URL>/places.pmtiles` (source layer `places`, properties `osm_ref`, `name`, `street` (street and house number, may be empty), `city`, `website`; never an e-mail address); the tile host must answer range requests with CORS for this site's origin. Its view (CH and DE), pan bounds and zoom range are constants at the top of `map.js`. The body is an in-memory snapshot rebuilt at most once an hour (a new request, delist or approval shows up within the hour); the response is `Cache-Control: public, max-age=3600` and sets no cookie. Every ref linked to a named, not delisted recipient is a key (its own ref and the ref of each confirmed request, so every requested location of a chain), each with the recipient's summed count; a location nobody requested yet gets no pin, and `/details` shows 0 for it while the pick view shows the chain's summed count. A ref shared by two recipients sums both; `/details` also counts a delisted recipient, a pin does not. Imported OSM places (not stale, not delisted) are included with `listed: true` (see OSM import); the snapshot is also rebuilt after an import. Without `TILES_BASE_URL` the route answers 404.
 
 ## Map datasets
 

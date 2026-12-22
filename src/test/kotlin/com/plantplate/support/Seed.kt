@@ -105,23 +105,25 @@ fun testRequests(db: Database, clock: Clock, dailyQueueCap: Int = 1000, adminQue
 
 /**
  * Another confirmed `visitor` request for the existing restaurant at [address] and its restaurant
- * mail, as a further visitor's confirm adds (a raw insert, without the intake's visitor fields). Returns the new mail's id, or null when none was enqueued (a stopped restaurant).
+ * mail, as a further visitor's confirm adds (a raw insert, without the intake's visitor fields; [osmRef] and [city] default to NULL). Returns the new mail's id, or null when none was enqueued (a stopped restaurant).
  */
-suspend fun anotherRequest(db: Database, clock: Clock, address: String): Long? {
+suspend fun anotherRequest(db: Database, clock: Clock, address: String, osmRef: String? = null, city: String? = null): Long? {
   val recipient = checkNotNull(db.queries.findByAddress(address).executeAsOneOrNull()) { "no recipient" }
   val now = clock.millis()
   val requestId = db.driver.executeQuery(
     identifier = null,
-    sql = "INSERT INTO request (origin, recipient_id, restaurant_address, language, confirmed_at, created_at) " +
-      "VALUES ('visitor', ?, ?, ?, ?, ?) RETURNING id",
+    sql = "INSERT INTO request (origin, recipient_id, restaurant_address, language, confirmed_at, created_at, osm_ref, business_city) " +
+      "VALUES ('visitor', ?, ?, ?, ?, ?, ?, ?) RETURNING id",
     mapper = { cursor -> QueryResult.Value(if (cursor.next().value) cursor.getLong(0) else null) },
-    parameters = 5,
+    parameters = 7,
   ) {
     bindLong(0, recipient.id)
     bindString(1, address)
     bindString(2, recipient.language)
     bindLong(3, now)
     bindLong(4, now)
+    bindString(5, osmRef)
+    bindString(6, city)
   }.value
   if (!RequestRepository(db, clock).enqueueRestaurantMail(checkNotNull(requestId))) return null
   return db.outboxQueries.listRestaurantMails(recipient.id).executeAsList().last().id

@@ -156,4 +156,20 @@ class NoReactionTest {
     assertEquals(listOf("Named Later"), listed())
     assertEquals(1, landingCount(client.get("/").bodyAsText(), "no-reaction-count"))
   }
+
+  /** AC8: a chain row shows no city but the summed count. */
+  @Test
+  fun aChainRowShowsNoCityAndTheSummedCount() = testApplication {
+    install(t)
+    t.seed.sent("zq8@kette.ch", business = Business("node/1", "Kette", "Bern", null))
+    t.seed.enqueue("zq8@kette.ch", business = Business("node/2", "Kette", "Zürich", null))
+    t.seed.sent("zq8@twice.ch", business = Business("node/3", "Twice", "Basel", null))
+    t.seed.enqueue("zq8@twice.ch", business = Business("node/3", "Twice", "Basel", null))
+    t.clock.advance(Duration.ofDays(30))
+    val body = client.get("/no-reaction").bodyAsText()
+    assertEquals(listOf("Kette", "Twice"), names(body))
+    assertFalse("Bern" in body || "Zürich" in body, body)
+    assertTrue("Basel" in body)
+    assertEquals(2, Regex("2 people have asked").findAll(body).count(), body)
+  }
 }

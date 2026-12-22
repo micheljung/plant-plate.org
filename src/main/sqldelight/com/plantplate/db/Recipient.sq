@@ -71,16 +71,20 @@ SELECT EXISTS (
   WHERE r.address = :address AND s.status = 'approved' AND r.business_name IS NOT NULL AND r.delisted_at IS NULL
 );
 
--- The hero map's counts: per named, not delisted business with an OSM ref its public request count
+-- The hero map's counts: per named, not delisted business and each of its linked OSM refs (its own
+-- and those of its confirmed requests; a chain has several) its public request count
 -- (the countRequests definition) and whether it is in the catalogue. The caller keeps n > 0 or listed.
 mapCounts:
-SELECT r.osm_ref,
-  (SELECT count(*) FROM request q
-    WHERE q.recipient_id = r.id AND q.confirmed_at IS NOT NULL
-      AND (q.origin = 'visitor' OR (q.origin = 'legacy' AND q.business_name IS NOT NULL))) AS n,
+SELECT lk.ref AS osm_ref, coalesce(c.n, 0) AS n,
   EXISTS (SELECT 1 FROM submission s WHERE s.recipient_id = r.id AND s.status = 'approved') AS listed
-FROM recipient r
-WHERE r.osm_ref IS NOT NULL AND r.business_name IS NOT NULL AND r.delisted_at IS NULL;
+FROM (SELECT id AS recipient_id, osm_ref AS ref FROM recipient WHERE osm_ref IS NOT NULL
+  UNION SELECT recipient_id, osm_ref FROM request WHERE confirmed_at IS NOT NULL AND osm_ref IS NOT NULL AND recipient_id IS NOT NULL) lk
+JOIN recipient r ON r.id = lk.recipient_id
+LEFT JOIN (SELECT recipient_id, count(*) AS n FROM request
+  WHERE confirmed_at IS NOT NULL AND recipient_id IS NOT NULL
+    AND (origin = 'visitor' OR (origin = 'legacy' AND business_name IS NOT NULL))
+  GROUP BY recipient_id) c ON c.recipient_id = r.id
+WHERE r.business_name IS NOT NULL AND r.delisted_at IS NULL;
 
 healthCheck:
 SELECT count(*) FROM recipient;
@@ -118,8 +122,13 @@ SELECT
       AND EXISTS (SELECT 1 FROM outbox o WHERE o.recipient_id = r.id AND o.kind = 'restaurant' AND o.status = 'sent')) AS replied;
 
 -- Public catalogue: approved, named, not delisted. Business fields and the submitted menu URL only.
+-- The city is NULL for a recipient with confirmed requests for more than one OSM ref (a chain).
 listCatalogue:
-SELECT r.business_name, r.business_city, r.business_website, s.menu_url
+SELECT r.business_name,
+  CASE WHEN (SELECT count(DISTINCT q.osm_ref) FROM request q
+    WHERE q.recipient_id = r.id AND q.confirmed_at IS NOT NULL AND q.osm_ref IS NOT NULL) <= 1
+    THEN r.business_city ELSE NULL END AS business_city,
+  r.business_website, s.menu_url
 FROM recipient r JOIN submission s ON s.recipient_id = r.id
 WHERE s.status = 'approved' AND r.business_name IS NOT NULL AND r.delisted_at IS NULL
 ORDER BY r.business_name, r.id
@@ -132,7 +141,11 @@ WHERE s.status = 'approved' AND r.business_name IS NOT NULL AND r.delisted_at IS
 -- Public non-responder list: named, not delisted, first visitor-requested restaurant mail (see
 -- landingCounts) sent at or before the cutoff, no submission of any status. Business fields only, no dates.
 listNoReaction:
-SELECT r.business_name, r.business_city, r.business_website,
+SELECT r.business_name,
+  CASE WHEN (SELECT count(DISTINCT q.osm_ref) FROM request q
+    WHERE q.recipient_id = r.id AND q.confirmed_at IS NOT NULL AND q.osm_ref IS NOT NULL) <= 1
+    THEN r.business_city ELSE NULL END AS business_city,
+  r.business_website,
   (SELECT count(*) FROM request q
     WHERE q.recipient_id = r.id AND q.confirmed_at IS NOT NULL
       AND (q.origin = 'visitor' OR (q.origin = 'legacy' AND q.business_name IS NOT NULL))) AS requests
@@ -157,7 +170,10 @@ WHERE r.business_name IS NOT NULL AND r.delisted_at IS NULL
 -- escaped for %, _ and \; LIKE is ASCII case-insensitive), with the status of the latest restaurant
 -- mail (none yet: NULL). The repository reduces address to its domain.
 listListable:
-SELECT r.id, r.business_name, r.business_city,
+SELECT r.id, r.business_name,
+  CASE WHEN (SELECT count(DISTINCT q.osm_ref) FROM request q
+    WHERE q.recipient_id = r.id AND q.confirmed_at IS NOT NULL AND q.osm_ref IS NOT NULL) <= 1
+    THEN r.business_city ELSE NULL END AS business_city,
   (SELECT o.status FROM outbox o WHERE o.recipient_id = r.id AND o.kind = 'restaurant' ORDER BY o.id DESC LIMIT 1) AS status,
   r.address,
   (SELECT count(*) FROM request q

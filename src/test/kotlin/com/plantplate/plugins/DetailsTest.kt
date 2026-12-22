@@ -12,6 +12,10 @@ import io.ktor.client.statement.*
 import io.ktor.http.*
 import io.ktor.server.testing.*
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -281,5 +285,24 @@ class DetailsTest {
     install(t)
     val body = details(osm = "N1", headers = fragment).bodyAsText()
     assertTrue("data-vg-lookup" in body && "purely plant-based" !in body, body)
+  }
+
+  /** AC9c: a chain's requested ref shows the summed count on `/details` as on the pin; an unrequested location shows 0. */
+  @Test
+  fun anUnrequestedLocationOfAChainShows0WhileARequestedOneShowsTheSum() = testApplication {
+    val t = module("TILES_BASE_URL" to "https://tiles.example.org/plant-plate")
+    val web = "https://kette.example.ch/"
+    runBlocking {
+      t.seed.sent("zq7@kette.ch", business = com.plantplate.outreach.Business("node/1", "Kette", "Bern", web))
+      t.seed.enqueue("zq7@kette.ch", business = com.plantplate.outreach.Business("node/2", "Kette", "Zürich", web))
+    }
+    t.seedDetails(ref = OsmRef.parse("N2")!!)
+    t.seedDetails(ref = OsmRef.parse("N3")!!)
+    install(t)
+    val two = details(osm = "N2", headers = fragment).bodyAsText()
+    assertTrue("2 people have asked." in two, two)
+    val pin = Json.parseToJsonElement(client.get("/map/counts.json").bodyAsText()).jsonObject.getValue("node/2").jsonObject
+    assertEquals(2L, pin.getValue("n").jsonPrimitive.long)
+    assertTrue("2 people have asked." !in details(osm = "N3", headers = fragment).bodyAsText(), "unrequested location shows 0")
   }
 }

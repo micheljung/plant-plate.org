@@ -20,7 +20,9 @@ import kotlin.coroutines.resumeWithException
 class BlockedRequestException(message: String) : IOException(message)
 
 /** A response refused by its status, content type or size. */
-class UnacceptableResponseException(message: String) : IOException(message)
+class UnacceptableResponseException(message: String, val reason: Reason, val status: Int?) : IOException(message) {
+  enum class Reason { HTTP_STATUS, NOT_HTML, REDIRECT }
+}
 
 /** A fetched HTML page; [url] is the final URL after redirects. */
 class FetchedPage(val url: HttpUrl, val body: String)
@@ -117,13 +119,13 @@ class SafeHttp internal constructor(
       val page = execute(client, request) { response ->
         if (response.isRedirect) {
           location = response.header("Location")?.let { url.resolve(it) }
-            ?: throw UnacceptableResponseException("redirect without a valid location")
+            ?: throw UnacceptableResponseException("redirect without a valid location", UnacceptableResponseException.Reason.REDIRECT, null)
           return@execute null
         }
-        if (!response.isSuccessful) throw UnacceptableResponseException("HTTP ${response.code}")
+        if (!response.isSuccessful) throw UnacceptableResponseException("HTTP ${response.code}", UnacceptableResponseException.Reason.HTTP_STATUS, response.code)
         val type = response.body.contentType()
         val mediaType = "${type?.type}/${type?.subtype}".lowercase()
-        if (mediaType != "text/html" && mediaType != "application/xhtml+xml") throw UnacceptableResponseException("not HTML")
+        if (mediaType != "text/html" && mediaType != "application/xhtml+xml") throw UnacceptableResponseException("not HTML", UnacceptableResponseException.Reason.NOT_HTML, response.code)
         val source = response.body.source()
         source.request(MAX_HTML_BYTES)
         val bytes = minOf(source.buffer.size, MAX_HTML_BYTES)
@@ -132,7 +134,7 @@ class SafeHttp internal constructor(
       if (page != null) return page
       url = location!!
     }
-    throw UnacceptableResponseException("too many redirects")
+    throw UnacceptableResponseException("too many redirects", UnacceptableResponseException.Reason.REDIRECT, null)
   }
 
   /**
