@@ -31,7 +31,10 @@ data class AddressHit(val address: String, val context: String, val at: Int = 0)
  * [complete] and the number of hits, never an address.
  */
 data class ScrapeResult(
-  /** The first page's choice by [ScraperParsing.findAddress]; informational, the visitor lookup chooses from [hits]. */
+  /**
+   * The first page's choice by [ScraperParsing.findAddress]; informational: the lookup and the admin
+   * discovery choose from [hits] ([LocationMatcher]); `replayResolution` reads it as the old choice.
+   */
   val address: String?,
   val htmlLang: String?,
   val hits: List<AddressHit> = listOfNotNull(address).map { AddressHit(it, "") },
@@ -54,48 +57,24 @@ object DisabledScraper : Scraper {
 }
 
 /**
- * Reads a website's home page and, if it shows no address, up to two same-host contact or
- * impressum pages. All requests go through [SafeHttp]. Logs carry only the host and the exception
- * class, never an address or page content; with [logHost] false (the visitor name lookup) only the
- * exception class.
+ * Reads a website's home page and up to two same-host contact or impressum pages. All requests go
+ * through [SafeHttp]. Logs carry only the host and the exception class, never an address or page
+ * content; with [logHost] false (the visitor name lookup) only the exception class.
  *
- * With [stopEarly] (the admin discovery) the scrape stops at the first address and any failure ends it
- * with no address. Without it (the visitor lookup) every page is read, each in its own `try`: a failing
- * page keeps the hits already collected and marks the result incomplete, except a definitive absence
- * (HTTP 404/410 or a non-HTML 2xx), which counts as fetched. A home page with a definitive absence is a
- * dead site: no hits, complete. A [budget] bounds the whole scrape; an exhausted one stops with the hits so far.
+ * Every page is read (the visitor lookup and the admin discovery alike), each in its own `try`: a
+ * failing page keeps the hits already collected and marks the result incomplete, except a definitive
+ * absence (HTTP 404/410 or a non-HTML 2xx), which counts as fetched. A home page with a definitive
+ * absence is a dead site: no hits, complete. A [budget] bounds the whole scrape; an exhausted one stops
+ * with the hits so far.
  */
 class HttpWebsiteScraper(
   private val http: SafeHttp,
   private val extraJunkDomains: Set<String>,
   val logHost: Boolean = true,
-  val stopEarly: Boolean = true,
 ) : Scraper {
   override suspend fun scrape(url: String, budget: Duration?): ScrapeResult {
     val start = url.toHttpUrlOrNull() ?: return ScrapeResult(null, null)
-    return if (stopEarly) scrapeEarly(start) else scrapeAll(start, budget)
-  }
-
-  private suspend fun scrapeEarly(start: HttpUrl): ScrapeResult {
-    var lang: String? = null
-    return try {
-      val home = http.getHtml(start)
-      lang = ScraperParsing.htmlLang(home.body)
-      var address = ScraperParsing.findAddress(home.body, home.url.host, extraJunkDomains)
-      for (link in ScraperParsing.contactLinks(home.body, home.url)) {
-        if (address != null) break
-        val page = http.getHtml(link)
-        address = ScraperParsing.findAddress(page.body, home.url.host, extraJunkDomains)
-      }
-      ScrapeResult(address, lang)
-    } catch (e: CancellationException) {
-      throw e
-    } catch (e: Exception) {
-      // OkHttp's "Canceled" IOException from a shutdown's cancelAll() must not become an empty result.
-      currentCoroutineContext().ensureActive()
-      logFailure(start, e)
-      ScrapeResult(null, lang, hits = emptyList(), complete = false)
-    }
+    return scrapeAll(start, budget)
   }
 
   private sealed interface Fetch {
@@ -166,7 +145,7 @@ class HttpWebsiteScraper(
   companion object {
     private val log = LoggerFactory.getLogger(HttpWebsiteScraper::class.java)
 
-    /** The lookup parses at most this many characters of each page (the parsers are linear, this bounds the CPU). */
+    /** A scrape parses at most this many characters of each page (the parsers are linear, this bounds the CPU). */
     internal const val PARSE_MAX = 256_000
   }
 }

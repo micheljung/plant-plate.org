@@ -18,14 +18,20 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.slf4j.LoggerFactory
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Runs queued search jobs one at a time, so at most one Overpass query is in flight. [run] polls
  * every `WORKER_POLL_SECONDS` or on [nudge]; tests call [processNext] directly.
  *
- * Per job: the places from [PlaceSource] (at most `DISCOVERY_MAX_PLACES`) become candidates; an OSM
- * e-mail tag is used as is, otherwise the website is scraped (4 at a time). A known place that a
- * stopped job left unscraped is adopted and scraped. On cancellation nothing more is written: the
+ * Per job: the places from [PlaceSource] (at most `DISCOVERY_MAX_PLACES`) become candidates, their
+ * address chosen as in the visitor lookup: an OSM e-mail tag on the website's own domain (or on a
+ * place without a website) is used as is, otherwise the website is scraped (4 at a time, every page,
+ * within [SCRAPE_BUDGET]) and [LocationMatcher] picks the address for that place. Unlike the lookup,
+ * a candidate without such an own-domain address keeps a foreign hint for the admin to approve or edit
+ * ([foreignHint]: a scraped foreign address, else the foreign OSM tag); a site with own-domain
+ * addresses that the matcher could not tell apart keeps none. A hint never looks safe ([ReviewHeuristic]
+ * wants the website's own domain). A known place that a stopped job left unscraped is adopted and scraped. On cancellation nothing more is written: the
  * job stays `running` and [DiscoveryRepository.failRunningJobs] fails it at the next start.
  *
  * An OSM import job (`import_job`, queued by an admin) comes first: [PlaceSource.findTagged] for CH, then
@@ -150,11 +156,13 @@ class DiscoveryWorker(
     val places = found.take(config.discoveryMaxPlaces)
     repo.setPlacesFound(job.id, places.size)
     log.info("job {}: {} places found, {} kept", job.id, found.size, places.size)
-    val toScrape = mutableListOf<Pair<Long, String>>()
+    val toScrape = mutableListOf<Triple<Long, OsmPlace, String?>>()
     for (raw in places) {
       val place = sanitize(raw)
-      val address = osmTagAddress(raw.email, config.extraJunkDomains)
       val website = place.website
+      val tag = osmTagAddress(raw.email, config.extraJunkDomains)
+      // As in the lookup: a tag next to a website counts only on that website's own domain.
+      val address = tag?.takeIf { website == null || NameLookup.ownDomain(it, website) }
       val settled = address != null || website == null
       val id = repo.insertCandidate(
         jobId = job.id,
@@ -164,16 +172,19 @@ class DiscoveryWorker(
         looksSafe = ReviewHeuristic.looksSafe(address, website),
         scraped = settled,
       ) ?: if (settled) null else repo.adoptUnscraped(job.id, place.osmId)
-      if (id != null && !settled) toScrape += id to website else repo.incrementScraped(job.id)
+      if (id != null && !settled) toScrape += Triple(id, place, tag) else repo.incrementScraped(job.id)
     }
     val permits = Semaphore(SCRAPE_PARALLELISM)
     coroutineScope {
-      for ((id, website) in toScrape) {
+      for ((id, place, tag) in toScrape) {
         launch {
           permits.withPermit {
-            val result = scraper.scrape(website)
+            val website = checkNotNull(place.website)
+            val result = scraper.scrape(website, SCRAPE_BUDGET)
+            val address = LocationMatcher.choose(result.hits, result.complete, place, website)
+              ?: foreignHint(result, tag, website)
             val language = ReviewHeuristic.language(result.htmlLang, country)
-            repo.setScrapeResult(id, result.address, language, ReviewHeuristic.looksSafe(result.address, website))
+            repo.setScrapeResult(id, address, language, ReviewHeuristic.looksSafe(address, website))
             repo.incrementScraped(job.id)
           }
         }
@@ -184,8 +195,23 @@ class DiscoveryWorker(
   companion object {
     private val log = LoggerFactory.getLogger(DiscoveryWorker::class.java)
     private const val SCRAPE_PARALLELISM = 4
+
+    /** Bounds one candidate's scrape (home, contact and impressum page); an exhausted one is incomplete. */
+    private val SCRAPE_BUDGET = 45.seconds
     private const val MAX_NAME_LENGTH = 200
     private const val MAX_WEBSITE_LENGTH = 500
+
+    /**
+     * The admin's hint when [LocationMatcher] chose nothing: none if the scrape found any address on the
+     * website's own domain (never a guess among own branches), else the scraper's first-page choice, else
+     * the first scraped address, else the foreign OSM [tag]. Every one of these is foreign, so never looks safe.
+     */
+    internal fun foreignHint(result: ScrapeResult, tag: String?, website: String): String? {
+      if (result.hits.any { NameLookup.ownDomain(it.address, website) }) return null
+      return result.address?.takeIf { !NameLookup.ownDomain(it, website) }
+        ?: result.hits.firstOrNull()?.address
+        ?: tag
+    }
 
     /**
      * OSM data is untrusted: the name (and the street and city) is kept as plain text without control

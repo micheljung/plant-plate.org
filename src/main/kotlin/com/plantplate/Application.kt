@@ -108,7 +108,7 @@ fun defaultScraper(config: AppConfig, safeHttp: SafeHttp?): Scraper =
 
 /** The visitor name lookup's scraper: never logs a host. */
 fun defaultLookupScraper(config: AppConfig, safeHttp: SafeHttp?): Scraper =
-  safeHttp?.let { HttpWebsiteScraper(it, config.extraJunkDomains, logHost = false, stopEarly = false) } ?: DisabledScraper
+  safeHttp?.let { HttpWebsiteScraper(it, config.extraJunkDomains, logHost = false) } ?: DisabledScraper
 
 /** The OIDC client exists only with admin configured; it contacts the issuer at the first login. */
 fun defaultOidcClient(config: AppConfig): OidcClient? = config.admin?.let { admin ->

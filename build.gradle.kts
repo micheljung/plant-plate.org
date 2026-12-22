@@ -71,6 +71,13 @@ tasks.register<JavaExec>("inspectDb") {
   mainClass.set("com.plantplate.tools.InspectDbKt")
 }
 
+tasks.register<JavaExec>("replayResolution") {
+  group = "application"
+  description = "Contacts the websites of a sample of osm_listing rows and prints aggregate counts of the old vs the new address choice (--args=\"<dbPath> [--sample N] [--seed S]\")"
+  classpath = sourceSets["main"].runtimeClasspath
+  mainClass.set("com.plantplate.tools.ReplayResolutionKt")
+}
+
 tasks.register<JavaExec>("placesGeoJson") {
   group = "application"
   description = "Reads osmium geojsonseq features on stdin, writes the allowlisted point features of the map's places layer on stdout"

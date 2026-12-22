@@ -41,7 +41,11 @@ class HttpWebsiteScraperTest {
   fun followsTheContactLinkWhenTheHomePageHasNoAddress() = runBlocking {
     server.enqueue(html("""<html lang="de-CH"><a href="/kontakt">Kontakt</a></html>"""))
     server.enqueue(html("""<p>info@roessli.ch</p>"""))
-    assertEquals(ScrapeResult("info@roessli.ch", "de-ch"), scraper.scrape(url("/").toString()))
+    val result = scraper.scrape(url("/").toString())
+    assertEquals("info@roessli.ch", result.address)
+    assertEquals("de-ch", result.htmlLang)
+    assertEquals(listOf("info@roessli.ch"), result.hits.map { it.address })
+    assertTrue(result.complete)
     server.takeRequest()
     assertEquals("/kontakt", server.takeRequest().url.encodedPath)
   }
@@ -77,9 +81,9 @@ class HttpWebsiteScraperTest {
     assertTrue(scrape.isCompleted)
   }
 
-  // --- lookup instance (stopEarly = false) --------------------------------------------------------------
+  // --- lookup instance (logHost = false) ----------------------------------------------------------------
 
-  private val lookup = HttpWebsiteScraper(http, emptySet(), logHost = false, stopEarly = false)
+  private val lookup = HttpWebsiteScraper(http, emptySet(), logHost = false)
 
   private fun status(code: Int) = MockResponse.Builder().code(code).build()
 
@@ -167,25 +171,34 @@ class HttpWebsiteScraperTest {
   }
 
   @Test
-  fun theAdminInstanceKeepsTodaysFetchSequence() = runBlocking {
-    server.enqueue(html("<p>info@x.ch</p><a href=\"/kontakt\">Kontakt</a>"))
-    assertEquals("info@x.ch", scraper.scrape(url("/").toString()).address)
-    assertEquals(1, server.requestCount)
+  fun theAdminInstanceReadsEveryPageLikeTheLookup() = runBlocking {
+    // An address on the home page no longer stops the scrape: the contact page is read too.
+    server.enqueue(html("""<p>info@x.ch</p><a href="/kontakt">Kontakt</a>"""))
+    server.enqueue(html("<p>Bern bern@x.ch</p>"))
+    val first = scraper.scrape(url("/").toString())
+    assertEquals("info@x.ch", first.address)
+    assertEquals(listOf("info@x.ch", "bern@x.ch"), first.hits.map { it.address })
+    assertTrue(first.complete)
+    assertEquals(2, server.requestCount)
 
+    // Home, contact and impressum: at most three fetches, the first page's address stays informational.
     server.enqueue(html("""<a href="/kontakt">Kontakt</a><a href="/impressum">Impressum</a>"""))
     server.enqueue(html("<p>nothing</p>"))
     server.enqueue(html("<p>kueche@x.ch</p>"))
-    val result = scraper.scrape(url("/").toString())
-    assertEquals("kueche@x.ch", result.address)
-    assertEquals(4, server.requestCount)
+    val second = scraper.scrape(url("/").toString())
+    assertEquals("kueche@x.ch", second.address)
+    assertEquals(listOf("kueche@x.ch"), second.hits.map { it.address })
+    assertTrue(second.complete)
+    assertEquals(5, server.requestCount)
 
-    // a failing page ends the scrape with no address
+    // A failing contact page keeps going to the impressum and marks the result incomplete.
     server.enqueue(html("""<a href="/kontakt">Kontakt</a><a href="/impressum">Impressum</a>"""))
     server.enqueue(status(500))
+    server.enqueue(html("<p>kueche@x.ch</p>"))
     val failed = scraper.scrape(url("/").toString())
-    assertEquals(null, failed.address)
+    assertEquals(listOf("kueche@x.ch"), failed.hits.map { it.address })
     assertEquals(false, failed.complete)
-    assertEquals(6, server.requestCount)
+    assertEquals(8, server.requestCount)
   }
 
   @Test
@@ -195,11 +208,13 @@ class HttpWebsiteScraperTest {
   }
 
   @Test
-  fun aSuccessfulAdminScrapeHasTheDefaults() = runBlocking {
-    server.enqueue(html("<p>info@x.ch</p>"))
+  fun aSuccessfulAdminScrapeCarriesTheHitsWithTheirContext() = runBlocking {
+    server.enqueue(html("<p>Marktgasse 3, Bern info@x.ch</p>"))
     val result = scraper.scrape(url("/").toString())
-    assertEquals(listOf(AddressHit("info@x.ch", "")), result.hits)
+    assertEquals(listOf("info@x.ch"), result.hits.map { it.address })
+    assertEquals("Marktgasse 3, Bern", result.hits.single().context.trim())
     assertTrue(result.complete)
+    assertEquals(1, server.requestCount)
   }
 
   @Test
