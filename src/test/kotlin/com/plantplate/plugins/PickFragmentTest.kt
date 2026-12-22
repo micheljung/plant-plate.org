@@ -98,6 +98,23 @@ class PickFragmentTest {
   // --- POST /lookup ---
 
   @Test
+  fun theFormShownAgainAfterAnInvalidAddressKeepsTheWebsiteLink() = testApplication {
+    val t = module()
+    install(t)
+    val lookupId = assertNotNull(lookupIdIn(assertFragment(pick())))
+    val body = assertFragment(request(lookupId, email = "nope", headers = fragment), HttpStatusCode.BadRequest)
+    assertTrue(Regex("""<a href="https?://[^"]*hiltl\.ch[^"]*" rel="noopener noreferrer" target="_blank">""").containsMatchIn(body), body)
+  }
+
+  @Test
+  fun theRequestFormLinksTheWebsiteInANewTab() = testApplication {
+    val t = module()
+    install(t)
+    val body = assertFragment(pick())
+    assertTrue(Regex("""<a href="https?://[^"]*hiltl\.ch[^"]*" rel="noopener noreferrer" target="_blank">[^<]*hiltl\.ch</a>""").containsMatchIn(body), body)
+  }
+
+  @Test
   fun aFoundPickWithoutALanguageSignalIsTheRequestFormFragmentWithTheLanguageQuestion() = testApplication {
     val t = module()
     install(t)

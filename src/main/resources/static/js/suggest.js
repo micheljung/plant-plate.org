@@ -15,6 +15,9 @@
    [data-vg-lookup] runs the contact-address lookup. A pick is kept in the URL hash
    (#node/123, #way/123, #relation/123), restored on load, hashchange and popstate; an empty or
    invalid hash means the idle search.
+   The address lookup behind [data-vg-lookup] is a further step with its own history entry (same
+   hash): "Back", the button or the browser's, returns from it to the details, kept from the first
+   load, and only from the details to the search.
    Below 1200px a pin's pick opens the stage as a bottom sheet (.vg-sheet) inside the map frame, so
    the card above the map keeps its height and the map does not move; "Back", an edit of the name,
    an empty hash and a bfcache restore put the stage back after the form, as does crossing 1200px. */
@@ -57,6 +60,11 @@
   var lookupLabel = barLabel ? barLabel.textContent : "";
   var detailsLabel = stage ? stage.getAttribute("data-vg-label-details") || lookupLabel : "";
   var result = stage && stage.querySelector("#vg-pick-result");
+  var back = stage && stage.querySelector("[data-vg-retry]");
+  var searchLabel = back ? back.lastChild.textContent : "";
+  var placeLabel = back ? back.getAttribute("data-vg-label-place") || searchLabel : "";
+  var detailsHtml = "";
+  var requestStep = false;
   var timeoutMs = stage ? parseInt(stage.getAttribute("data-vg-pick-timeout-ms"), 10) : 0;
   var inPlace = !!(progressBox && bar && barLabel && pickStatus && result && timeoutMs > 0 &&
     window.DOMParser && window.URLSearchParams && window.FormData && window.Promise && result.replaceChildren);
@@ -237,6 +245,19 @@
     });
   }
 
+  /* Whether the view is the step after the details; the back button says where it leads. */
+  function setStep(on) {
+    requestStep = on;
+    if (back) back.lastChild.textContent = on ? placeLabel : searchLabel;
+  }
+
+  /* One step back, from the request step to the details as first loaded, without asking again. */
+  function showDetails() {
+    stopPick();
+    setStep(false);
+    swap(detailsHtml, true);
+  }
+
   /* Hides the stage and empties it; the form is shown again as it was. */
   function resetStage() {
     stopPick();
@@ -248,6 +269,8 @@
     stage.hidden = true;
     form.hidden = false;
     current = "";
+    detailsHtml = "";
+    setStep(false);
     if (hero) hero.classList.remove("vg-picked");
     dock(false);
     clearHash();
@@ -334,6 +357,8 @@
   }
 
   function runDetails() {
+    detailsHtml = "";
+    setStep(false);
     run(detailsUrl || form.getAttribute("action"), !!detailsUrl);
   }
 
@@ -355,6 +380,7 @@
     Promise.all([send(target, body), centre ? 0 : delay(MIN_WAIT_MS)]).then(function (done) {
       if (!finished(token)) return;
       bar.value = 100;
+      if (centre) detailsHtml = done[0];
       swap(done[0], centre);
     }).catch(function () {
       if (!finished(token)) return;
@@ -553,13 +579,23 @@
       var lookup = closest ? closest.closest("[data-vg-lookup]") : null;
       if (lookup && stage.contains(lookup)) {
         event.preventDefault();
-        if (!busy && osm.value !== "") runPick();
+        if (busy || osm.value === "") return;
+        if (detailsHtml && window.history && history.pushState) {
+          history.pushState(null, "", window.location.href);
+          setStep(true);
+        }
+        runPick();
         return;
       }
       var control = closest ? closest.closest("[data-vg-retry]") : null;
       if (!control || !stage.contains(control)) return;
       event.preventDefault();
       if (busy) return;
+      /* Through the history, so this button and the browser's stay in step. */
+      if (requestStep) {
+        history.back();
+        return;
+      }
       clearMap();
       restore(true);
     });
@@ -618,7 +654,10 @@
   function applyHash() {
     if (!inPlace) return;
     var ref = refOf(window.location.hash);
-    if (ref === current) return;
+    if (ref === current) {
+      if (requestStep) showDetails();
+      return;
+    }
     cancelPending();
     close();
     if (ref === "") {

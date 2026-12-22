@@ -88,7 +88,7 @@ class LandingPageTest {
     assertTrue("data-vg-msg-results=\"{n} suggestions" in body, body)
     val german = client.get("/?lang=de").bodyAsText()
     assertTrue("data-vg-details=\"/details\"" in body && "data-vg-details=\"/details?lang=de\"" in german, body)
-    assertTrue(Regex("""<button type="button" class="vg-back" data-vg-retry=""><span aria-hidden="true">←</span> Back to search</button>""").containsMatchIn(body), body)
+    assertTrue(Regex("""<button type="button" class="vg-back" data-vg-retry="" data-vg-label-place=" Back to the place"><span aria-hidden="true">←</span> Back to search</button>""").containsMatchIn(body), body)
     assertTrue("</span> Zurück zur Suche</button>" in german, german)
     assertTrue("data-vg-suggest=\"/suggest?lang=de\"" in german, german)
     assertTrue("data-vg-country-ch=\"Schweiz\"" in german, german)

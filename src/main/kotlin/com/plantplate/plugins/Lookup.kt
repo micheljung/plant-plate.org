@@ -42,7 +42,7 @@ private val languages = mailLanguages.toSet()
  * submit without the script) or with an unparseable ref it answers 400 "please pick a suggestion" and
  * stores nothing; a failed resolve answers 503 "temporarily unavailable". There is no search by name.
  *
- * A found place answers the intake view: name, place, website host and the live public request count
+ * A found place answers the intake view: name, place, website link and the live public request count
  * ([RequestRepository.countRequestsByAddress]), then, with `VISITOR_MAIL_ENABLED` off, a "requests are
  * paused" line and nothing else; with it on, the request form: the visitor's own e-mail address, two
  * unchecked consents (Reply-To; notify once listed, not offered for a restaurant already in the
@@ -313,7 +313,7 @@ private fun FlowContent.intakeBody(ui: UiLang, intake: Intake) {
   h1(classes = "h3 mb-2") { +match.name }
   val where = listOfNotNull(match.street, match.place).joinToString(", ")
   if (where.isNotEmpty()) p(classes = "text-body-secondary mb-0") { +where }
-  match.websiteHost?.let { p(classes = "small text-body-secondary mb-0") { +it } }
+  websiteLine(match.website, match.websiteHost)
   mapLinks(match.name, match.street, match.place, match.osmId)
   p(classes = "fw-semibold mt-3") {
     id = "vg-request-count"
@@ -404,6 +404,25 @@ private fun FlowContent.intakeBody(ui: UiLang, intake: Intake) {
   }
 }
 
+/**
+ * The place's website as a link in a new tab, so a half-filled form survives the click. A [website]
+ * that rule W rejects is never linked; then only [host], if any, is shown as text.
+ */
+private fun FlowContent.websiteLine(website: String?, host: String?) {
+  val url = storableUrl(website)
+  if (url == null) {
+    host?.let { p(classes = "small text-body-secondary mb-0") { +it } }
+    return
+  }
+  p(classes = "small mb-0") {
+    a(href = url) {
+      rel = "noopener noreferrer"
+      target = "_blank"
+      +(host ?: url.toHttpUrlOrNull()?.host ?: url)
+    }
+  }
+}
+
 /** Links to the place on Google Maps and OpenStreetMap. */
 private fun FlowContent.mapLinks(name: String, street: String?, place: String?, osmId: String) {
   val googleQuery = URLEncoder.encode(listOfNotNull(name, street, place).joinToString(", "), Charsets.UTF_8)
@@ -449,9 +468,7 @@ private fun FlowContent.detailsBody(ui: UiLang, details: Details) {
     h1(classes = "h3 mb-2") { +checkNotNull(place.name) }
     val where = listOfNotNull(place.street, place.place).joinToString(", ")
     if (where.isNotEmpty()) p(classes = "text-body-secondary mb-0") { +where }
-    storableUrl(place.website)?.let { url ->
-      p(classes = "small mb-0") { a(href = url) { rel = "noopener noreferrer"; +(url.toHttpUrlOrNull()?.host ?: url) } }
-    }
+    websiteLine(place.website, null)
     mapLinks(checkNotNull(place.name), place.street, place.place, details.osmId)
     p(classes = "fw-semibold mt-3") {
       id = "vg-request-count"

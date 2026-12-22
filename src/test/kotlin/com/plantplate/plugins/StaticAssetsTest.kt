@@ -254,7 +254,7 @@ class StaticAssetsTest {
   private companion object {
 
     /** Bootstrap 5.3.9 `dist/css/bootstrap.min.css`, the SRI hash published on getbootstrap.com. */
-    const val SUGGEST_JS_SHA384 = "sha384-eGQCJ8VMqytzO4EPqVPnjkGCMqdOUY4Y2LKfc8h2lhfE3XeCcvODSJ7ewQ94td5Y"
+    const val SUGGEST_JS_SHA384 = "sha384-IGC3fdLtL8+YDi58TdgT417jDVEat3B4bNFhvaxLRu4pFREmqhLwORwcJyg4iQEt"
 
     const val MAP_JS_SHA384 = "sha384-YxFbd88B2MPNrvHX9jlQWSrCSFiLtD3VvepU4nPnrZpfHX0rSu2L9fdxdk86Ejl1"
 

@@ -459,6 +459,8 @@ private fun FlowContent.pickStage(ui: UiLang, lookupTimeout: Duration) {
     attributes["data-vg-label-details"] = ui.t(de = "Wir laden die Details …", en = "Loading the details …")
     button(type = ButtonType.button, classes = "vg-back") {
       attributes["data-vg-retry"] = ""
+      // On the request form the button goes one step back, to the place's details.
+      attributes["data-vg-label-place"] = ui.t(de = " Zurück zum Betrieb", en = " Back to the place")
       span { attributes["aria-hidden"] = "true"; +"←" }
       +ui.t(de = " Zurück zur Suche", en = " Back to search")
     }
