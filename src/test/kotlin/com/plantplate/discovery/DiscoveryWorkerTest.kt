@@ -73,6 +73,105 @@ class DiscoveryWorkerTest {
     }
   }
 
+  /**
+   * A chain site's contact page: one address per location in the same block as its street and city.
+   * The local parts name no city, so only the page context tells the locations apart.
+   */
+  private val chainPage = """
+    <p>Marktgasse 3, 3011 Bern filiale1@kette.ch</p>
+    <p>Bahnhofstrasse 10, 8001 Zürich filiale2@kette.ch</p>
+  """.trimIndent()
+
+  private fun scraped(html: String, complete: Boolean = true) =
+    ScrapeResult(ScraperParsing.findAddress(html, "kette.ch", emptySet()), "de", ScraperParsing.findHits(html, emptySet()), complete)
+
+  @Test
+  fun eachChainCandidateGetsTheAddressOfItsOwnLocation() = runBlocking {
+    t.placeSource.places = listOf(
+      OsmPlace("node/1", "Kette", "https://kette.ch", null, street = "Marktgasse 3", place = "Bern", postcode = "3011"),
+      OsmPlace("node/2", "Kette", "https://kette.ch", null, street = "Bahnhofstrasse 10", place = "Zürich", postcode = "8001"),
+    )
+    t.scraper.results["https://kette.ch/"] = scraped(chainPage)
+    val id = repo.insertJob(Country.CH, "Bern", null)
+    t.discoveryWorker().processNext()
+    val rows = repo.listByJob(id).associateBy { it.osm_id }
+    assertEquals("filiale1@kette.ch", rows.getValue("node/1").address)
+    assertEquals("filiale2@kette.ch", rows.getValue("node/2").address)
+    assertEquals(listOf("https://kette.ch/", "https://kette.ch/"), t.scraper.calls)
+    assertEquals(2L, job(id).scraped)
+  }
+
+  @Test
+  fun anAmbiguousSiteGivesTheCandidateNoAddress() = runBlocking {
+    // Two own branch addresses and neither near the place's street or city, none generic: never a guess,
+    // and the foreign address on the same site is no hint either (the site has own addresses).
+    t.placeSource.places = listOf(
+      OsmPlace("node/1", "Kette", "https://kette.ch", "events@elsewhere.ch", street = "Seeweg 1", place = "Thun", postcode = "3600"),
+    )
+    t.scraper.results["https://kette.ch/"] = scraped(chainPage + "\n<p>Events: kette.events@gmail.com</p>")
+    val id = repo.insertJob(Country.CH, "Thun", null)
+    t.discoveryWorker().processNext()
+    with(repo.listByJob(id).single()) {
+      assertNull(address)
+      assertNotNull(scraped_at)
+      assertEquals(0L, looks_safe)
+    }
+  }
+
+  @Test
+  fun aSingleAddressSiteResolvesOnlyWhenReadCompletely() = runBlocking {
+    t.placeSource.places = listOf(place(1), place(2))
+    t.scraper.results["https://place1.ch/"] = ScrapeResult("reservation@place1.ch", "de", listOf(AddressHit("reservation@place1.ch", "Tisch reservieren")), complete = true)
+    // The same page with a contact page that failed: rule (a) is barred, and the address is not generic.
+    t.scraper.results["https://place2.ch/"] = ScrapeResult("reservation@place2.ch", "de", listOf(AddressHit("reservation@place2.ch", "Tisch reservieren")), complete = false)
+    val id = repo.insertJob(Country.CH, "Bern", null)
+    t.discoveryWorker().processNext()
+    val rows = repo.listByJob(id).associateBy { it.osm_id }
+    assertEquals("reservation@place1.ch", rows.getValue("node/1").address)
+    assertNull(rows.getValue("node/2").address)
+  }
+
+  @Test
+  fun aForeignOsmTagNextToAWebsiteIsScrapedInstead() = runBlocking {
+    t.placeSource.places = listOf(place(1, email = "someone@elsewhere.ch"), place(2, website = null, email = "wirt@gmail.com"))
+    t.scraper.results["https://place1.ch/"] = ScrapeResult("info@place1.ch", "de")
+    val id = repo.insertJob(Country.CH, "Bern", null)
+    t.discoveryWorker().processNext()
+    val rows = repo.listByJob(id).associateBy { it.osm_id }
+    assertEquals("info@place1.ch", rows.getValue("node/1").address)
+    assertEquals("wirt@gmail.com", rows.getValue("node/2").address, "without a website the tag stands")
+    assertEquals(listOf("https://place1.ch/"), t.scraper.calls)
+  }
+
+  @Test
+  fun aSiteWithOnlyAForeignAddressKeepsItAsAHintThatNeverLooksSafe() = runBlocking {
+    t.placeSource.places = listOf(place(1), place(2, email = "info@elsewhere.ch"))
+    // info@ would look safe on its own domain; a freemail one is only a hint.
+    t.scraper.results["https://place1.ch/"] = scraped("<p>Reservationen: info@gmail.com</p>")
+    t.scraper.results["https://place2.ch/"] = scraped("<p>Reservationen: info@gmail.com</p>")
+    val id = repo.insertJob(Country.CH, "Bern", null)
+    t.discoveryWorker().processNext()
+    for (row in repo.listByJob(id)) {
+      assertEquals("info@gmail.com", row.address, "the scraped hint comes before the foreign tag")
+      assertEquals(0L, row.looks_safe)
+      assertNotNull(row.scraped_at)
+    }
+    assertFalse(ReviewHeuristic.looksSafe("info@gmail.com", "https://place1.ch"))
+  }
+
+  @Test
+  fun aForeignOsmTagIsTheHintWhenTheSiteShowsNoAddress(): Unit = runBlocking {
+    t.placeSource.places = listOf(place(1, email = "Wirt@Gmail.com"))
+    val id = repo.insertJob(Country.CH, "Bern", null)
+    t.discoveryWorker().processNext()
+    assertEquals(listOf("https://place1.ch/"), t.scraper.calls, "a foreign tag next to a website is scraped")
+    with(repo.listByJob(id).single()) {
+      assertEquals("wirt@gmail.com", address)
+      assertEquals(0L, looks_safe)
+      assertNotNull(scraped_at)
+    }
+  }
+
   @Test
   fun placesAreDedupedByOsmIdAcrossJobs() = runBlocking {
     t.placeSource.places = listOf(place(1), place(2))

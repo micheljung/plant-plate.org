@@ -137,6 +137,10 @@ data class AppConfig(
     private const val VISITOR_KEY_BYTES = 32
     private val localHosts = setOf("localhost", "127.0.0.1", "::1", "[::1]")
 
+    /** `EXTRA_JUNK_DOMAINS`: comma-separated, trimmed, lowercased, empty entries dropped. */
+    fun junkDomains(raw: String?): Set<String> =
+      raw?.split(',')?.map { it.trim().lowercase() }?.filter { it.isNotEmpty() }?.toSet().orEmpty()
+
     fun fromEnv(env: Map<String, String> = System.getenv()): AppConfig {
       val problems = mutableListOf<String>()
 
@@ -333,12 +337,7 @@ data class AppConfig(
         websiteUrl = optionalUrl("WEBSITE_URL"),
         senderName = required("SENDER_NAME"),
         initiativeName = required("INITIATIVE_NAME"),
-        extraJunkDomains = value("EXTRA_JUNK_DOMAINS")
-          ?.split(',')
-          ?.map { it.trim().lowercase() }
-          ?.filter { it.isNotEmpty() }
-          ?.toSet()
-          ?: emptySet(),
+        extraJunkDomains = junkDomains(value("EXTRA_JUNK_DOMAINS")),
         trustForwardedHeaders = bool("TRUST_FORWARDED_HEADERS", false),
         trustedProxyCount = int("TRUSTED_PROXY_COUNT", 1),
         readReceiptEnabled = bool("READ_RECEIPT_ENABLED", false),

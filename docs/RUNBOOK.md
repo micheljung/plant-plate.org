@@ -350,9 +350,31 @@ The region, if given, must be a higher area (canton or state) containing the cit
 name such as `Hessen` matches level 4 and searches the whole state, and an ambiguous city name
 without a region (several `Neustadt` in DE) searches all matching areas together; either way the
 result is cut at `DISCOVERY_MAX_PLACES`. One search runs at a time. The address comes from the OSM
-`email` or `contact:email` tag first; only if it is missing is the website scraped (public hosts
-only, with SSRF protection). Places are stored once, by OSM id: a place already stored keeps its
-address, even if OSM gains an e-mail tag later.
+`email` or `contact:email` tag when it is on the website's own domain or the place has no website;
+otherwise the website is scraped (public hosts only, with SSRF protection) and the location matcher
+picks the address for that place (see "Chains" below). Places are stored once, by OSM id: a place
+already stored keeps its address, even if OSM gains an e-mail tag later or the address choice changes
+(candidates stored before the location matcher keep their old address; pending ones are not re-matched).
+
+*Foreign hint (owner decision).* When the matcher finds no own-domain address, the candidate still
+gets a hint for the admin to approve or edit: the scraper's first-page choice if it is foreign, else
+the first scraped address, else the foreign OSM tag (a foreign tag next to a website is scraped first,
+and is the hint only when the site shows no address). A site that shows own-domain addresses the
+matcher cannot tell apart (a chain whose branches do not match the place) gets no address and no
+hint: the app never guesses among own branches. A hint is never on the website's own domain, so it
+is never flagged looks-safe and never bulk-approved; the visitor lookup takes no hints.
+
+*Job duration.* A search job scrapes up to `DISCOVERY_MAX_PLACES` candidates (default 300), 4 at a
+time, each site at most three fetches (home, contact, impressum) within a 45 s budget. Worst case
+(every site at its budget): 300 / 4 × 45 s = 3 375 s, about 56 minutes, plus the Overpass query.
+Typical sites answer in a second or two, so a job usually takes a few minutes. Only one job runs at a
+time; a later search waits.
+
+*Redirect to another domain.* "Own domain" is the host of the OSM `website` tag (without `www.`),
+not the host the site redirects to: a site that redirects to a new domain shows its addresses on that
+new domain, which then count as foreign. In the admin discovery such an address can only become a
+foreign hint (never looks-safe); in the visitor lookup it is not found. Fixing the OSM `website` tag
+fixes both.
 
 **Overpass etiquette and attribution.** Searches start only when an admin submits the form, one
 query at a time, with a `User-Agent` naming the site. For heavy use point `OVERPASS_URL` at
@@ -429,20 +451,57 @@ that address; otherwise the generic `info`, `kontakt`, `contact`, `hello`, `hall
 `post`; otherwise not found, never a guess). A site that stays ambiguous ends as
 `lookup_resolve_total{outcome="not_found_website"}`; a partial read (a page timed out or answered
 403/5xx) that does not resolve ends not found with the "did not respond in time" line. Page text and contexts are never
-logged. The admin discovery keeps its early stop and takes the first address.
+logged. The admin discovery chooses the same way for each candidate (its OSM place's street, city and
+postcode; an OSM tag only on the website's own domain or without a website; up to three pages, 45 s per
+site), so a chain's candidates get their own location's address and an ambiguous site gives none; only
+there a foreign address may stand as a hint (see "Foreign hint" under the admin search). Both compare
+with the host of the OSM `website` tag, so a site that redirects to another domain counts as foreign
+(see "Redirect to another domain").
 
 *Monitoring and rollback (proposal).* Baseline: the share of `not_found_website` among all
 `lookup_resolve_total` outcomes over the 14 days before the deploy. Compare the rolling 7-day share
 after it. If it rises by more than 5 percentage points over baseline (with at least 50 resolves in the
 window), revert the address choice (`NameLookup.settle` uses `result.address` again and sets
-`incomplete` only for a null result; the lookup scraper can be set back to `stopEarly = true`); the
+`incomplete` only for a null result; the early stop is gone, but the scraper's `address` is still
+the first page's choice, except that a failed page no longer ends the scrape with none); the
 list, map and delist changes do not depend on it and stay. Before reverting everything, check the
 share of the postcode vetoes (a phone number or year read as a postcode only lowers resolutions).
 
-*Optional offline replay (earlier signal).* Before the deploy, on an operator machine, resolve the
-websites of a sample of `osm_listing` rows with the old (first address) and the new choice and
-compare the shares that resolve. Print aggregate counts only (resolved old/new, not found old/new,
-incomplete): no host, address or context is printed or stored. It is not part of the build or image.
+*Offline replay before the deploy (owner decision).* An earlier signal than the 7-day window. On an
+operator machine with a copy of the database:
+
+```bash
+./gradlew replayResolution --args="plant-plate.db --sample 200 --seed 1"
+```
+
+It **contacts third-party websites**: the websites of a random sample (`--sample`, default 100;
+`--seed`, default 1, the same seed gives the same sample) of the visible, not delisted `osm_listing` rows,
+one site at a time, home, contact and impressum page within 20 s per site (not the lookup's
+`LOOKUP_TIMEOUT_SECONDS`, which also covers the Overpass query; so `unresolved_incomplete_read` is not
+directly comparable with the lookup's incomplete reads), through the same SSRF guard
+as the app (public hosts, ports 80/443) and with the app's `User-Agent` (`PUBLIC_BASE_URL`, else
+`https://plant-plate.org`; `EXTRA_JUNK_DOMAINS` is honoured). Run it deliberately, once before a
+deploy, not in a loop. The pick is the row's city only: `osm_listing` stores no street or postcode and
+no e-mail tag. It prints only these counts (never a website, host, name, address, ref or context):
+
+| Count | Meaning |
+|---|---|
+| `sampled` | sites scraped |
+| `fetched_ok` | read completely (every page, or a dead home page) |
+| `both_resolved_same` | old and new choose the same address |
+| `both_resolved_different` | both resolve, to different addresses (a chain's location instead of the first address) |
+| `new_resolves_old_not` | only the new choice resolves |
+| `old_resolved_new_not_found` | the regression: resolved before, not found now; compare its share of `sampled` with the 5-point rollback threshold above |
+| `both_none` | neither resolves |
+| `unresolved_incomplete_read` | of the new not-found ones: a page failed or the 20 s ran out |
+| `unresolved_ambiguous` | of the new not-found ones: own addresses, none fits the city, none generic |
+| `unresolved_none_found` | of the new not-found ones: no own address on the site |
+
+The five comparison counts add up to `sampled`; the three reasons add up to
+`old_resolved_new_not_found` + `both_none`. The old choice is read from the same full scrape (the first
+page that shows any address; kept only if on the own domain); the old early stop gave none when a page failed before it, so the regression
+count is an upper bound. City-only picks resolve fewer chain locations than the lookup, which also has
+the street and postcode. Nothing is stored; it is not part of the image.
 
 ### Pausing the lookup
 

@@ -37,7 +37,7 @@ class AdminReviewTest {
   private val places = listOf(
     OsmPlace("node/1", "Safe One", "https://www.safe-one.ch", "info@safe-one.ch"),
     OsmPlace("node/2", "Safe Two", "https://two.ch", null),
-    OsmPlace("node/3", "Review Three", "https://three.ch", "chef@gmail.com"),
+    OsmPlace("node/3", "Review Three", "https://three.ch", "chef@three.ch"),
     OsmPlace("node/4", "Review Four", "https://four.ch", null),
   )
 
@@ -182,7 +182,7 @@ class AdminReviewTest {
     assertEquals(HttpStatusCode.Conflict, post("/admin/candidates/$three/approve").status)
     assertEquals(HttpStatusCode.Conflict, post("/admin/candidates/$three/edit", "address" to "info@three.ch", "language" to "de").status)
     assertEquals(HttpStatusCode.Conflict, post("/admin/candidates/$three/ignore").status)
-    assertNull(t.repo.findByAddress("chef@gmail.com"))
+    assertNull(t.repo.findByAddress("chef@three.ch"))
 
     // Edit re-evaluates looks_safe and sets the language.
     val four = ids.getValue("node/4")
@@ -267,7 +267,7 @@ class AdminReviewTest {
     assertEquals("duplicate", status(ids.getValue("node/2")))
     assertEquals("pending", status(ids.getValue("node/3")))
     assertEquals("pending", status(nine))
-    assertNull(t.repo.findByAddress("chef@gmail.com"))
+    assertNull(t.repo.findByAddress("chef@three.ch"))
     assertNull(t.repo.findByAddress("info@nine.ch"))
     assertEquals(2, t.rowCount())
   }
