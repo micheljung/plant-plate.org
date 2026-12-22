@@ -1,5 +1,6 @@
 package com.plantplate.plugins
 
+import com.plantplate.support.anotherRequest
 import com.plantplate.outreach.Business
 import com.plantplate.outreach.TerminalFailure
 import com.plantplate.support.TestModule
@@ -178,5 +179,50 @@ class CatalogueTest {
     val both = client.get("/catalogue?page=1&osm=1&lang=de").bodyAsText()
     assertTrue("href=\"/catalogue?page=0&amp;osm=1&amp;lang=de\"" in both, both.substringAfter("Seiten"))
     assertTrue("href=\"/catalogue?osm=0&amp;page=1&amp;lang=de\"" in both)
+  }
+
+  private val web = "https://example.org/"
+
+  /** A sent, approved recipient: its first request names [firstRef]/[firstCity], each of [more] adds a confirmed visitor request. */
+  private suspend fun approvedChain(address: String, name: String, firstRef: String, firstCity: String, vararg more: Pair<String, String>): Long {
+    val row = t.seed.sent(address, business = Business(firstRef, name, firstCity, web))
+    for ((ref, city) in more) t.seed.enqueue(address, business = Business(ref, name, city, web))
+    assertTrue(t.submissions.submit(row.upload_token, null, null))
+    assertTrue(t.submissions.approve(t.submissions.listPending(100).single { it.name == name }.id))
+    return row.id
+  }
+
+  /** AC8: the city of a recipient with confirmed requests for several refs is not shown; one ref keeps it. */
+  @Test
+  fun aChainShowsNoCityAndASingleRefKeepsIt() = testApplication {
+    install(t)
+    approvedChain("zq8@kette.ch", "Kette", "node/1", "Bern", "node/2" to "Zürich")
+    approvedChain("zq8@twice.ch", "Twice", "node/3", "Basel", "node/3" to "Basel")
+    val body = client.get("/catalogue").bodyAsText()
+    assertEquals(listOf("Kette", "Twice"), names(body))
+    assertFalse("Bern" in body || "Zürich" in body, body)
+    assertTrue("Basel" in body, "two requests for the same ref keep the city")
+  }
+
+  /** AC10 and AC11 (Q4): the OSM section dedupes over every linked ref, NULL refs stay harmless, a delist writes all refs. */
+  @Test
+  fun theOsmSectionDedupesOverLinkedRefsAndAChainDelistHidesAllOfThem() = testApplication {
+    install(t)
+    val kette = approvedChain("zq8@kette.ch", "Kette", "node/1", "Bern", "node/2" to "Zürich")
+    approvedChain("zq8@nullref.ch", "Null Ref", "node/5", "Bern")
+    anotherRequest(t.db, t.clock, "zq8@nullref.ch") // a confirmed request without a ref (the row is what matters)
+    for (n in 1..4) imported(n, "yes")
+    val body = client.get("/catalogue").bodyAsText()
+    assertEquals(listOf("Imp 003", "Imp 004"), osmNames(body), "node/1 and node/2 are owner refs")
+
+    assertTrue(t.repo.delist(kette))
+    val after = client.get("/catalogue").bodyAsText()
+    assertEquals(listOf("Imp 003", "Imp 004"), osmNames(after), "both refs are in osm_delisted")
+    assertFalse(t.osmListings.isImportedListedRef("node/1") || t.osmListings.isImportedListedRef("node/2"))
+
+    // AC11b: a request confirmed after the delist is not written.
+    anotherRequest(t.db, t.clock, "zq8@kette.ch", osmRef = "node/3") // no mail for a delisted business, the request row stays
+    assertTrue(t.osmListings.isImportedListedRef("node/3"))
+    assertEquals(listOf("Imp 003", "Imp 004"), osmNames(client.get("/catalogue").bodyAsText()))
   }
 }

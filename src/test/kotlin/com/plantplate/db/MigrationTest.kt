@@ -416,6 +416,19 @@ class MigrationTest {
     assertEquals(outbox, query("SELECT * FROM outbox"))
   }
 
+  /** AC12: the chain-locations change has no schema change, a v5 file opens without a migration. */
+  @Test
+  fun v5FileStaysAtUserVersion5() {
+    openAndClose()
+    assertEquals(5L, userVersion())
+    val tables = query("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+    val indexes = indexNames()
+    openAndClose()
+    assertEquals(5L, userVersion())
+    assertEquals(tables, query("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"))
+    assertEquals(indexes, indexNames())
+  }
+
   private companion object {
     /** The literal v1 DDL of `Recipient.sq`. */
     const val V1_TABLE = """CREATE TABLE IF NOT EXISTS recipient (

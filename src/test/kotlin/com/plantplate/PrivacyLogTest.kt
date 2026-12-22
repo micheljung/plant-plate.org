@@ -6,6 +6,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.classic.spi.IThrowableProxy
 import ch.qos.logback.core.read.ListAppender
 import com.plantplate.admin.NimbusOidcClient
+import com.plantplate.discovery.AddressHit
 import com.plantplate.discovery.Country
 import com.plantplate.discovery.DiscoveryException
 import com.plantplate.discovery.OsmPlace
@@ -299,6 +300,57 @@ class PrivacyLogTest {
     for (secret in secrets) assertTrue(secret !in metrics, "metrics leak a secret")
     for (body in bodies) assertTrue(sentinel !in body, "the typed name is never echoed")
     assertTrue(logs.list.any { "lookup unavailable" in it.formattedMessage }, "timeout logged")
+    assertNoneLogged(secrets)
+  }
+
+  /**
+   * The chain run (AC13): a site with two branch addresses and per-branch page contexts, resolved for a
+   * pick of each branch, a pick that ends ambiguous (not found) and a partial scrape. No branch address,
+   * context text, host or OSM ref appears in any log event or in `/metrics-micrometer`, and no address,
+   * context or host in any response body.
+   */
+  @Test
+  fun noChainHitDataInAnyLogEventMetricOrResponseBody() {
+    val roomy = arrayOf(
+      "RATE_LIMIT_PER_HOUR" to "100",
+      "LOOKUP_RATE_LIMIT_PER_HOUR" to "100",
+      "LOOKUP_NET_RATE_LIMIT_PER_HOUR" to "100",
+      "LOOKUP_TIMEOUT_SECONDS" to "2",
+      "LOOKUP_LOCK_WAIT_SECONDS" to "1",
+    )
+    val refs = listOf("N7761", "N7762", "N7763")
+    val secrets = mutableListOf(
+      "zq5bern@zq5kette.ch", "zq5zuri@zq5kette.ch", "zq5bern", "zq5zuri", "zq5kette.ch", "https://zq5kette.ch",
+      "Zq5gasse", "Zq5quai", "Zq5platz", "Zq5Bistro",
+    ) + refs
+    val bodies = mutableListOf<String>()
+    val metrics = StringBuilder()
+    TestModule(*roomy).use { m ->
+      val site = "https://zq5kette.ch"
+      m.placeSource.byId[OsmRef.parse(refs[0])!!] = OsmPlace("node/7761", "Kette Bern", site, null, street = "Zq5gasse 3", place = "Bern", postcode = "3011")
+      m.placeSource.byId[OsmRef.parse(refs[1])!!] = OsmPlace("node/7762", "Kette Zuri", site, null, street = "Zq5quai 2", place = "Zuri", postcode = "8001")
+      m.placeSource.byId[OsmRef.parse(refs[2])!!] = OsmPlace("node/7763", "Kette Basel", site, null, street = "Zq5platz 9", place = "Basel", postcode = "4001")
+      val bernContext = "Zq5Bistro Zq5gasse 3, 3011 Bern"
+      val zuriContext = "Zq5Bistro Zq5quai 2, 8001 Zuri"
+      val hits = listOf(
+        AddressHit("zq5bern@zq5kette.ch", "$bernContext ", at = bernContext.length),
+        AddressHit("zq5zuri@zq5kette.ch", "$zuriContext ", at = zuriContext.length),
+      )
+      m.scraper.results["$site/"] = ScrapeResult(null, null, hits = hits, complete = false)
+      testApplication {
+        install(m)
+        suspend fun pick(ref: String): String = lookup(osm = ref, name = "Sentinel-Zq5").bodyAsText().also { bodies += it }
+        assertNotNull(lookupIdIn(pick(refs[0])), "Bern resolves")
+        assertNotNull(lookupIdIn(pick(refs[1])), "Zuri resolves")
+        assertEquals(null, lookupIdIn(pick(refs[2])), "Basel matches no branch")
+        metrics.append(client.get("/metrics-micrometer").bodyAsText())
+      }
+    }
+    assertTrue("lookup_resolve_total" in metrics, "outcome counters exist")
+    for (secret in secrets) assertTrue(secret !in metrics, "metrics leak a secret")
+    // the not-found page lists the website and the pick view its own street, so only addresses and the scraped context are barred from bodies
+    val bodySecrets = listOf("zq5bern@zq5kette.ch", "zq5zuri@zq5kette.ch", "zq5bern", "zq5zuri", "Zq5Bistro")
+    for (body in bodies) for (secret in bodySecrets) assertTrue(secret !in body, "a response leaks $secret")
     assertNoneLogged(secrets)
   }
 

@@ -159,6 +159,33 @@ class SafeHttpTest {
   }
 
   @Test
+  fun unacceptableResponsesCarryAReasonAndTheStatus() = runBlocking<Unit> {
+    server.enqueue(MockResponse.Builder().addHeader("Content-Type", "application/pdf").body("x").build())
+    val notHtml = assertFailsWith<UnacceptableResponseException> { loopbackHttp().getHtml(url("/")) }
+    assertEquals(UnacceptableResponseException.Reason.NOT_HTML, notHtml.reason)
+    assertEquals(200, notHtml.status)
+    assertEquals("not HTML", notHtml.message)
+
+    server.enqueue(MockResponse.Builder().code(404).build())
+    val missing = assertFailsWith<UnacceptableResponseException> { loopbackHttp().getHtml(url("/")) }
+    assertEquals(UnacceptableResponseException.Reason.HTTP_STATUS, missing.reason)
+    assertEquals(404, missing.status)
+    assertEquals("HTTP 404", missing.message)
+
+    server.enqueue(MockResponse.Builder().code(302).build())
+    val noLocation = assertFailsWith<UnacceptableResponseException> { loopbackHttp().getHtml(url("/")) }
+    assertEquals(UnacceptableResponseException.Reason.REDIRECT, noLocation.reason)
+    assertEquals(null, noLocation.status)
+    assertEquals("redirect without a valid location", noLocation.message)
+
+    repeat(4) { server.enqueue(redirect("/r$it")) }
+    val tooMany = assertFailsWith<UnacceptableResponseException> { loopbackHttp().getHtml(url("/")) }
+    assertEquals(UnacceptableResponseException.Reason.REDIRECT, tooMany.reason)
+    assertEquals(null, tooMany.status)
+    assertEquals("too many redirects", tooMany.message)
+  }
+
+  @Test
   fun atMostThreeRedirectsAreFollowed() = runBlocking<Unit> {
     repeat(4) { server.enqueue(redirect("/r$it")) }
     assertFailsWith<UnacceptableResponseException> { loopbackHttp().getHtml(url("/")) }

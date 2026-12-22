@@ -14,6 +14,7 @@ import org.slf4j.LoggerFactory
 import java.time.Duration
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration as KotlinDuration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
 import kotlin.time.toKotlinDuration
 
@@ -39,7 +40,11 @@ sealed interface LookupOutcome {
   /** One to five matches, best first. */
   class Found(val matches: List<Match>) : LookupOutcome
 
-  /** No usable match; up to three [websites] (http/https) for a contact-form hint; [incomplete] when a scrape timed out or failed. */
+  /**
+   * No usable match; up to three [websites] (http/https) for a contact-form hint; [incomplete] when a
+   * scrape timed out, failed or read only part of the site. `incomplete` is reported only here; a
+   * [Found] built from a partial scrape ignores it.
+   */
   data class NotFound(val websites: List<String>, val incomplete: Boolean) : LookupOutcome
 
   /** Overpass failed or the time budget ran out before it answered. */
@@ -69,8 +74,8 @@ sealed interface DetailsOutcome {
 /**
  * The visitor lookup of a picked suggestion, synchronous within one time budget: the one object through
  * Overpass (the global budget is charged inside the Overpass lock), its OSM e-mail tag, else its
- * website scraped. An address (tag or scraped) counts only on the OSM website's own domain (without
- * `www.`); a tag on a place without a website stands unchecked.
+ * website scraped and its address chosen by [LocationMatcher]. An address (tag or scraped) counts only
+ * on the OSM website's own domain (without `www.`); a tag on a place without a website stands unchecked.
  *
  * Logs carry only outcome classes and exception class names: never the query, names, hosts or addresses.
  */
@@ -180,7 +185,8 @@ class NameLookup(
             while (true) {
               val i = toScrape.getOrNull(next.getAndIncrement()) ?: break
               val result = try {
-                withTimeoutOrNull(remaining()) { scraper.scrape(ranked[i].website!!) }
+                val scrapeBudget = (remaining() - SCRAPE_MARGIN).coerceAtLeast(KotlinDuration.ZERO)
+                withTimeoutOrNull(remaining()) { scraper.scrape(ranked[i].website!!, scrapeBudget) }
               } catch (e: CancellationException) {
                 throw e
               } catch (e: Exception) {
@@ -196,10 +202,9 @@ class NameLookup(
           val (i, result) = results.receive()
           pending--
           settled[i] = true
-          if (result == null) {
-            incomplete = true
-          } else {
-            addresses[i] = result.address?.takeIf { ownDomain(it, ranked[i].website!!) }
+          if (result == null || !result.complete) incomplete = true
+          if (result != null) {
+            addresses[i] = LocationMatcher.choose(result.hits, result.complete, ranked[i], ranked[i].website!!)
             htmlLangs[i] = result.htmlLang
           }
         }
@@ -224,6 +229,9 @@ class NameLookup(
     const val MAX_MATCHES = 5
     const val MAX_WEBSITES = 3
     private const val SCRAPE_PARALLELISM = 3
+
+    /** Kept back from the remaining lookup time when a scrape gets its own budget. */
+    private val SCRAPE_MARGIN = 250.milliseconds
 
     /** A scraped [address] counts only on the OSM [website]'s own host, `www.` ignored. */
     internal fun ownDomain(address: String, website: String): Boolean {

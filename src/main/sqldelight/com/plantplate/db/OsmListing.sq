@@ -62,15 +62,19 @@ SELECT l.label FROM osm_listing l
 WHERE l.osm_ref = :osmRef AND l.stale_at IS NULL
   AND NOT EXISTS (SELECT 1 FROM osm_delisted d WHERE d.osm_ref = l.osm_ref);
 
--- Public list of one label: not stale, not delisted, and not already in the owner catalogue.
+-- Public list of one label: not stale, not delisted, and not already in the owner catalogue (by the
+-- owner's own ref or any ref of its confirmed requests; both arms drop NULLs, a NULL would empty NOT IN).
 listByLabel:
 SELECT l.osm_ref, l.name, l.city, l.website, l.label
 FROM osm_listing l
 WHERE l.label = :label AND l.stale_at IS NULL
   AND NOT EXISTS (SELECT 1 FROM osm_delisted d WHERE d.osm_ref = l.osm_ref)
-  AND NOT EXISTS (
-    SELECT 1 FROM recipient r JOIN submission s ON s.recipient_id = r.id
-    WHERE r.osm_ref = l.osm_ref AND s.status = 'approved' AND r.business_name IS NOT NULL AND r.delisted_at IS NULL)
+  AND l.osm_ref NOT IN (
+    SELECT r.osm_ref FROM recipient r JOIN submission s ON s.recipient_id = r.id
+    WHERE s.status = 'approved' AND r.business_name IS NOT NULL AND r.delisted_at IS NULL AND r.osm_ref IS NOT NULL
+    UNION SELECT q.osm_ref FROM request q JOIN recipient r ON r.id = q.recipient_id JOIN submission s ON s.recipient_id = r.id
+    WHERE s.status = 'approved' AND r.business_name IS NOT NULL AND r.delisted_at IS NULL
+      AND q.confirmed_at IS NOT NULL AND q.osm_ref IS NOT NULL)
 ORDER BY l.name, l.osm_ref
 LIMIT :limit OFFSET :offset;
 
@@ -78,9 +82,12 @@ countByLabel:
 SELECT count(*) FROM osm_listing l
 WHERE l.label = :label AND l.stale_at IS NULL
   AND NOT EXISTS (SELECT 1 FROM osm_delisted d WHERE d.osm_ref = l.osm_ref)
-  AND NOT EXISTS (
-    SELECT 1 FROM recipient r JOIN submission s ON s.recipient_id = r.id
-    WHERE r.osm_ref = l.osm_ref AND s.status = 'approved' AND r.business_name IS NOT NULL AND r.delisted_at IS NULL);
+  AND l.osm_ref NOT IN (
+    SELECT r.osm_ref FROM recipient r JOIN submission s ON s.recipient_id = r.id
+    WHERE s.status = 'approved' AND r.business_name IS NOT NULL AND r.delisted_at IS NULL AND r.osm_ref IS NOT NULL
+    UNION SELECT q.osm_ref FROM request q JOIN recipient r ON r.id = q.recipient_id JOIN submission s ON s.recipient_id = r.id
+    WHERE s.status = 'approved' AND r.business_name IS NOT NULL AND r.delisted_at IS NULL
+      AND q.confirmed_at IS NOT NULL AND q.osm_ref IS NOT NULL);
 
 -- Delists a known imported place; changes nothing for an unknown or already delisted ref.
 delist:
@@ -88,26 +95,50 @@ INSERT INTO osm_delisted (osm_ref, at)
 SELECT :osmRef, :now WHERE EXISTS (SELECT 1 FROM osm_listing WHERE osm_ref = :osmRef)
 ON CONFLICT (osm_ref) DO NOTHING;
 
--- The owner delist of a recipient with an osm_ref also removes the OSM entry of that place.
+-- The owner delist of a recipient also removes the OSM entries of all its linked refs (its own and
+-- those of its confirmed requests, as of now).
 delistRecipientRef:
 INSERT INTO osm_delisted (osm_ref, at)
-SELECT osm_ref, :now FROM recipient WHERE id = :id AND osm_ref IS NOT NULL
+SELECT links.ref, :now FROM (
+  SELECT osm_ref AS ref FROM recipient WHERE id = :id
+  UNION SELECT osm_ref FROM request WHERE recipient_id = :id AND confirmed_at IS NOT NULL) AS links
+WHERE links.ref IS NOT NULL
 ON CONFLICT (osm_ref) DO NOTHING;
 
--- Same filters as mapCounts in Recipient.sq.
+-- Summed public request count of the recipients linked to :ref (own ref or a confirmed request's ref),
+-- the countRequests definition. The ref predicate sits inside each arm.
 countRequestsByRef:
-SELECT count(*) FROM request q JOIN recipient r ON r.id = q.recipient_id
-WHERE r.osm_ref = ? AND q.confirmed_at IS NOT NULL
-  AND (q.origin = 'visitor' OR (q.origin = 'legacy' AND q.business_name IS NOT NULL));
+SELECT count(*) FROM request q
+WHERE q.confirmed_at IS NOT NULL AND (q.origin = 'visitor' OR (q.origin = 'legacy' AND q.business_name IS NOT NULL))
+  AND q.recipient_id IN (
+    SELECT id FROM recipient WHERE osm_ref = :ref
+    UNION SELECT recipient_id FROM request WHERE osm_ref = :ref AND confirmed_at IS NOT NULL AND recipient_id IS NOT NULL);
+
+-- Summed public request count per linked ref, all refs at once (same filters as countRequestsByRef).
+countRequestsByLinkedRef:
+SELECT lk.ref, sum(c.n) AS n
+FROM (SELECT id AS recipient_id, osm_ref AS ref FROM recipient WHERE osm_ref IS NOT NULL
+  UNION SELECT recipient_id, osm_ref FROM request WHERE confirmed_at IS NOT NULL AND osm_ref IS NOT NULL AND recipient_id IS NOT NULL) lk
+JOIN (SELECT recipient_id, count(*) AS n FROM request
+  WHERE confirmed_at IS NOT NULL AND recipient_id IS NOT NULL
+    AND (origin = 'visitor' OR (origin = 'legacy' AND business_name IS NOT NULL))
+  GROUP BY recipient_id) c ON c.recipient_id = lk.recipient_id
+GROUP BY lk.ref;
 
 -- Admin Listings: imported places that are not stale and not delisted, filtered by an optional
 -- name substring (:q already escaped for %, _ and \), with the public request count of the ref.
 listAdmin:
 SELECT l.osm_ref, l.name, l.city, l.label,
-  (SELECT count(*) FROM request q JOIN recipient r ON r.id = q.recipient_id
-    WHERE r.osm_ref = l.osm_ref AND q.confirmed_at IS NOT NULL
-      AND (q.origin = 'visitor' OR (q.origin = 'legacy' AND q.business_name IS NOT NULL))) AS requests
+  coalesce(counts.n, 0) AS requests
 FROM osm_listing l
+LEFT JOIN (SELECT lk.ref, sum(c.n) AS n
+  FROM (SELECT id AS recipient_id, osm_ref AS ref FROM recipient WHERE osm_ref IS NOT NULL
+    UNION SELECT recipient_id, osm_ref FROM request WHERE confirmed_at IS NOT NULL AND osm_ref IS NOT NULL AND recipient_id IS NOT NULL) lk
+  JOIN (SELECT recipient_id, count(*) AS n FROM request
+    WHERE confirmed_at IS NOT NULL AND recipient_id IS NOT NULL
+      AND (origin = 'visitor' OR (origin = 'legacy' AND business_name IS NOT NULL))
+    GROUP BY recipient_id) c ON c.recipient_id = lk.recipient_id
+  GROUP BY lk.ref) counts ON counts.ref = l.osm_ref
 WHERE l.stale_at IS NULL
   AND NOT EXISTS (SELECT 1 FROM osm_delisted d WHERE d.osm_ref = l.osm_ref)
   AND (:q IS NULL OR l.name LIKE '%' || :q || '%' ESCAPE '\')

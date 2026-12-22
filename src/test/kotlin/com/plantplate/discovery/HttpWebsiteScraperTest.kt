@@ -1,5 +1,8 @@
 package com.plantplate.discovery
 
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -8,12 +11,15 @@ import kotlinx.coroutines.withTimeout
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import java.net.InetAddress
+import org.slf4j.LoggerFactory
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import kotlin.test.assertNotNull
 
 class HttpWebsiteScraperTest {
   private val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
@@ -43,9 +49,9 @@ class HttpWebsiteScraperTest {
   @Test
   fun anUnreachableOrOddSiteGivesAnEmptyResult() = runBlocking {
     assertEquals(ScrapeResult(null, null), scraper.scrape("not a url"))
-    assertEquals(ScrapeResult(null, null), scraper.scrape("http://10.0.0.1/"))
+    assertEquals(ScrapeResult(null, null, hits = emptyList(), complete = false), scraper.scrape("http://10.0.0.1/"))
     server.enqueue(MockResponse.Builder().code(500).build())
-    assertEquals(ScrapeResult(null, null), scraper.scrape(url("/").toString()))
+    assertEquals(ScrapeResult(null, null, hits = emptyList(), complete = false), scraper.scrape(url("/").toString()))
   }
 
   @Test
@@ -67,7 +73,158 @@ class HttpWebsiteScraperTest {
     val scrape = async(Dispatchers.Default) { scraper.scrape(url("/").toString()) }
     server.takeRequest(5, TimeUnit.SECONDS)
     http.cancelAll()
-    assertEquals(ScrapeResult(null, null), withTimeout(5_000) { scrape.await() })
+    assertEquals(ScrapeResult(null, null, hits = emptyList(), complete = false), withTimeout(5_000) { scrape.await() })
     assertTrue(scrape.isCompleted)
+  }
+
+  // --- lookup instance (stopEarly = false) --------------------------------------------------------------
+
+  private val lookup = HttpWebsiteScraper(http, emptySet(), logHost = false, stopEarly = false)
+
+  private fun status(code: Int) = MockResponse.Builder().code(code).build()
+
+  private val homeWithContact = """<html lang="de"><div><a href="/kontakt">Kontakt</a></div>"""
+
+  @Test
+  fun aContactPage404KeepsTheHomeHitsAndStaysComplete() = runBlocking {
+    server.enqueue(html("""$homeWithContact <p>info@x.ch</p></html>"""))
+    server.enqueue(status(404))
+    val result = lookup.scrape(url("/").toString())
+    assertEquals(listOf("info@x.ch"), result.hits.map { it.address })
+    assertTrue(result.complete)
+    assertEquals("info@x.ch", result.address)
+    assertEquals(2, server.requestCount)
+
+    server.enqueue(html("""$homeWithContact <p>filiale.a@x.ch</p></html>"""))
+    server.enqueue(status(410))
+    val second = lookup.scrape(url("/").toString())
+    assertEquals("filiale.a@x.ch", second.address)
+    assertTrue(second.complete)
+  }
+
+  @Test
+  fun aDeadHomePageIsCompleteWithNoHitsAndOneFetch() = runBlocking {
+    val dead = ScrapeResult(null, null, hits = emptyList(), complete = true)
+    server.enqueue(status(404))
+    assertEquals(dead, lookup.scrape(url("/").toString()))
+    server.enqueue(status(410))
+    assertEquals(dead, lookup.scrape(url("/").toString()))
+    server.enqueue(MockResponse.Builder().addHeader("Content-Type", "application/pdf").body("%PDF").build())
+    assertEquals(dead, lookup.scrape(url("/").toString()))
+    assertEquals(3, server.requestCount)
+  }
+
+  @Test
+  fun aRedirectErrorOnTheHomePageIsIncomplete() = runBlocking {
+    val incomplete = ScrapeResult(null, null, hits = emptyList(), complete = false)
+    server.enqueue(MockResponse.Builder().code(302).build())
+    assertEquals(incomplete, lookup.scrape(url("/").toString()))
+    repeat(4) { server.enqueue(MockResponse.Builder().code(302).addHeader("Location", "/r$it").build()) }
+    assertEquals(incomplete, lookup.scrape(url("/").toString()))
+    server.enqueue(status(503))
+    assertEquals(incomplete, lookup.scrape(url("/").toString()))
+  }
+
+  @Test
+  fun aForbiddenOrFailingContactPageBarsCompleteButKeepsTheHomeHit() = runBlocking {
+    for (code in listOf(403, 503)) {
+      server.enqueue(html("""$homeWithContact <p>Marktgasse 3, Bern filiale.a@x.ch</p></html>"""))
+      server.enqueue(status(code))
+      val result = lookup.scrape(url("/").toString())
+      assertEquals(listOf("filiale.a@x.ch"), result.hits.map { it.address }, "$code")
+      assertEquals("Marktgasse 3, Bern", result.hits.single().context.trim(), "$code")
+      assertEquals(false, result.complete, "$code")
+    }
+  }
+
+  @Test
+  fun aContactPageOutOfBudgetKeepsTheHomeHitsAndIsIncomplete() = runBlocking {
+    server.enqueue(html("""$homeWithContact <p>info@x.ch</p></html>"""))
+    server.enqueue(MockResponse.Builder().addHeader("Content-Type", "text/html").body("<p>late@x.ch</p>").bodyDelay(5, TimeUnit.SECONDS).build())
+    val begin = System.nanoTime()
+    val result = lookup.scrape(url("/").toString(), 1500.milliseconds)
+    val tookMs = (System.nanoTime() - begin) / 1_000_000
+    assertEquals(listOf("info@x.ch"), result.hits.map { it.address })
+    assertEquals(false, result.complete)
+    assertEquals("info@x.ch", result.address)
+    assertTrue(tookMs < 4_000, "took $tookMs ms")
+  }
+
+  @Test
+  fun theLookupParsesOnlyTheFirstPartOfAPage() = runBlocking {
+    val filler = " ".repeat(HttpWebsiteScraper.PARSE_MAX)
+    server.enqueue(html("<p>Bern filiale.a@x.ch</p>$filler<p>Zürich filiale.b@x.ch</p>"))
+    val result = lookup.scrape(url("/").toString())
+    assertEquals(listOf("filiale.a@x.ch"), result.hits.map { it.address })
+  }
+
+  @Test
+  fun aZeroBudgetFetchesNothingAndIsIncomplete() = runBlocking {
+    val result = lookup.scrape(url("/").toString(), kotlin.time.Duration.ZERO)
+    assertEquals(ScrapeResult(null, null, hits = emptyList(), complete = false), result)
+    val negative = lookup.scrape(url("/").toString(), (-5).milliseconds)
+    assertEquals(false, negative.complete)
+  }
+
+  @Test
+  fun theAdminInstanceKeepsTodaysFetchSequence() = runBlocking {
+    server.enqueue(html("<p>info@x.ch</p><a href=\"/kontakt\">Kontakt</a>"))
+    assertEquals("info@x.ch", scraper.scrape(url("/").toString()).address)
+    assertEquals(1, server.requestCount)
+
+    server.enqueue(html("""<a href="/kontakt">Kontakt</a><a href="/impressum">Impressum</a>"""))
+    server.enqueue(html("<p>nothing</p>"))
+    server.enqueue(html("<p>kueche@x.ch</p>"))
+    val result = scraper.scrape(url("/").toString())
+    assertEquals("kueche@x.ch", result.address)
+    assertEquals(4, server.requestCount)
+
+    // a failing page ends the scrape with no address
+    server.enqueue(html("""<a href="/kontakt">Kontakt</a><a href="/impressum">Impressum</a>"""))
+    server.enqueue(status(500))
+    val failed = scraper.scrape(url("/").toString())
+    assertEquals(null, failed.address)
+    assertEquals(false, failed.complete)
+    assertEquals(6, server.requestCount)
+  }
+
+  @Test
+  fun anInvalidUrlKeepsTheDefaultsOnTheLookupInstanceToo() = runBlocking {
+    assertEquals(ScrapeResult(null, null), lookup.scrape("not a url"))
+    assertEquals(0, server.requestCount)
+  }
+
+  @Test
+  fun aSuccessfulAdminScrapeHasTheDefaults() = runBlocking {
+    server.enqueue(html("<p>info@x.ch</p>"))
+    val result = scraper.scrape(url("/").toString())
+    assertEquals(listOf(AddressHit("info@x.ch", "")), result.hits)
+    assertTrue(result.complete)
+  }
+
+  @Test
+  fun failureLogsCarryOnlyTheExceptionClass() = runBlocking {
+    val logger = LoggerFactory.getLogger(HttpWebsiteScraper::class.java) as Logger
+    val appender = ListAppender<ILoggingEvent>().also { it.start() }
+    logger.addAppender(appender)
+    try {
+      server.enqueue(html("""<a href="/kontakt">Kontakt</a><a href="/impressum">Impressum</a><p>Zq9strasse 7 zq9sentinel@x.ch</p>"""))
+      server.enqueue(status(500))
+      server.enqueue(MockResponse.Builder().addHeader("Content-Type", "text/html").body("x").bodyDelay(5, TimeUnit.SECONDS).build())
+      val result = lookup.scrape(url("/").toString(), 1500.milliseconds)
+      assertEquals(false, result.complete)
+      assertNotNull(result.hits.singleOrNull())
+      val messages = appender.list.map { it.formattedMessage }
+      assertTrue(messages.isNotEmpty())
+      for (m in messages) {
+        assertEquals("scrape failed (UnacceptableResponseException)", m)
+      }
+      val all = messages.joinToString("\n")
+      for (secret in listOf("127.0.0.1", server.port.toString(), "kontakt", "HTTP 500", "zq9sentinel", "Zq9strasse")) {
+        assertTrue(secret !in all, secret)
+      }
+    } finally {
+      logger.detachAppender(appender)
+    }
   }
 }

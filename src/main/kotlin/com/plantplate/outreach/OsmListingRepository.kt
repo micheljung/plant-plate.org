@@ -64,8 +64,11 @@ class OsmListingRepository(private val db: Database, private val clock: Clock) {
   /** Delists an imported place; false if it is unknown or already delisted. */
   suspend fun delist(osmRef: String): Boolean = db.io { queries.delist(osmRef, clock.millis()).value == 1L }
 
-  /** Confirmed visitor and named legacy requests of the recipients with [osmRef] (the public request count). */
-  suspend fun countRequestsByRef(osmRef: String): Long = db.io { queries.countRequestsByRef(osmRef).executeAsOne() }
+  /** The summed public request count of the recipients linked to each ref (own ref or a confirmed request's ref), all refs in one query. */
+  suspend fun countRequestsByLinkedRef(): Map<String, Long> = db.io {
+    queries.countRequestsByLinkedRef().executeAsList()
+      .mapNotNull { row -> row.ref?.let { it to (row.n ?: 0L) } }.toMap()
+  }
 
   /** Imported, not stale, not delisted places for the admin Listings, at most [RecipientRepository.PAGE_SIZE]; [q] is a name substring (blank: none). */
   suspend fun listAdmin(q: String?): List<OsmAdminRow> = db.io {

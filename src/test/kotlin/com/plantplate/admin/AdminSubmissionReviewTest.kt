@@ -237,4 +237,22 @@ class AdminSubmissionReviewTest {
     assertEquals(HttpStatusCode.SeeOther, post(action).status)
     assertFalse(t.osmListings.isImportedListedRef("node/7"))
   }
+
+  /** AC8, AC10: a chain row has no city and the summed count; an imported linked ref shows the same count. */
+  @Test
+  fun listingsShowAChainWithoutCityAndTheSummedCountOnImportedRefs() = withAdmin {
+    t.seed.sent("zq8@kette.ch", business = Business("node/1", "Zq8 Kette", "Bern", null))
+    t.seed.enqueue("zq8@kette.ch", business = Business("node/2", "Zq8 Kette", "Zürich", null))
+    t.osmListings.upsert("node/2", "CH", "Zq8 Imported Two", "Zürich", null, "yes", 1)
+    t.osmListings.upsert("node/9", "CH", "Zq8 Imported Nine", "Bern", null, "yes", 1)
+    val body = get("/admin/listings").bodyAsText()
+    val id = t.seed.recipient("zq8@kette.ch").id
+    val row = body.substringAfter("id=\"listing-$id\"").substringBefore("</tr>")
+    assertTrue("Zq8 Kette" in row && "<td>–</td>" in row && "<td>2</td>" in row, row)
+    assertFalse("Bern" in row || "Zürich" in row, row)
+    val imported = body.substringAfter("id=\"osm-listing-node-2\"").substringBefore("</tr>")
+    assertTrue("<td>2</td>" in imported, imported)
+    val quiet = body.substringAfter("id=\"osm-listing-node-9\"").substringBefore("</tr>")
+    assertTrue("<td>0</td>" in quiet, quiet)
+  }
 }

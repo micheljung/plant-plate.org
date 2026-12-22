@@ -15,7 +15,7 @@ class FakeScraper : Scraper {
 
   @Volatile var behaviour: (suspend (String) -> ScrapeResult)? = null
 
-  override suspend fun scrape(url: String): ScrapeResult {
+  override suspend fun scrape(url: String, budget: kotlin.time.Duration?): ScrapeResult {
     calls += url
     return behaviour?.invoke(url) ?: results[url] ?: ScrapeResult(null, null)
   }

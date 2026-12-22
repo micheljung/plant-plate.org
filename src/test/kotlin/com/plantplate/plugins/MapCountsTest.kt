@@ -137,4 +137,24 @@ class MapCountsTest {
       assertEquals(HttpStatusCode.NotFound, client.get("/map/counts.json").status)
     }
   }
+
+  /** AC9 and AC9b: a chain publishes every confirmed-request ref with the summed count; a ref shared by two recipients sums. */
+  @Test
+  fun aChainPublishesEveryRequestedRefAndASharedRefSums() = testApplication {
+    install(t)
+    t.seed.sent("a@kette.ch", business = business("node/1", "Kette"))
+    t.seed.enqueue("a@kette.ch", business = business("node/2", "Kette"))
+    t.seed.sent("b@one.ch", business = business("node/7", "Shared A"))
+    t.seed.enqueue("b@one.ch", business = business("node/7", "Shared A"))
+    t.seed.sent("c@two.ch", business = business("node/7", "Shared B"))
+    t.osmListings.upsert("node/7", "CH", "Shared", "Bern", null, "yes", 1)
+    val body = client.get("/map/counts.json").counts()
+    assertEquals(setOf("node/1", "node/2", "node/7"), body.keys, "an unrequested node/3 is absent")
+    assertEquals(2L to false, body.entry("node/1"))
+    assertEquals(2L to false, body.entry("node/2"))
+    assertEquals(3L to true, body.entry("node/7"))
+    assertEquals(3L, t.repo.countRequestsByRef("node/7"))
+    assertEquals(3L, t.osmListings.countRequestsByLinkedRef()["node/7"])
+    assertEquals(3L, t.osmListings.listAdmin(null).single { it.osmRef == "node/7" }.requests)
+  }
 }

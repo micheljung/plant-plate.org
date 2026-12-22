@@ -142,7 +142,13 @@ class RecipientRepository(
     return true
   }
 
-  /** The public request count of every recipient with [osmRef] (confirmed visitor and named legacy requests). */
+  /**
+   * The summed public request count (confirmed visitor and named legacy requests) of the recipients
+   * linked to [osmRef], by their own ref or by the ref of a confirmed request. Counts delisted recipients
+   * too, while a pin counts only named, not delisted ones: a ref shared by a live and a delisted
+   * recipient shows a higher number on `/details` than on its pin. A never-requested location of a chain
+   * is linked to no recipient and shows 0.
+   */
   suspend fun countRequestsByRef(osmRef: String): Long = io { db.osmListingQueries.countRequestsByRef(osmRef).executeAsOne() }
 
   /** One business of the hero map: its stored OSM ref, public request count and catalogue status. */

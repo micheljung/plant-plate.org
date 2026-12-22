@@ -1,11 +1,13 @@
 package com.plantplate.plugins
 
+import com.plantplate.discovery.AddressHit
 import com.plantplate.discovery.DiscoveryException
 import com.plantplate.discovery.GlobalBudgetExhausted
 import com.plantplate.discovery.OsmPlace
 import com.plantplate.discovery.OsmRef
 import com.plantplate.discovery.ScrapeResult
 import com.plantplate.support.CONFIRMED_TEXT
+import com.plantplate.support.confirmRequest
 import com.plantplate.support.TestModule
 import com.plantplate.support.request
 import com.plantplate.support.requestAndConfirm
@@ -222,6 +224,72 @@ class LookupResolveTest {
         assertEquals(0, t.rowCount())
       }
     }
+  }
+
+  @Test
+  fun aPartialScrapeWithoutAMatchListsTheWebsiteAndSaysItMayHelpToRetry() = testApplication {
+    val t = module()
+    install(t)
+    t.placeSource.byId[n1] = OsmPlace("node/1", "Kette", "https://x.ch", null, street = "Limmatquai 2", place = "Zürich", postcode = "8001")
+    t.scraper.results["https://x.ch/"] =
+      ScrapeResult(null, null, hits = listOf(AddressHit("filiale.a@x.ch", "Marktgasse 3, 3011 Bern ", at = 23)), complete = false)
+    for ((path, line) in listOf(
+      "/lookup" to "Some websites did not respond in time",
+      "/lookup?lang=de" to "Einige Websites haben nicht rechtzeitig geantwortet",
+    )) {
+      val response = resolve(path = path)
+      assertEquals(HttpStatusCode.OK, response.status)
+      val body = response.bodyAsText()
+      assertTrue("<a href=\"https://x.ch/\" rel=\"noopener noreferrer\">x.ch</a>" in body, body)
+      assertTrue(line in body, body)
+      assertFalse("filiale" in body, body)
+      assertNull(lookupIdIn(body))
+    }
+    assertTrue("lookup_resolve_total{outcome=\"not_found_website\"}" in metrics())
+    assertEquals(0, t.rowCount())
+  }
+
+  @Test
+  fun anUnrequestedLocationOfAListedChainShowsTheListedPickWithTheSummedCount() = testApplication {
+    val t = module()
+    install(t)
+    // One website, three locations; no branch address matches any of them, so all resolve to info@ (c).
+    t.scraper.results["https://x.ch/"] = ScrapeResult(
+      null,
+      "de",
+      hits = listOf(
+        AddressHit("filiale.a@x.ch", "Marktgasse 3, 3011 Bern"),
+        AddressHit("filiale.b@x.ch", "Limmatquai 2, 8001 Zürich"),
+        AddressHit("info@x.ch", ""),
+      ),
+    )
+    val refs = listOf("N1" to "Basel", "N2" to "Thun", "N3" to "Luzern")
+    for ((osm, city) in refs) {
+      val ref = OsmRef.parse(osm)!!
+      t.placeSource.byId[ref] = OsmPlace("node/${osm.drop(1)}", "Kette", "https://x.ch", null, street = "Seeweg 1", place = city)
+    }
+    assertTrue(CONFIRMED_TEXT in requestAndConfirm(t, assertNotNull(lookupIdIn(resolve(osm = "N1").bodyAsText()))).bodyAsText())
+    t.seed.send("info@x.ch")
+    assertTrue(t.submissions.submit(t.seed.recipient("info@x.ch").upload_token, null, null))
+    t.submissions.approve(assertNotNull(t.submissions.listPending(10).single()).id)
+
+    // One visitor (two spellings of one address) asks for node/2 and node/3 before confirming either.
+    assertEquals(HttpStatusCode.OK, request(assertNotNull(lookupIdIn(resolve(osm = "N2").bodyAsText())), email = "zq7chain@mailbox.ch").status)
+    val second = assertNotNull(t.lastConfirmToken())
+    assertEquals(HttpStatusCode.OK, request(assertNotNull(lookupIdIn(resolve(osm = "N3").bodyAsText())), email = "ZQ7Chain+tag@Mailbox.ch").status)
+    val third = assertNotNull(t.lastConfirmToken())
+    assertTrue(CONFIRMED_TEXT in confirmRequest(second).bodyAsText())
+
+    val body = resolve(osm = "N3").bodyAsText()
+    assertTrue("2 people have asked." in body, body)
+    assertTrue("name=\"reply\"" in body && "name=\"notify\"" !in body, body)
+    assertNotNull(lookupIdIn(body))
+
+    val duplicate = confirmRequest(third)
+    assertEquals(HttpStatusCode.OK, duplicate.status)
+    assertTrue("Already confirmed" in duplicate.bodyAsText())
+    assertEquals(2L, t.requests.countRequestsByAddress("info@x.ch"))
+    assertEquals(1, t.rowCount())
   }
 
   @Test
