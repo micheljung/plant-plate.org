@@ -131,8 +131,8 @@ internal fun HTML.landingPage(
       val heroContent: FlowContent.() -> Unit = {
         p(classes = "vg-eyebrow") { +ui.t(de = "Anfragen für pflanzliche Menüs", en = "Requests for plant-based menus") }
         h1 {
-          +ui.t(de = "Wo gibt's pflanzlich – ", en = "Where's the plant-based food – ")
-          span(classes = "vg-accent") { +ui.t(de = "klar gekennzeichnet?", en = "clearly labelled?") }
+          +ui.t(de = "Bringen wir Pflanzliches ", en = "Let's get plant-based food ")
+          span(classes = "vg-accent") { +ui.t(de = "auf jede Karte.", en = "on every menu.") }
         }
         p(classes = "vg-lead") {
           +ui.t(
@@ -151,7 +151,7 @@ internal fun HTML.landingPage(
     id = "how"
     div(classes = "container") {
       p(classes = "vg-eyebrow") { +ui.t(de = "So funktioniert's", en = "How it works") }
-      h2 { +ui.t(de = "Drei Schritte von «weiss nicht» zu «steht im Verzeichnis».", en = "Three steps from “don't know” to “listed in the directory”.") }
+      h2 { +ui.t(de = "In drei Schritten auf die Karte.", en = "Three steps to get it on the menu.") }
       ol(classes = "vg-steps") {
         role = "list"
         for ((index, step) in listOf(

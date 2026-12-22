@@ -23,6 +23,6 @@ class ApplicationTest {
     val response = client.get("/")
     assertEquals(HttpStatusCode.OK, response.status)
     val body = response.bodyAsText()
-    assertTrue("the plant-based food" in body && "<span class=\"vg-accent\">clearly labelled?</span>" in body, body)
+    assertTrue("get plant-based food" in body && "<span class=\"vg-accent\">on every menu.</span>" in body, body)
   }
 }
