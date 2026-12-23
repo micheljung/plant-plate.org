@@ -9,9 +9,8 @@
    restore. A focus flies to the place beside the floating card, draws the picked pin larger and
    ringed on the layer vg-places-selected, dims every other pin (fill and stroke) and, when no such
    pin is rendered once the map is idle, shows a ring at the given point (source vg-pick-point). A
-   focus that arrives before the pins exist waits in one slot. A clear removes all of it and moves
-   back to the overview with zero padding in the same camera move. A pin adds its coordinates to
-   vg:pick. */
+   focus that arrives before the pins exist waits in one slot. A clear removes all of it and keeps
+   the view as it is, with zero padding. A pin adds its coordinates to vg:pick. */
 (function () {
   "use strict";
 
@@ -93,7 +92,6 @@
   var pinsReady = false;
   var selectedRef = null;
   var pending = null;
-  var overview = null;
 
   root.hidden = false;
   status.textContent = text("loading");
@@ -233,15 +231,6 @@
     return { ref: ref, lon: lon, lat: lat };
   }
 
-  /* The initial view, refit to the current size while nothing is selected (padding is zero then). */
-  function captureOverview() {
-    if (selectedRef !== null) return;
-    var camera = map.cameraForBounds(START);
-    if (camera && camera.center && typeof camera.zoom === "number") {
-      overview = { center: camera.center, zoom: camera.zoom };
-    }
-  }
-
   /* Flies to the picked place and emphasizes its pin; from 1200px up beside the floating card, below it
      centred above suggest.js's pick sheet (.vg-sheet). The room left is the sheet's largest height
      (SHEET_SHARE, as in app.css), so the pin stays clear while the sheet grows and a later focus does not move it. */
@@ -280,7 +269,8 @@
     });
   }
 
-  /* Drops the emphasis and the ring, then returns to the overview with zero padding in one move. */
+  /* Drops the emphasis and the ring. The view stays; only the padding goes to zero, with the centre
+     moved to the canvas middle so that nothing shifts. */
   function clearSelection() {
     if (selectedRef === null) return;
     selectedRef = null;
@@ -288,10 +278,8 @@
     map.setPaintProperty(LAYER, "circle-opacity", 1);
     map.setPaintProperty(LAYER, "circle-stroke-opacity", 1);
     map.getSource(POINT).setData(emptyPoint());
-    if (!overview) return;
-    var camera = { center: overview.center, zoom: overview.zoom, padding: ZERO };
-    if (reduced) map.jumpTo(camera);
-    else map.easeTo(camera);
+    var canvas = map.getCanvas();
+    map.jumpTo({ center: map.unproject([canvas.clientWidth / 2, canvas.clientHeight / 2]), padding: ZERO });
   }
 
   function addPins() {
@@ -420,8 +408,6 @@
       loaded = true;
       status.textContent = "";
       root.classList.remove("vg-map-off");
-      overview = { center: map.getCenter(), zoom: map.getZoom() };
-      map.on("resize", captureOverview);
       countsReady.then(addPins);
     });
   }

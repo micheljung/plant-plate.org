@@ -256,7 +256,7 @@ class StaticAssetsTest {
     /** Bootstrap 5.3.9 `dist/css/bootstrap.min.css`, the SRI hash published on getbootstrap.com. */
     const val SUGGEST_JS_SHA384 = "sha384-IGC3fdLtL8+YDi58TdgT417jDVEat3B4bNFhvaxLRu4pFREmqhLwORwcJyg4iQEt"
 
-    const val MAP_JS_SHA384 = "sha384-YxFbd88B2MPNrvHX9jlQWSrCSFiLtD3VvepU4nPnrZpfHX0rSu2L9fdxdk86Ejl1"
+    const val MAP_JS_SHA384 = "sha384-ZtevFQly3EVElUgKuc54+HveAwmoZCQWzTb1qyzMlZRj8YyvYJmxWOUQQlU0a5bt"
 
     /** `static/map/` file to SHA-384: the generated style, the glyph ranges (protomaps/basemaps-assets) and their licence. */
     val MAP_FILES = mapOf(
