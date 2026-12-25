@@ -12,6 +12,7 @@ import com.plantplate.discovery.DiscoveryException
 import com.plantplate.discovery.OsmPlace
 import com.plantplate.discovery.OsmRef
 import com.plantplate.discovery.ScrapeResult
+import com.plantplate.discovery.ScraperParsing
 import com.plantplate.discovery.Suggestion
 import com.plantplate.mail.FailureKind
 import com.plantplate.outreach.OutreachWorker
@@ -318,10 +319,11 @@ class PrivacyLogTest {
       "LOOKUP_TIMEOUT_SECONDS" to "2",
       "LOOKUP_LOCK_WAIT_SECONDS" to "1",
     )
-    val refs = listOf("N7761", "N7762", "N7763")
+    val refs = listOf("N7761", "N7762", "N7763", "N7764")
     val secrets = mutableListOf(
       "zq5bern@zq5kette.ch", "zq5zuri@zq5kette.ch", "zq5bern", "zq5zuri", "zq5kette.ch", "https://zq5kette.ch",
       "Zq5gasse", "Zq5quai", "Zq5platz", "Zq5Bistro",
+      "zq5cf@zq5agentur.ch", "zq5obf@zq5agentur.ch", "zq5cf", "zq5obf", "zq5agentur", "zq5formular.ch",
     ) + refs
     val bodies = mutableListOf<String>()
     val metrics = StringBuilder()
@@ -337,19 +339,30 @@ class PrivacyLogTest {
         AddressHit("zq5zuri@zq5kette.ch", "$zuriContext ", at = zuriContext.length),
       )
       m.scraper.results["$site/"] = ScrapeResult(null, null, hits = hits, complete = false)
+      // a Cloudflare-protected and an obfuscated agency address (foreign, never chosen) beside a contact form
+      val cf = (listOf(0x2a) + "zq5cf@zq5agentur.ch".toByteArray().map { it.toInt() xor 0x2a }).joinToString("") { "%02x".format(it) }
+      val page = """<p>Zq5Bistro <span data-cfemail="$cf">[email protected]</span> zq5obf (at) zq5agentur [dot] ch</p><form><textarea></textarea></form>"""
+      m.placeSource.byId[OsmRef.parse(refs[3])!!] = OsmPlace("node/7764", "Formular", "https://zq5formular.ch", null, place = "Bern")
+      val pageHits = ScraperParsing.findHits(page, emptySet())
+      assertEquals(listOf("zq5cf@zq5agentur.ch", "zq5obf@zq5agentur.ch"), pageHits.map { it.address })
+      m.scraper.results["https://zq5formular.ch/"] = ScrapeResult(null, null, hits = pageHits, formSeen = ScraperParsing.hasContactForm(page))
       testApplication {
         install(m)
         suspend fun pick(ref: String): String = lookup(osm = ref, name = "Sentinel-Zq5").bodyAsText().also { bodies += it }
         assertNotNull(lookupIdIn(pick(refs[0])), "Bern resolves")
         assertNotNull(lookupIdIn(pick(refs[1])), "Zuri resolves")
         assertEquals(null, lookupIdIn(pick(refs[2])), "Basel matches no branch")
+        assertEquals(null, lookupIdIn(pick(refs[3])), "agency addresses are no match")
         metrics.append(client.get("/metrics-micrometer").bodyAsText())
       }
     }
     assertTrue("lookup_resolve_total" in metrics, "outcome counters exist")
+    // the form page has (unchosen) hits, so it is no form_only
+    assertTrue("lookup_resolve_total{outcome=\"no_address_on_pages\"} 1.0" in metrics, "the form page ends no_address_on_pages")
+    assertTrue("lookup_resolve_total{outcome=\"form_only\"} 1.0" !in metrics, "the form page is no form_only")
     for (secret in secrets) assertTrue(secret !in metrics, "metrics leak a secret")
     // the not-found page lists the website and the pick view its own street, so only addresses and the scraped context are barred from bodies
-    val bodySecrets = listOf("zq5bern@zq5kette.ch", "zq5zuri@zq5kette.ch", "zq5bern", "zq5zuri", "Zq5Bistro")
+    val bodySecrets = listOf("zq5bern@zq5kette.ch", "zq5zuri@zq5kette.ch", "zq5bern", "zq5zuri", "Zq5Bistro", "zq5cf", "zq5obf", "zq5agentur")
     for (body in bodies) for (secret in bodySecrets) assertTrue(secret !in body, "a response leaks $secret")
     assertNoneLogged(secrets)
   }

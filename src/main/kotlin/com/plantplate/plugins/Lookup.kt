@@ -132,7 +132,7 @@ fun Application.configureLookup(
               )
             }
             is LookupOutcome.NotFound -> {
-              resolveCounted(if (outcome.websites.isEmpty()) "not_found" else "not_found_website")
+              resolveCounted(outcome.reason.label)
               call.respondStatus(ui = ui, view = notFoundView(ui, outcome.websites, outcome.incomplete))
             }
             LookupOutcome.Unavailable, LookupOutcome.LockBusy, LookupOutcome.GlobalLimited, LookupOutcome.Paused -> {

@@ -45,7 +45,11 @@ sealed interface LookupOutcome {
    * scrape timed out, failed or read only part of the site. `incomplete` is reported only here; a
    * [Found] built from a partial scrape ignores it.
    */
-  data class NotFound(val websites: List<String>, val incomplete: Boolean) : LookupOutcome
+  data class NotFound(
+    val websites: List<String>,
+    val incomplete: Boolean,
+    val reason: NotFoundReason,
+  ) : LookupOutcome
 
   /** Overpass failed or the time budget ran out before it answered. */
   data object Unavailable : LookupOutcome
@@ -58,6 +62,22 @@ sealed interface LookupOutcome {
 
   /** `LOOKUP_GLOBAL_PER_HOUR=0`: no lock, no Overpass request, no scrape. */
   data object Paused : LookupOutcome
+}
+
+/**
+ * Why a lookup found no address; [label] is the `lookup_resolve_total` outcome (a fixed label, never a
+ * name, ref, host or URL). Of the first place with a website (rank order): the whole scrape or a page
+ * ran out of time ([TIMEOUT]), it threw or a page failed ([FETCH_FAILED]), else a contact form was seen
+ * on pages without any address hit ([FORM_ONLY]), else [NO_ADDRESS_ON_PAGES] (nothing usable chosen, a
+ * dead site included). No place with
+ * a website, or no such place at all: [NO_WEBSITE].
+ */
+enum class NotFoundReason(val label: String) {
+  NO_WEBSITE("no_website"),
+  FETCH_FAILED("fetch_failed"),
+  TIMEOUT("timeout"),
+  NO_ADDRESS_ON_PAGES("no_address_on_pages"),
+  FORM_ONLY("form_only"),
 }
 
 sealed interface DetailsOutcome {
@@ -176,9 +196,10 @@ class NameLookup(
     }
 
     var incomplete = false
+    val reasons = arrayOfNulls<NotFoundReason>(ranked.size)
     if (!decided()) {
       coroutineScope {
-        val results = Channel<Pair<Int, ScrapeResult?>>(Channel.UNLIMITED)
+        val results = Channel<Triple<Int, ScrapeResult?, NotFoundReason>>(Channel.UNLIMITED)
         val next = AtomicInteger()
         repeat(minOf(SCRAPE_PARALLELISM, toScrape.size)) {
           launch {
@@ -187,21 +208,23 @@ class NameLookup(
               val result = try {
                 val scrapeBudget = (remaining() - SCRAPE_MARGIN).coerceAtLeast(KotlinDuration.ZERO)
                 withTimeoutOrNull(remaining()) { scraper.scrape(ranked[i].website!!, scrapeBudget) }
+                  ?.let { Triple(i, it, reasonOf(it)) } ?: Triple(i, null, NotFoundReason.TIMEOUT)
               } catch (e: CancellationException) {
                 throw e
               } catch (e: Exception) {
                 log.info("lookup scrape failed ({})", e.javaClass.simpleName)
-                null
+                Triple(i, null, NotFoundReason.FETCH_FAILED)
               }
-              results.send(i to result)
+              results.send(result)
             }
           }
         }
         var pending = toScrape.size
         while (pending > 0 && !decided()) {
-          val (i, result) = results.receive()
+          val (i, result, reason) = results.receive()
           pending--
           settled[i] = true
+          reasons[i] = reason
           if (result == null || !result.complete) incomplete = true
           if (result != null) {
             addresses[i] = LocationMatcher.choose(result.hits, result.complete, ranked[i], ranked[i].website!!)
@@ -220,8 +243,17 @@ class NameLookup(
     return if (matches.isNotEmpty()) {
       LookupOutcome.Found(matches)
     } else {
-      LookupOutcome.NotFound(ranked.mapNotNull { it.website }.distinct().take(MAX_WEBSITES), incomplete)
+      val reason = ranked.indices.firstOrNull { ranked[it].website != null }?.let { reasons[it] } ?: NotFoundReason.NO_WEBSITE
+      LookupOutcome.NotFound(ranked.mapNotNull { it.website }.distinct().take(MAX_WEBSITES), incomplete, reason)
     }
+  }
+
+  /** The not-found reason a scrape stands for, should no address be chosen from it. */
+  private fun reasonOf(result: ScrapeResult): NotFoundReason = when {
+    result.timedOut -> NotFoundReason.TIMEOUT
+    !result.complete -> NotFoundReason.FETCH_FAILED
+    result.formSeen && result.hits.isEmpty() -> NotFoundReason.FORM_ONLY
+    else -> NotFoundReason.NO_ADDRESS_ON_PAGES
   }
 
   companion object {

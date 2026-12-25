@@ -39,6 +39,10 @@ data class ScrapeResult(
   val htmlLang: String?,
   val hits: List<AddressHit> = listOfNotNull(address).map { AddressHit(it, "") },
   val complete: Boolean = true,
+  /** A page ran out of the budget (the scrape is then incomplete); an incomplete scrape without it had a failed page. */
+  val timedOut: Boolean = false,
+  /** A read page has a contact form ([ScraperParsing.hasContactForm]); only picks a metric label. */
+  val formSeen: Boolean = false,
 ) {
   override fun toString(): String = "ScrapeResult(complete=$complete, hits=${hits.size})"
 }
@@ -57,7 +61,7 @@ object DisabledScraper : Scraper {
 }
 
 /**
- * Reads a website's home page and up to two same-host contact or impressum pages. All requests go
+ * Reads a website's home page and up to two same-host pages ([ScraperParsing.contactLinks]). All requests go
  * through [SafeHttp]. Logs carry only the host and the exception class, never an address or page
  * content; with [logHost] false (the visitor name lookup) only the exception class.
  *
@@ -113,29 +117,34 @@ class HttpWebsiteScraper(
     val home = when (val r = fetch(start, mark, budget)) {
       is Fetch.Page -> r.page
       Fetch.Absent -> return ScrapeResult(null, null, hits = emptyList(), complete = true)
-      else -> return ScrapeResult(null, null, hits = emptyList(), complete = false)
+      Fetch.OutOfTime -> return ScrapeResult(null, null, hits = emptyList(), complete = false, timedOut = true)
+      Fetch.Failed -> return ScrapeResult(null, null, hits = emptyList(), complete = false)
     }
     val host = home.url.host
     val homeBody = home.body.take(PARSE_MAX)
     val hits = ScraperParsing.findHits(homeBody, extraJunkDomains).toMutableList()
     var address = ScraperParsing.findAddress(homeBody, host, extraJunkDomains)
+    var formSeen = ScraperParsing.hasContactForm(homeBody)
     var complete = true
+    var timedOut = false
     for (link in ScraperParsing.contactLinks(homeBody, home.url)) {
       when (val r = fetch(link, mark, budget)) {
         is Fetch.Page -> {
           val body = r.page.body.take(PARSE_MAX)
           hits += ScraperParsing.findHits(body, extraJunkDomains)
           if (address == null) address = ScraperParsing.findAddress(body, host, extraJunkDomains)
+          formSeen = formSeen || ScraperParsing.hasContactForm(body)
         }
         Fetch.Absent -> Unit
         Fetch.Failed -> complete = false
         Fetch.OutOfTime -> {
           complete = false
+          timedOut = true
           break
         }
       }
     }
-    return ScrapeResult(address, ScraperParsing.htmlLang(homeBody), hits, complete)
+    return ScrapeResult(address, ScraperParsing.htmlLang(homeBody), hits, complete, timedOut, formSeen)
   }
 
   private fun logFailure(url: HttpUrl, e: Exception) {
@@ -161,12 +170,39 @@ object ScraperParsing {
   private const val LINK_TEXT_MAX = 300
   private val contactWords = Regex("""contact|kontakt""", options)
   private val impressumWords = Regex("""impressum|imprint""", options)
+  private val fallbackWords = Regex("""privacy|datenschutz|about|[uü]e?ber[-_ ]uns""", options)
+  private val footerRegex = Regex("""<footer\b""", options)
 
   /** Error-reporting and asset hosts that leak into page source. */
   private val noiseDomains = setOf("sentry-next.wixpress.com", "sentry-viewer.wixpress.com", "sentry.wixpress.com", "sentry.io", "wixpress.com")
   private val fileSuffixes = listOf(".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".css", ".js")
 
   fun htmlLang(html: String): String? = langRegex.find(html)?.groupValues?.get(1)?.lowercase()
+
+  private val formRegex = Regex("""<form\b""", options)
+  private val textareaRegex = Regex("""<textarea\b""", options)
+
+  private val hiddenOpenRegex = Regex("""<!--|<(script|style)\b""", options)
+
+  /**
+   * A heuristic for a contact form: a `<form` and a `<textarea` on the page (a search or newsletter form
+   * has no text area), outside comments and `<script>`/`<style>` elements (an unclosed one stays page text).
+   */
+  fun hasContactForm(html: String): Boolean {
+    val visible = buildString(html.length) {
+      var pos = 0
+      while (true) {
+        val open = hiddenOpenRegex.find(html, pos) ?: break
+        val element = open.groups[1]?.value
+        val close = html.indexOf(if (element == null) "-->" else "</$element", open.range.last + 1, ignoreCase = true)
+        if (close < 0) break
+        append(html, pos, open.range.first).append(' ')
+        pos = close
+      }
+      append(html, pos, html.length)
+    }
+    return formRegex.containsMatchIn(visible) && textareaRegex.containsMatchIn(visible)
+  }
 
   /**
    * One `<a …>` tag: its range, its own text ([tag]) and, when `</a>` follows within [LINK_TEXT_MAX]
@@ -245,7 +281,62 @@ object ScraperParsing {
 
   private val namedEntities: Map<String, String> =
     latin1Names.withIndex().associate { (i, name) -> name to (if (i == 0) " " else (0xA0 + i).toChar().toString()) } +
-      mapOf("quot" to "\"", "apos" to "'")
+      mapOf("quot" to "\"", "apos" to "'", "commat" to "@")
+
+  // Cloudflare e-mail protection: the hex value is a key byte, then each address byte XOR the key.
+  private val cfAttrRegex = Regex("""(data-cfemail\s{0,20}=\s{0,20}["'])((?:[0-9a-fA-F]{2}){2,200})(?=["'])""", options)
+  private val cfHrefRegex = Regex("""(href\s{0,20}=\s{0,20}["'])(?:https?://[^"'\s/<>]{1,253})?/cdn-cgi/l/email-protection#((?:[0-9a-fA-F]{2}){2,200})(?=["'])""", options)
+  private val cfDecodedChars = Regex("""[a-zA-Z\d_.+@-]{1,200}""")
+
+  // `name (at) domain [dot] ch`: the bracketed word only between address characters.
+  private val obfuscatedAtRegex = Regex("""(?<=[a-zA-Z\d_.+-])\s{0,3}[(\[]\s{0,3}at\s{0,3}[)\]]\s{0,3}(?=[a-zA-Z])""", options)
+  private val obfuscatedDotRegex = Regex("""(?<=[a-zA-Z\d])\s{0,3}[(\[]\s{0,3}dot\s{0,3}[)\]]\s{0,3}(?=[a-zA-Z\d])""", options)
+
+  private fun decodeCfemail(hex: String): String? {
+    val bytes = hex.chunked(2).map { it.toInt(16) }
+    val decoded = String(ByteArray(bytes.size - 1) { (bytes[it + 1] xor bytes[0]).toByte() }, Charsets.UTF_8)
+    return decoded.takeIf { cfDecodedChars.matches(it) }
+  }
+
+  /** Cloudflare-protected addresses decoded locally: `data-cfemail` values become the address, protection links `mailto:` links. */
+  private fun decodeCloudflare(html: String): String {
+    if (!html.contains("cfemail", ignoreCase = true) && !html.contains("/cdn-cgi/l/email-protection", ignoreCase = true)) return html
+    val attrs = cfAttrRegex.replace(html) { m -> decodeCfemail(m.groupValues[2])?.let { m.groupValues[1] + it } ?: m.value }
+    return cfHrefRegex.replace(attrs) { m -> decodeCfemail(m.groupValues[2])?.let { m.groupValues[1] + "mailto:" + it } ?: m.value }
+  }
+
+  /** Pronouns that precede a bracketed "at" in prose ("Besuchen Sie uns (at) …"), never a local part here. */
+  private val proseWords = setOf("uns", "us", "wir", "me", "mich", "mir", "ich", "you", "sie", "ihr", "dich", "dir", "euch", "him", "her", "them")
+  private const val LOCAL_SCAN_MAX = 64
+
+  /**
+   * `(at)`/`[at]` and `(dot)`/`[dot]` between address characters become `@` and `.` (after entities, so
+   * `&#40;at&#41;` too), in page text only (never inside a tag), and `(at)` only after a plausible local part.
+   */
+  private fun deobfuscate(text: String): String {
+    if (!text.contains("at", ignoreCase = true)) return text
+    return buildString(text.length) {
+      var pos = 0
+      for (tag in tagRegex.findAll(text)) {
+        append(deobfuscateText(text.substring(pos, tag.range.first))).append(tag.value)
+        pos = tag.range.last + 1
+      }
+      append(deobfuscateText(text.substring(pos)))
+    }
+  }
+
+  private fun deobfuscateText(text: String): String {
+    val at = obfuscatedAtRegex.replace(text) { m -> if (plausibleLocal(text, m.range.first)) "@" else m.value }
+    return obfuscatedDotRegex.replace(at, ".")
+  }
+
+  /** The address characters right before [end] (at most [LOCAL_SCAN_MAX] read) are a generic local part, or 3+ chars and no prose word. */
+  private fun plausibleLocal(text: String, end: Int): Boolean {
+    var start = end
+    while (start > 0 && end - start < LOCAL_SCAN_MAX && text[start - 1].let { it.isLetterOrDigit() && it.code < 128 || it in "_.+-" }) start--
+    val local = text.substring(start, end).lowercase()
+    return local in LocationMatcher.GENERIC || (local.length >= 3 && local !in proseWords)
+  }
 
   internal val latin1EntityCount: Int get() = latin1Names.size
 
@@ -301,9 +392,9 @@ object ScraperParsing {
       return found.values.joinToString("") { marker(it) }
     }
 
-    // 1. forged marker characters and C0 controls; script, style and svg elements become one space
-    //    (their addresses stay, as zero-width occurrences); blocks on the raw HTML
-    val raw = forgeableChars.replace(html, " ")
+    // 1. forged marker characters and C0 controls; Cloudflare-protected addresses decoded; script, style
+    //    and svg elements become one space (their addresses stay, as zero-width occurrences); blocks on the raw HTML
+    val raw = decodeCloudflare(forgeableChars.replace(html, " "))
     var s = buildString(raw.length) {
       var pos = 0
       while (true) {
@@ -319,8 +410,8 @@ object ScraperParsing {
     }
     s = blockRegex.replace(s, " $BLOCK ")
     s = brRegex.replace(s, "\n")
-    // 2. entities, part 1
-    s = decodeEntities(s)
+    // 2. entities, part 1; then the `(at)`/`[dot]` obfuscations
+    s = deobfuscate(decodeEntities(s))
     // 3. mailto anchors whose link text is at most 300 chars: the link text between two markers
     val decoded = s
     s = buildString(decoded.length) {
@@ -434,9 +525,13 @@ object ScraperParsing {
 
   private fun pick(addresses: List<String>): String? = addresses.firstOrNull { it.startsWith("info@") } ?: addresses.firstOrNull()
 
-  /** Same-host http(s) links whose text or href says contact, then impressum; at most one of each. */
+  /**
+   * At most two same-host http(s) links: the first whose text or href says contact, the first that says
+   * impressum; a missing one is filled by a privacy or about link, then by a link after the last `<footer`.
+   */
   fun contactLinks(html: String, base: HttpUrl): List<HttpUrl> {
-    val links = ArrayList<Pair<HttpUrl, String>>()
+    class Link(val url: HttpUrl, val text: String, val start: Int)
+    val links = ArrayList<Link>()
     var pos = 0
     while (true) {
       val a = nextAnchor(html, pos) ?: break
@@ -446,10 +541,16 @@ object ScraperParsing {
       pos = a.end
       val url = base.resolve(href) ?: continue
       if (url.host != base.host || (url.scheme != "http" && url.scheme != "https")) continue
-      links += url.newBuilder().fragment(null).build() to (href + " " + html.substring(a.tagEnd, a.textEnd))
+      // Cloudflare's interstitials (e-mail protection, challenges) are no page to read.
+      if (url.encodedPath.startsWith("/cdn-cgi/")) continue
+      links += Link(url.newBuilder().fragment(null).build(), href + " " + html.substring(a.tagEnd, a.textEnd), a.start)
     }
-    val contact = links.firstOrNull { contactWords.containsMatchIn(it.second) }?.first
-    val impressum = links.firstOrNull { impressumWords.containsMatchIn(it.second) }?.first
-    return listOfNotNull(contact, impressum).distinct().filter { it != base }
+    val contact = links.firstOrNull { contactWords.containsMatchIn(it.text) }?.url
+    val impressum = links.firstOrNull { impressumWords.containsMatchIn(it.text) }?.url
+    val named = listOfNotNull(contact, impressum).distinct().filter { it != base }
+    if (named.size >= 2) return named
+    val footer = footerRegex.findAll(html).lastOrNull()?.range?.first ?: html.length
+    val fallback = links.filter { fallbackWords.containsMatchIn(it.text) } + links.filter { it.start > footer }
+    return (named + fallback.map { it.url }).distinct().filter { it != base }.take(2)
   }
 }
