@@ -445,12 +445,16 @@ Overpass connection) and otherwise answers 503 "try later". Rate limits need
 `OVERPASS_URL` at another public Overpass endpoint over https.
 
 **Chains and several addresses.** The lookup reads the home, contact and impressum pages of the
-website and picks the address by the place's street, city and postcode near it in the page text (an
+website (a missing contact or impressum link is replaced by a privacy or about link, else a footer
+link; still at most three fetches; Cloudflare-protected addresses (`data-cfemail`,
+`/cdn-cgi/l/email-protection#…`) are decoded locally, `name (at) domain [dot] ch` forms and JSON-LD
+`email` fields count as addresses) and picks the address by the place's street, city and postcode near it in the page text (an
 OSM e-mail tag on the website's domain still wins; with one address on a completely read site it is
 that address; otherwise the generic `info`, `kontakt`, `contact`, `hello`, `hallo`, `mail`, `office`,
 `post`; otherwise not found, never a guess). A site that stays ambiguous ends as
-`lookup_resolve_total{outcome="not_found_website"}`; a partial read (a page timed out or answered
-403/5xx) that does not resolve ends not found with the "did not respond in time" line. Page text and contexts are never
+`lookup_resolve_total{outcome="no_address_on_pages"}` (or `form_only`, see "Not-found reasons"); a
+partial read (a page timed out or answered 403/5xx) that does not resolve ends not found
+(`timeout` resp. `fetch_failed`) with the "did not respond in time" line. Page text and contexts are never
 logged. The admin discovery chooses the same way for each candidate (its OSM place's street, city and
 postcode; an OSM tag only on the website's own domain or without a website; up to three pages, 45 s per
 site), so a chain's candidates get their own location's address and an ambiguous site gives none; only
@@ -458,7 +462,8 @@ there a foreign address may stand as a hint (see "Foreign hint" under the admin 
 with the host of the OSM `website` tag, so a site that redirects to another domain counts as foreign
 (see "Redirect to another domain").
 
-*Monitoring and rollback (proposal).* Baseline: the share of `not_found_website` among all
+*Monitoring and rollback (proposal).* Baseline: the share of `not_found_website` (since the
+not-found reasons: `fetch_failed` + `timeout` + `no_address_on_pages` + `form_only`) among all
 `lookup_resolve_total` outcomes over the 14 days before the deploy. Compare the rolling 7-day share
 after it. If it rises by more than 5 percentage points over baseline (with at least 50 resolves in the
 window), revert the address choice (`NameLookup.settle` uses `result.address` again and sets
@@ -537,8 +542,26 @@ it (public https only).
 
 **Not-found picks.** Photon cannot tell which places lack a website or e-mail tag, so some picks end
 not-found and still cost a lookup token and an Overpass unit. If `lookup_resolve_total` shows more
-than about 60 % `not_found`, or `global_limited` appears daily, raise `LOOKUP_RATE_LIMIT_PER_HOUR`
-and/or `LOOKUP_GLOBAL_PER_HOUR` within Overpass fair use.
+than about 60 % not-found (the five reasons below together), or `global_limited` appears daily, raise
+`LOOKUP_RATE_LIMIT_PER_HOUR` and/or `LOOKUP_GLOBAL_PER_HOUR` within Overpass fair use.
+
+**Not-found reasons.** Every pick that ends not found counts one fixed reason as its
+`lookup_resolve_total` outcome (labels only, never a name, ref, host or URL; the visitor's page is the
+same for all of them):
+
+| Outcome | Meaning |
+|---|---|
+| `no_website` | the place has neither a usable e-mail tag nor a website (or the ref is no such place) |
+| `fetch_failed` | the scrape threw or a page failed (error status, redirect error, unreachable) |
+| `timeout` | the scrape or one of its pages ran out of the lookup time |
+| `no_address_on_pages` | the pages were read and no usable address was chosen (none, only foreign, ambiguous, or a dead site), and it is not `form_only` |
+| `form_only` | the pages were read, they show no address at all, and a read page has a contact form (a `<form>` with a `<textarea>` outside comments, scripts and styles; a heuristic) |
+
+The reason is that of the first place with a website (one per pick). How to read it before deciding
+on contact-form submission (phase B): after about four weeks of real lookups compare `form_only` with
+the sum of the five reasons. At 25 % or more a form-submission spec is worth writing; below that the
+address search is the better lever. A high `fetch_failed` or `timeout` share points at the scraper
+budget (`LOOKUP_TIMEOUT_SECONDS`), not at missing addresses.
 
 ### Pausing suggestions
 
@@ -616,8 +639,8 @@ At `/metrics-micrometer` (Prometheus format):
   when either budget is 0, `global_limited`, `timeout`, `error`). Alert on the share of `timeout` plus
   `error` (Photon health): without Photon the site has no search.
 - `lookup_resolve_total{outcome}`: picked suggestions resolved through `POST /lookup` (`found`,
-  `not_found`, `not_found_website`, `invalid`, `unavailable`, `lock_busy`,
-  `global_limited`, `paused`). Alert on the share of `unavailable` plus `global_limited`.
+  the not-found reasons `no_website`, `fetch_failed`, `timeout`, `no_address_on_pages`, `form_only`
+  (see "Not-found reasons"), `invalid`, `unavailable`, `lock_busy`, `global_limited`, `paused`). Alert on the share of `unavailable` plus `global_limited`.
   `lock_busy` means an admin search was running; it says nothing about Overpass health.
 - `lookup_pending`: picks waiting for a request; bounded by `2 x LOOKUP_GLOBAL_PER_HOUR`.
 - The standard Ktor/JVM Micrometer metrics.

@@ -79,10 +79,10 @@ class NameLookupTest {
     // An agency address, or the address of the domain a site redirected to, is no match.
     pick(place(website = "https://agency-client.ch"))
     scraper.results["https://agency-client.ch/"] = ScrapeResult("info@webagency.ch", "de")
-    assertEquals(LookupOutcome.NotFound(listOf("https://agency-client.ch/"), false), lookup().run())
+    assertEquals(LookupOutcome.NotFound(listOf("https://agency-client.ch/"), false, NotFoundReason.NO_ADDRESS_ON_PAGES), lookup().run())
     pick(place(website = "https://old.ch"))
     scraper.results["https://old.ch/"] = ScrapeResult("info@new.ch", "de")
-    assertEquals(LookupOutcome.NotFound(listOf("https://old.ch/"), false), lookup().run())
+    assertEquals(LookupOutcome.NotFound(listOf("https://old.ch/"), false, NotFoundReason.NO_ADDRESS_ON_PAGES), lookup().run())
     // Without a website the tag stands unchecked.
     pick(place(email = "hiltl.mail@gmail.com"))
     val mail = found(lookup().run())
@@ -121,8 +121,25 @@ class NameLookupTest {
     val outcome = assertIs<LookupOutcome.NotFound>(lookup().run())
     assertEquals(listOf("https://hiltl.ch/"), outcome.websites)
     assertFalse(outcome.incomplete)
+    assertEquals(NotFoundReason.NO_ADDRESS_ON_PAGES, outcome.reason)
     places.byId.clear()
-    assertEquals(LookupOutcome.NotFound(emptyList(), false), lookup().run())
+    assertEquals(LookupOutcome.NotFound(emptyList(), false, NotFoundReason.NO_WEBSITE), lookup().run())
+    // a form seen on a complete scrape without an address
+    pick(place(website = "https://hiltl.ch"))
+    scraper.results["https://hiltl.ch/"] = ScrapeResult(null, null, formSeen = true)
+    assertEquals(LookupOutcome.NotFound(listOf("https://hiltl.ch/"), false, NotFoundReason.FORM_ONLY), lookup().run())
+  }
+
+  @Test
+  fun aFormSeenNextToUnchosenHitsIsNotFormOnly() {
+    pick(place(website = "https://hiltl.ch"))
+    scraper.results["https://hiltl.ch/"] = ScrapeResult(
+      null,
+      null,
+      hits = listOf(AddressHit("filiale.a@hiltl.ch", "Marktgasse 3, 3011 Bern"), AddressHit("filiale.b@hiltl.ch", "Freie Strasse 1, 4051 Basel")),
+      formSeen = true,
+    )
+    assertEquals(LookupOutcome.NotFound(listOf("https://hiltl.ch/"), false, NotFoundReason.NO_ADDRESS_ON_PAGES), lookup().run())
   }
 
   @Test
@@ -133,6 +150,7 @@ class NameLookupTest {
     val outcome = assertIs<LookupOutcome.NotFound>(lookup().run(timeout = Duration.ofMillis(500)))
     assertTrue((System.nanoTime() - started) / 1_000_000 < 5_000)
     assertTrue(outcome.incomplete)
+    assertEquals(NotFoundReason.TIMEOUT, outcome.reason)
     assertEquals(listOf("https://hiltl.ch/"), outcome.websites)
   }
 
@@ -142,6 +160,7 @@ class NameLookupTest {
     scraper.behaviour = { error("boom") }
     val outcome = assertIs<LookupOutcome.NotFound>(lookup().run())
     assertTrue(outcome.incomplete)
+    assertEquals(NotFoundReason.FETCH_FAILED, outcome.reason)
   }
 
   @Test
@@ -208,7 +227,7 @@ class NameLookupTest {
     assertEquals("filiale.b@x.ch", found(lookup().run()).address)
     // No branch matches and no generic address: not found with the website listed, complete scrape.
     pick(OsmPlace("node/1", "Kette", "https://x.ch", null, street = "Freie Strasse 1", place = "Basel", postcode = "4051"))
-    assertEquals(LookupOutcome.NotFound(listOf("https://x.ch/"), false), lookup().run())
+    assertEquals(LookupOutcome.NotFound(listOf("https://x.ch/"), false, NotFoundReason.NO_ADDRESS_ON_PAGES), lookup().run())
   }
 
   @Test
@@ -216,14 +235,14 @@ class NameLookupTest {
     pick(place(website = "https://x.ch"))
     scraper.results["https://x.ch/"] =
       ScrapeResult(null, null, hits = listOf(AddressHit("filiale.a@x.ch", "Marktgasse 3, 3011 Bern ", at = 23)), complete = false)
-    assertEquals(LookupOutcome.NotFound(listOf("https://x.ch/"), true), lookup().run())
+    assertEquals(LookupOutcome.NotFound(listOf("https://x.ch/"), true, NotFoundReason.FETCH_FAILED), lookup().run())
     // A complete scrape with two non-matching branches and no generic address: not found, no line.
     scraper.results["https://x.ch/"] = ScrapeResult(
       null,
       null,
       hits = listOf(AddressHit("filiale.a@x.ch", "Marktgasse 3, 3011 Bern"), AddressHit("filiale.b@x.ch", "Freie Strasse 1, 4051 Basel")),
     )
-    assertEquals(LookupOutcome.NotFound(listOf("https://x.ch/"), false), lookup().run())
+    assertEquals(LookupOutcome.NotFound(listOf("https://x.ch/"), false, NotFoundReason.NO_ADDRESS_ON_PAGES), lookup().run())
   }
 
   @Test

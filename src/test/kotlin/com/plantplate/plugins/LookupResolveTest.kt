@@ -146,7 +146,7 @@ class LookupResolveTest {
     assertTrue("<a href=\"https://foo.ch/\" rel=\"noopener noreferrer\">foo.ch</a>" in body, body)
     assertFalse("zq7kontakt" in body)
     assertNull(lookupIdIn(body))
-    assertTrue("lookup_resolve_total{outcome=\"not_found_website\"}" in metrics())
+    assertTrue("lookup_resolve_total{outcome=\"no_address_on_pages\"}" in metrics())
     assertEquals(0, t.rowCount())
   }
 
@@ -163,7 +163,7 @@ class LookupResolveTest {
       assertFalse("contact form" in body)
       assertNull(lookupIdIn(body))
     }
-    assertTrue("lookup_resolve_total{outcome=\"not_found\"} 2.0" in metrics(), metrics())
+    assertTrue("lookup_resolve_total{outcome=\"no_website\"} 2.0" in metrics(), metrics())
     assertEquals(0, t.scraper.calls.size)
   }
 
@@ -245,7 +245,7 @@ class LookupResolveTest {
       assertFalse("filiale" in body, body)
       assertNull(lookupIdIn(body))
     }
-    assertTrue("lookup_resolve_total{outcome=\"not_found_website\"}" in metrics())
+    assertTrue("lookup_resolve_total{outcome=\"fetch_failed\"}" in metrics())
     assertEquals(0, t.rowCount())
   }
 

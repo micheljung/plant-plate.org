@@ -150,6 +150,7 @@ class HttpWebsiteScraperTest {
     val tookMs = (System.nanoTime() - begin) / 1_000_000
     assertEquals(listOf("info@x.ch"), result.hits.map { it.address })
     assertEquals(false, result.complete)
+    assertTrue(result.timedOut)
     assertEquals("info@x.ch", result.address)
     assertTrue(tookMs < 4_000, "took $tookMs ms")
   }
@@ -165,7 +166,7 @@ class HttpWebsiteScraperTest {
   @Test
   fun aZeroBudgetFetchesNothingAndIsIncomplete() = runBlocking {
     val result = lookup.scrape(url("/").toString(), kotlin.time.Duration.ZERO)
-    assertEquals(ScrapeResult(null, null, hits = emptyList(), complete = false), result)
+    assertEquals(ScrapeResult(null, null, hits = emptyList(), complete = false, timedOut = true), result)
     val negative = lookup.scrape(url("/").toString(), (-5).milliseconds)
     assertEquals(false, negative.complete)
   }
@@ -199,6 +200,55 @@ class HttpWebsiteScraperTest {
     assertEquals(listOf("kueche@x.ch"), failed.hits.map { it.address })
     assertEquals(false, failed.complete)
     assertEquals(8, server.requestCount)
+  }
+
+  @Test
+  fun withoutAContactOrImpressumLinkAPrivacyAboutOrFooterLinkIsReadWithinThreeFetches() = runBlocking {
+    // neither contact nor impressum: privacy and about fill both slots, the footer link is not read
+    server.enqueue(html("""<a href="/datenschutz">Datenschutz</a><a href="/ueber-uns">Über uns</a><footer><a href="/team">Team</a></footer>"""))
+    server.enqueue(html("<p>nothing</p>"))
+    server.enqueue(html("<p>Marktgasse 3, Bern filiale.a@x.ch</p>"))
+    val both = lookup.scrape(url("/").toString())
+    assertEquals(listOf("filiale.a@x.ch"), both.hits.map { it.address })
+    assertTrue(both.complete)
+    assertEquals(listOf("/", "/datenschutz", "/ueber-uns"), List(3) { server.takeRequest().url.encodedPath })
+    assertEquals(3, server.requestCount)
+
+    // a contact link but no impressum: the one free slot goes to the privacy link
+    server.enqueue(html("""<a href="/kontakt">Kontakt</a><a href="/privacy">Privacy</a><a href="/about">About</a>"""))
+    server.enqueue(html("<p>nothing</p>"))
+    server.enqueue(html("<p>info@x.ch</p>"))
+    assertEquals(listOf("info@x.ch"), lookup.scrape(url("/").toString()).hits.map { it.address })
+    assertEquals(listOf("/", "/kontakt", "/privacy"), List(3) { server.takeRequest().url.encodedPath })
+
+    // nothing named: a link in the footer
+    server.enqueue(html("""<a href="/menu">Menu</a><footer><a href="/">Home</a><a href="/legal">Rechtliches</a></footer>"""))
+    server.enqueue(html("<p>info@x.ch</p>"))
+    assertEquals(listOf("info@x.ch"), lookup.scrape(url("/").toString()).hits.map { it.address })
+    assertEquals(listOf("/", "/legal"), List(2) { server.takeRequest().url.encodedPath })
+    assertEquals(8, server.requestCount)
+  }
+
+  @Test
+  fun aCloudflareEmailProtectionFooterLinkIsNotFetched() = runBlocking {
+    server.enqueue(html("""<p>info@x.ch</p><footer><a href="/cdn-cgi/l/email-protection">E-Mail</a></footer>"""))
+    val result = lookup.scrape(url("/").toString())
+    assertEquals(listOf("info@x.ch"), result.hits.map { it.address })
+    assertTrue(result.complete)
+    assertEquals("/", server.takeRequest().url.encodedPath)
+    assertEquals(1, server.requestCount)
+  }
+
+  @Test
+  fun aContactFormOnAnyReadPageIsSeen() = runBlocking {
+    server.enqueue(html("""<a href="/kontakt">Kontakt</a><form action="/search"><input name="q"></form>"""))
+    server.enqueue(html("""<form method="post"><input name="name"><textarea name="message"></textarea></form>"""))
+    val seen = lookup.scrape(url("/").toString())
+    assertTrue(seen.formSeen)
+    assertTrue(seen.hits.isEmpty())
+    // a search form without a text area is no contact form
+    server.enqueue(html("""<form action="/search"><input name="q"></form>"""))
+    assertEquals(false, lookup.scrape(url("/").toString()).formSeen)
   }
 
   @Test

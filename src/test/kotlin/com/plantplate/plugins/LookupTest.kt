@@ -251,7 +251,7 @@ class LookupTest {
     assertFalse("did not respond in time" in body)
     assertNull(lookupIdIn(body))
     assertTrue("lookup_pending 0.0" in metrics())
-    assertTrue("lookup_resolve_total{outcome=\"not_found_website\"}" in metrics())
+    assertTrue("lookup_resolve_total{outcome=\"no_address_on_pages\"}" in metrics())
     assertEquals(0, t.rowCount())
   }
 
@@ -265,6 +265,32 @@ class LookupTest {
     assertTrue("did not respond in time" in body)
     assertTrue("href=\"https://foo.ch/\"" in body)
     assertFalse("zq7tag" in body)
+    assertTrue("lookup_resolve_total{outcome=\"timeout\"} 1.0" in metrics(), metrics())
+  }
+
+  @Test
+  fun eachNotFoundReasonIsItsOwnOutcomeLabel() = testApplication {
+    val t = module()
+    install(t)
+    t.placeSource.byId[OsmRef.parse("W2")!!] = OsmPlace("way/2", "Hiltl", null, null)
+    assertTrue("Nothing found" in lookup(osm = "W2").bodyAsText(), "no_website")
+    for ((result, label) in listOf(
+      ScrapeResult(null, null, hits = emptyList(), complete = false) to "fetch_failed",
+      ScrapeResult(null, null, hits = emptyList(), complete = false, timedOut = true) to "timeout",
+      ScrapeResult(null, null) to "no_address_on_pages",
+      ScrapeResult(null, null, formSeen = true) to "form_only",
+    )) {
+      t.scraper.results["https://foo.ch/"] = result
+      val body = lookup(osm = "N1").bodyAsText()
+      assertTrue("Nothing found" in body, label)
+      assertTrue("<a href=\"https://foo.ch/\" rel=\"noopener noreferrer\">foo.ch</a>" in body, label)
+    }
+    val metrics = metrics()
+    for (label in listOf("no_website", "fetch_failed", "timeout", "no_address_on_pages", "form_only")) {
+      assertTrue("lookup_resolve_total{outcome=\"$label\"} 1.0" in metrics, "$label: $metrics")
+    }
+    assertFalse("lookup_resolve_total{outcome=\"not_found" in metrics, metrics)
+    assertEquals(0, t.rowCount())
   }
 
   @Test

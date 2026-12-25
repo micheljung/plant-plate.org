@@ -289,7 +289,7 @@ class ScraperParsingTest {
   @Test
   fun adversarialMegabytePagesParseInLinearTime() {
     val first = "<p>Marktgasse 3, 3011 Bern filiale.a@x.ch</p><a href=\"/kontakt\">Kontakt</a>"
-    for (unit in listOf("<a href=\"mailto:x\" ", "<a href=\"", "<a ", "<script ", "<svg>", "<a href=\"mailto:x\">", "<p ", "<br ", "&#")) {
+    for (unit in listOf("<a href=\"mailto:x\" ", "<a href=\"", "<a ", "<script ", "<svg>", "<a href=\"mailto:x\">", "<p ", "<br ", "&#", "<a href=\"https://" + "a".repeat(250) + "\">")) {
       val html = first + unit.repeat(1_048_576 / unit.length + 1)
       val start = System.nanoTime()
       val found = hits(html)
@@ -299,6 +299,106 @@ class ScraperParsingTest {
       assertEquals("filiale.a@x.ch", found.first().address, unit)
       assertEquals("filiale.a@x.ch", address, unit)
       assertEquals(listOf("https://x.ch/kontakt".toHttpUrl()), links, unit)
+      assertTrue(tookMs < 3_000, "$unit took $tookMs ms")
+    }
+  }
+
+  /** Cloudflare's e-mail protection encoding: a key byte, then every UTF-8 byte XOR the key, as hex. */
+  private fun cfEncode(address: String, key: Int = 0x5a): String =
+    (listOf(key) + address.toByteArray().map { (it.toInt() and 0xff) xor key }).joinToString("") { "%02x".format(it) }
+
+  @Test
+  fun cloudflareDataCfemailIsDecodedIntoAHit() {
+    val hex = cfEncode("filiale.a@x.ch")
+    for (element in listOf(
+      """<a href="/cdn-cgi/l/email-protection" class="__cf_email__" data-cfemail="$hex">[email&#160;protected]</a>""",
+      """<span class="__cf_email__" data-cfemail='${hex.uppercase()}'>[email&#160;protected]</span>""",
+    )) {
+      val hit = hits("<p>Marktgasse 3, 3011 Bern $element Zürich</p>").single()
+      assertEquals("filiale.a@x.ch", hit.address, element)
+      assertEquals("Marktgasse 3, 3011 Bern", hit.left(), element)
+      assertTrue(hit.right().endsWith("Zürich"), element)
+    }
+    // a value that does not decode to an address is no hit, and junk stays junk
+    assertTrue(hits("""<p><span data-cfemail="5a3b">x</span> <span data-cfemail="zz">y</span></p>""").isEmpty())
+    assertTrue(hits("""<p><span data-cfemail="${cfEncode("logo@2x.png")}">x</span> <span data-cfemail="${cfEncode("x@sentry.io")}">y</span></p>""").isEmpty())
+  }
+
+  @Test
+  fun cloudflareEmailProtectionLinksAreMailtoAnchors() {
+    val hex = cfEncode("filiale.a@x.ch", key = 0x13)
+    for (href in listOf("/cdn-cgi/l/email-protection#$hex", "https://www.x.ch/cdn-cgi/l/email-protection#$hex")) {
+      val hit = hits("""<p>Marktgasse 3, 3011 Bern <a href="$href">E-Mail</a> Zürich</p>""").single()
+      assertEquals("filiale.a@x.ch", hit.address, href)
+      assertEquals("Marktgasse 3, 3011 Bern", hit.left(), href)
+      assertEquals("Zürich", hit.right(), href)
+    }
+  }
+
+  @Test
+  fun commonObfuscationsAndEntityFormsAreAddresses() {
+    for (written in listOf(
+      "filiale.a (at) x.ch",
+      "filiale.a(at)x.ch",
+      "filiale.a [at] x [dot] ch",
+      "filiale.a[AT]x(dot)ch",
+      "filiale.a&#64;x.ch",
+      "filiale.a&#x40;x&#46;ch",
+      "filiale.a&commat;x.ch",
+      "filiale.a &#40;at&#41; x &#91;dot&#93; ch",
+    )) {
+      val hit = hits("<p>Marktgasse 3, 3011 Bern $written Zürich</p>").single()
+      assertEquals("filiale.a@x.ch", hit.address, written)
+      assertEquals("Marktgasse 3, 3011 Bern", hit.left(), written)
+      assertEquals("Zürich", hit.right(), written)
+    }
+    // prose with a bracketed "at" is no address
+    assertTrue(hits("<p>Treffpunkt (at) Bahnhof, 3011 Bern [at] noon</p>").isEmpty())
+  }
+
+  @Test
+  fun anObfuscatedAtNeedsAPlausibleLocalPartAndPageText() {
+    val krone = OsmPlace("node/1", "Krone", "https://krone.ch", null, street = "Marktgasse 3", place = "Bern")
+    val prose = hits("<p>Besuchen Sie uns (at) krone.ch, Marktgasse 3, Bern</p>")
+    assertTrue(prose.isEmpty())
+    assertNull(LocationMatcher.choose(prose, true, krone, "https://krone.ch"))
+    // never inside a tag or attribute
+    assertTrue(hits("""<p><a href="/menu/foo(at)bar.html">Menu</a></p>""").isEmpty())
+    // generic and plausible local parts still work
+    for (written in listOf("info (at) krone.ch", "kontakt [at] krone [dot] ch")) {
+      val chosen = LocationMatcher.choose(hits("<p>$written</p>"), true, krone, "https://krone.ch")
+      assertEquals(written.substringBefore(' ') + "@krone.ch", chosen, written)
+    }
+  }
+
+  @Test
+  fun aContactFormInsideScriptStyleOrACommentIsNotSeen() {
+    val form = """<form method="post"><textarea name="m"></textarea></form>"""
+    assertTrue(ScraperParsing.hasContactForm("<p>$form</p>"))
+    assertFalse(ScraperParsing.hasContactForm("<!-- $form -->"))
+    assertFalse(ScraperParsing.hasContactForm("<script>var t = '$form';</script>"))
+    assertFalse(ScraperParsing.hasContactForm("<style>/* $form */</style>"))
+    assertFalse(ScraperParsing.hasContactForm("<form action=\"/s\"></form><!-- <textarea></textarea> -->"))
+  }
+
+  @Test
+  fun aJsonLdEmailIsAHit() {
+    val jsonLd = """<script type="application/ld+json">{"@type":"Restaurant","name":"Rössli","email":"mailto:filiale.a@x.ch"}</script>"""
+    val hit = hits("<p>Marktgasse 3, 3011 Bern</p>$jsonLd").single()
+    assertEquals("filiale.a@x.ch", hit.address)
+    val plain = hits("""<script type="application/ld+json">{"email": "info@x.ch"}</script>""").single()
+    assertEquals("info@x.ch", plain.address)
+  }
+
+  @Test
+  fun adversarialMegabytePagesOfTheNewFormsParseInLinearTime() {
+    val first = "<p>Marktgasse 3, 3011 Bern filiale.a@x.ch</p>"
+    for (unit in listOf("data-cfemail=\"", "data-cfemail=\"5a", "<a href=\"/cdn-cgi/l/email-protection#", "href=\"https://", "a (at", "a [at] ", "x [dot", "( at ) ")) {
+      val html = first + unit.repeat(1_048_576 / unit.length + 1)
+      val start = System.nanoTime()
+      val found = hits(html)
+      val tookMs = (System.nanoTime() - start) / 1_000_000
+      assertEquals("filiale.a@x.ch", found.first().address, unit)
       assertTrue(tookMs < 3_000, "$unit took $tookMs ms")
     }
   }
