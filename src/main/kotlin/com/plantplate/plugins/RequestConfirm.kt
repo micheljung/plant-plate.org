@@ -138,6 +138,7 @@ private fun confirmedView(ui: UiLang, count: Long) = StatusView(
     de = "Wir leiten deine Anfrage an den Betrieb weiter.",
     en = "We pass your request on to the business.",
   ),
+  backLabel = another(ui),
 )
 
 /** The same visitor confirmed this place before: the request stays as it was. */
@@ -148,6 +149,7 @@ private fun alreadyRecordedView(ui: UiLang) = StatusView(
     de = "Deine Anfrage für diesen Betrieb ist bereits erfasst. Danke!",
     en = "Your request for this business is already recorded. Thank you!",
   ),
+  backLabel = another(ui),
 )
 
 /** Unknown, malformed, expired or purged token: one neutral page. */

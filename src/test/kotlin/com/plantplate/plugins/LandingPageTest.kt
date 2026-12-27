@@ -239,7 +239,7 @@ class LandingPageTest {
   }
 
   @Test
-  fun previewsShowRawTokensInBothLanguages() = testApplication {
+  fun previewsShowSampleValuesInBothLanguages() = testApplication {
     install(t)
     val body = client.get("/").bodyAsText()
     // The UI language's mail first, the other one folded into <details>; labels in the UI language.
@@ -248,14 +248,14 @@ class LandingPageTest {
     assertTrue("An idea for your menu" in body.substringBefore("<details"))
     assertTrue("Eine Idee für Ihre Speisekarte" in details && "Show the e-mail in German" in details)
     assertTrue("lang=\"de\"" in details && "lang=\"en\"" in body)
-    for (token in listOf("{{Website-URL}}", "{{Verzeichnis-URL}}", "{{Upload-URL}}", "{{Absendername}}", "{{Initiativenname}}")) {
-      assertTrue(token in body, token)
-    }
+    assertTrue("{{" !in body, "raw token in the preview")
+    assertTrue("plant-plate.org/catalogue" in body && "plant-plate.org/upload/" in body)
+    assertTrue("a guest asked" in body.substringBefore("<details") && "ein Gast" in details)
     for (value in listOfNotNull(t.config.websiteUrl, t.config.senderName)) {
       assertTrue(value !in body, value)
     }
-    // With WEBSITE_URL unset the mail links the tips page; the preview still shows the token.
-    assertTrue("/tips/" !in body, "tips URL in place of {{Website-URL}}")
+    // The sample for {{Website-URL}} is not the tips page path the shell tests ban.
+    assertTrue("/tips/" !in body, "tips URL in the preview")
   }
 
   @Test

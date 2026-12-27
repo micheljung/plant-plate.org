@@ -73,25 +73,56 @@ object TemplateRenderer {
 }
 
 /**
- * The landing-page preview: shows the template with its raw `{{…}}` tokens (never config values)
- * in a box whose labels ("Preview", "Subject") are in the UI language [ui]; the mail text itself is
- * marked with the template's own `lang`. Links are rendered as plain text, not as dead anchors.
+ * The landing-page preview: shows the template as a restaurant reads it, with fixed sample values
+ * for every placeholder (never config values; the request count is an example) in a box whose labels
+ * ("Preview", "Subject") are in the UI language [ui]; the mail text itself is marked with the
+ * template's own `lang`. Links are rendered as plain text, not as dead anchors.
  */
 fun FlowContent.preview(template: OutreachTemplate, ui: Lang) {
+  val samples = previewSamples(template.language)
+  fun sub(s: String) = samples.entries.fold(s) { acc, (name, value) -> acc.replace("{{$name}}", value) }
   section(classes = "mail-preview card card-body") {
     h2 { +ui.t(de = "Vorschau", en = "Preview") }
     p {
       strong { +ui.t(de = "Betreff: ", en = "Subject: ") }
       span {
         attributes["lang"] = template.language
-        +template.subject
+        +sub(template.subject)
       }
     }
     div {
       attributes["lang"] = template.language
-      template.paragraphs.forEach { paragraph -> p { paragraph.parts.forEach { inline(it, linkTargets = false) } } }
+      template.paragraphs.forEach { paragraph ->
+        p {
+          paragraph.parts.forEach { part ->
+            inline(
+              when (part) {
+                is Inline.Text -> part.copy(text = sub(part.text))
+                is Inline.Bold -> part.copy(text = sub(part.text))
+                is Inline.Link -> part.copy(href = sub(part.href), text = sub(part.text))
+                Inline.LineBreak -> part
+              },
+              linkTargets = false,
+            )
+          }
+        }
+      }
     }
   }
+}
+
+private fun previewSamples(language: String): Map<String, String> {
+  val de = language == "de"
+  return mapOf(
+    Placeholder.REASON to RestaurantPhrases.reason(language, guestRequested = true, count = 3),
+    Placeholder.REPLY_NOTE to RestaurantPhrases.replyNote(language, toGuest = false),
+    Placeholder.DAILY_LIMIT to RestaurantPhrases.dailyLimit(language, 10),
+    Placeholder.WEBSITE_URL to "https://plant-plate.org/tips",
+    Placeholder.DIRECTORY_URL to "https://plant-plate.org/catalogue",
+    Placeholder.UPLOAD_URL to "https://plant-plate.org/upload/…",
+    Placeholder.SENDER_NAME to if (de) "Jana Beispiel" else "Jane Example",
+    Placeholder.INITIATIVE_NAME to "plant-plate.org",
+  )
 }
 
 private fun FlowOrPhrasingContent.inline(part: Inline, linkTargets: Boolean) {

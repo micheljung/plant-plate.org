@@ -137,7 +137,7 @@ fun Application.configureLookup(
             }
             LookupOutcome.Unavailable, LookupOutcome.LockBusy, LookupOutcome.GlobalLimited, LookupOutcome.Paused -> {
               resolveCounted(failureLabel(outcome))
-              call.respondStatus(HttpStatusCode.ServiceUnavailable, ui, resolveFailedView(ui))
+              call.respondStatus(HttpStatusCode.ServiceUnavailable, ui, resolveFailedView(ui, "/lookup", ref))
             }
           }
         }
@@ -175,7 +175,7 @@ fun Application.configureLookup(
             }
             is DetailsOutcome.Failed -> {
               detailsCounted(failureLabel(outcome.outcome))
-              call.respondStatus(HttpStatusCode.ServiceUnavailable, ui, resolveFailedView(ui))
+              call.respondStatus(HttpStatusCode.ServiceUnavailable, ui, resolveFailedView(ui, "/details", ref))
             }
           }
         }
@@ -613,9 +613,10 @@ internal fun checkInboxView(ui: UiLang, confirmHours: Long) = StatusView(
   Status.Ok,
   title = ui.t(de = "Bitte prüfe dein Postfach", en = "Please check your inbox"),
   message = ui.t(
-    de = "Wenn die Adresse Nachrichten empfangen kann, ist ein Bestätigungslink unterwegs. Deine Anfrage zählt erst, wenn du sie bestätigst; der Link gilt $confirmHours Stunden.",
-    en = "If the address can receive messages, a confirmation link is on its way. Your request counts only once you confirm it; the link is valid for $confirmHours hours.",
+    de = "Wenn die Adresse Nachrichten empfangen kann, ist ein Bestätigungslink unterwegs. Deine Anfrage zählt erst, wenn du sie bestätigst; der Link gilt $confirmHours Stunden. Mehrere Anfragen: bestätige zuerst die früheren Mails, die Zahl offener Anfragen pro Adresse ist begrenzt.",
+    en = "If the address can receive messages, a confirmation link is on its way. Your request counts only once you confirm it; the link is valid for $confirmHours hours. Several requests at once: confirm the earlier mails first, the number of open requests per address is limited.",
   ),
+  backLabel = another(ui),
 )
 
 /** `VISITOR_MAIL_ENABLED` is off: requests and confirmations are paused, nothing is stored or changed. */
@@ -628,12 +629,21 @@ internal fun requestsPausedView(ui: UiLang) = StatusView(
   ),
 )
 
-/** A picked place could not be resolved (unavailable, lock busy, global limit, paused), in the pick flow. */
-private fun resolveFailedView(ui: UiLang) = StatusView(
+/**
+ * A picked place could not be resolved (unavailable, lock busy, global limit, paused), in the pick flow:
+ * the retry button posts the same pick to [action] again (`suggest.js` adopts the answer in place).
+ */
+private fun resolveFailedView(ui: UiLang, action: String, ref: OsmRef) = StatusView(
   Status.Warn,
   title = ui.t(de = "Vorübergehend nicht verfügbar", en = "Temporarily unavailable"),
   message = ui.t(
     de = "Dieser Eintrag lässt sich gerade nicht abrufen. Bitte versuche es in einigen Minuten erneut.",
     en = "We couldn't look up this place just now. Please try again in a few minutes.",
   ),
+  extra = {
+    form(action = ui.href(action), method = FormMethod.post, classes = "mb-3") {
+      hiddenInput(name = "osm") { value = ref.code }
+      button(type = ButtonType.submit, classes = "btn btn-primary") { +ui.t(de = "Erneut versuchen", en = "Try again") }
+    }
+  },
 )

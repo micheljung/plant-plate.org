@@ -262,6 +262,8 @@ h1, h2, h3, h4, .h1, .h2, .h3, .h4 {
     order: 3;
     width: 100%;
     margin-left: 0;
+    gap: 0.25rem 0.75rem;
+    font-size: 0.875rem;
   }
 
   .vg-mainnav + .btn-group {
@@ -1401,13 +1403,13 @@ details > summary {
 }
 
 /* The picked state (suggest.js sets .vg-picked on #vg-hero): the card shows the details only. The
-   headline stays for assistive technology, visually hidden. The back arrow sits at the card's top left. */
+   hero headline stays for assistive technology, visually hidden; the picked place's name (in .vg-pick-step) stays visible. The back arrow sits at the card's top left. */
 .vg-picked .vg-eyebrow,
 .vg-picked .vg-lead {
   display: none;
 }
 
-.vg-picked h1 {
+.vg-picked h1:not(:where(.vg-pick-step h1)) {
   position: absolute;
   width: 1px;
   height: 1px;
