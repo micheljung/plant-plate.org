@@ -236,7 +236,7 @@ class RecipientRepositoryTest {
     assertEquals("queued", reopened.seed.mail("info@restaurant.ch").status)
     assertEquals("en", row.language)
     assertEquals(QueueResult.AlreadyContacted, reopened.seed.enqueue("info@restaurant.ch", "de"))
-    assertEquals(5L, userVersion())
+    assertEquals(6L, userVersion())
   }
 
   @Test
@@ -266,7 +266,7 @@ class RecipientRepositoryTest {
       "outbox_status_updated_at",
       "recipient_osm_ref",
       "osm_listing_country",
-      "import_job_status",
+      "import_job_status", "request_basket_hash",
     )
     assertEquals(expected, indexNames())
 
@@ -281,7 +281,7 @@ class RecipientRepositoryTest {
 
     val reopened = repo(openDb())
     assertEquals(expected, indexNames())
-    assertEquals(5L, userVersion())
+    assertEquals(6L, userVersion())
     assertNotNull(reopened.findByAddress("info@restaurant.ch"))
     // The re-run adopted nothing twice: still one request and one restaurant mail.
     assertEquals(1, reopened.outbox.restaurantMails(reopened.idOf("info@restaurant.ch")).size)

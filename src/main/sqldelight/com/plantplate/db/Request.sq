@@ -22,7 +22,9 @@ CREATE TABLE IF NOT EXISTS request (
   confirm_hash TEXT UNIQUE,
   expires_at INTEGER,
   confirmed_at INTEGER,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  -- v6: the lead's confirm_hash on every row of a basket (several requests, one confirm link).
+  basket_hash TEXT
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS request_visitor_hash_confirmed ON request(visitor_hash) WHERE confirmed_at IS NOT NULL;
@@ -38,6 +40,8 @@ CREATE INDEX IF NOT EXISTS request_unlinked ON request(confirmed_at) WHERE recip
 CREATE INDEX IF NOT EXISTS request_rate_hash ON request(rate_hash);
 
 CREATE INDEX IF NOT EXISTS request_created_at ON request(created_at);
+
+CREATE INDEX IF NOT EXISTS request_basket_hash ON request(basket_hash);
 
 -- Migration B1 (Database.ensureSchema only, while user_version < 4): a 'legacy' request for every
 -- recipient that has none, neither linked nor by address (so a recipient born from a request is never
@@ -183,16 +187,22 @@ SELECT count(*) FROM request WHERE confirmed_at >= :since;
 purgeExpired:
 DELETE FROM request WHERE confirmed_at IS NULL AND expires_at <= :now;
 
--- The visitor address is no longer needed: its confirm mail is done, a Reply-To consent's restaurant
+-- The visitor address is no longer needed: its confirm mail is done (for a basket member the lead's,
+-- also once the lead is purged), a Reply-To consent's restaurant
 -- mail is done (or will never be sent: the restaurant answered or failed permanently before DATA),
 -- and a notify consent's mail is done (or the restaurant is delisted).
 wipeDone:
 UPDATE request SET email_enc = NULL
 WHERE email_enc IS NOT NULL
-  AND EXISTS (
+  AND (EXISTS (
     SELECT 1 FROM outbox c
     WHERE c.request_id = request.id AND c.kind = 'confirm' AND c.status IN ('sent','failed','skipped')
-  )
+  ) OR EXISTS (
+    SELECT 1 FROM request l JOIN outbox c ON c.request_id = l.id
+    WHERE l.confirm_hash = request.basket_hash AND c.kind = 'confirm' AND c.status IN ('sent','failed','skipped')
+  ) OR (confirm_hash IS NULL AND basket_hash IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM request l WHERE l.confirm_hash = request.basket_hash)
+  ))
   AND (reply_consent = 0 OR (confirmed_at IS NOT NULL AND (
     EXISTS (
       SELECT 1 FROM outbox o
