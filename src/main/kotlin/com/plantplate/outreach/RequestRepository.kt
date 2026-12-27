@@ -44,14 +44,37 @@ enum class ConfirmResult {
   CapReached,
 }
 
-/** What the confirm link's page shows; [toString] holds no name. */
-class ConfirmPage(val requestId: Long, val businessName: String?, val confirmed: Boolean) {
+/** One restaurant of a basket ([RequestRepository.createBasket]); [toString] holds nothing. */
+class BasketItem(
+  val restaurantAddress: String,
+  val language: String,
+  val business: Business?,
+  val replyConsent: Boolean,
+  val notifyConsent: Boolean,
+) {
+  override fun toString(): String = "BasketItem"
+}
+
+/** One restaurant on the confirm link's page; [toString] holds no name or address. */
+class ConfirmPage(val requestId: Long, val restaurantAddress: String, val businessName: String?, val confirmed: Boolean) {
   override fun toString(): String = "ConfirmPage(id=$requestId, confirmed=$confirmed)"
 }
 
-/** [requestId] is set for [ConfirmResult.Confirmed] and [ConfirmResult.AlreadyConfirmed]. [toString] holds no token. */
-class Confirmation(val result: ConfirmResult, val requestId: Long?) {
-  override fun toString(): String = "Confirmation($result, id=$requestId)"
+/**
+ * The outcome of a confirm link over its [total] requests (one, or a basket). [result] is the best of
+ * them: confirmed now, else capped, else confirmed before, else duplicate, else expired.
+ * [confirmedIds] are the rows that are confirmed now or were before; [capped] says at least one row is
+ * still open because of `DAILY_QUEUE_CAP`. [toString] holds no token.
+ */
+class Confirmation(
+  val result: ConfirmResult,
+  val confirmedIds: List<Long> = emptyList(),
+  val total: Int = 1,
+  val capped: Boolean = false,
+) {
+  val requestId: Long? get() = confirmedIds.firstOrNull()
+
+  override fun toString(): String = "Confirmation($result, ids=$confirmedIds, total=$total)"
 }
 
 /**
@@ -83,7 +106,9 @@ class RequestRow(
  * Caps: [dailyQueueCap] counts requests confirmed per UTC day (visitor confirms and admin requests;
  * admin stops [adminQueueReserve] earlier); [visitorMailDailyCap] bounds visitor requests created per
  * UTC day (each costs one confirm mail); [maxUnconfirmedPerAddress] bounds unexpired unconfirmed
- * requests per canonical visitor address. [crypto] is needed only by [createUnconfirmed].
+ * requests per canonical visitor address. A basket counts once against both (one confirm mail) and once
+ * per restaurant against [dailyQueueCap]. [crypto] is needed only by [createUnconfirmed] and
+ * [createBasket].
  */
 class RequestRepository(
   private val db: Database,
@@ -118,6 +143,7 @@ class RequestRepository(
     business: Business?,
     replyConsent: Boolean,
     notifyConsent: Boolean,
+    basketLead: Boolean = false,
   ): IntakeResult {
     val crypto = checkNotNull(crypto) { "visitor keys are not configured" }
     val now = clock.millis()
@@ -141,6 +167,7 @@ class RequestRepository(
         replyConsent = if (replyConsent) 1L else 0L,
         notifyConsent = if (notifyConsent) 1L else 0L,
         confirmHash = confirmHash,
+        basketHash = confirmHash.takeIf { basketLead },
         expiresAt = now + confirmTtl.toMillis(),
         now = now,
         dayStart = dayStart,
@@ -154,6 +181,56 @@ class RequestRepository(
     return if (created >= visitorMailDailyCap) IntakeResult.CapReached else IntakeResult.Refused
   }
 
+  /**
+   * A visitor's unconfirmed requests for several restaurants behind one confirm link. Items on one
+   * address count once. The first item [createUnconfirmed] accepts is the lead and holds the token; the
+   * others are one statement each. A basket of one writes exactly a single request's row. The caller
+   * then queues the lead's confirm mail ([enqueueConfirmMail]).
+   */
+  suspend fun createBasket(visitor: VisitorAddressCheck.Valid, items: List<BasketItem>, uiLanguage: String): IntakeResult {
+    val distinct = items.distinctBy { it.restaurantAddress }
+    for ((index, item) in distinct.withIndex()) {
+      val result = createUnconfirmed(
+        visitor, item.restaurantAddress, item.language, uiLanguage, item.business,
+        item.replyConsent, item.notifyConsent, basketLead = distinct.size > 1,
+      )
+      if (result is IntakeResult.Refused) continue
+      if (result is IntakeResult.Created) {
+        val basketHash = confirmHash(result.token)
+        for (member in distinct.drop(index + 1)) createBasketMember(visitor, member, uiLanguage, basketHash)
+      }
+      return result
+    }
+    return IntakeResult.Refused
+  }
+
+  private suspend fun createBasketMember(
+    visitor: VisitorAddressCheck.Valid,
+    item: BasketItem,
+    uiLanguage: String,
+    basketHash: String,
+  ) {
+    val crypto = checkNotNull(crypto) { "visitor keys are not configured" }
+    val visitorHash = crypto.visitorHash(visitor.canonical, item.restaurantAddress)
+    db.io {
+      queries.createBasketMember(
+        address = item.restaurantAddress,
+        language = item.language,
+        uiLanguage = uiLanguage,
+        osmRef = item.business?.osmRef,
+        businessName = item.business?.name,
+        businessCity = item.business?.city,
+        businessWebsite = item.business?.website,
+        visitorHash = visitorHash,
+        emailEnc = crypto.encrypt(visitor.deliver, emailAad(visitorHash)),
+        replyConsent = if (item.replyConsent) 1L else 0L,
+        notifyConsent = if (item.notifyConsent) 1L else 0L,
+        now = clock.millis(),
+        basketHash = basketHash,
+      ).value
+    }
+  }
+
   /** The confirm mail of an unconfirmed, unexpired request; false on a repeat. */
   suspend fun enqueueConfirmMail(requestId: Long): Boolean =
     db.io { outbox.enqueueConfirmMail(now = clock.millis(), requestId = requestId).value == 1L }
@@ -162,29 +239,55 @@ class RequestRepository(
   suspend fun reconcileUnconfirmed(): Long = db.io { outbox.reconcileUnconfirmed(now = clock.millis()).value }
 
   /**
-   * Confirms the request of [token] (idempotent). The caller then runs [completeConfirmed] on the
-   * returned id, also for [ConfirmResult.AlreadyConfirmed]. A concurrent confirm of the same visitor
-   * and restaurant that loses on the unique `visitor_hash` index is [ConfirmResult.Duplicate], never an
-   * exception.
+   * Confirms the requests of [token] (idempotent), one statement per request, the one holding the token
+   * first. The caller then runs [completeConfirmed] on every [Confirmation.confirmedIds], also for rows
+   * confirmed before. A repeat finishes the rows a crash or the daily cap left open.
    */
   suspend fun confirm(token: String): Confirmation {
     val hash = confirmHash(token)
+    val lead = confirmStatement { now, dayStart, cap -> queries.confirm(now = now, hash = hash, dayStart = dayStart, dailyQueueCap = cap).value }
+    val rows = db.io { queries.selectBasket(hash).executeAsList() }
+    val results = rows.map { row ->
+      val update = if (row.confirm_hash != null) {
+        lead
+      } else {
+        confirmStatement { now, dayStart, cap -> queries.confirmById(now = now, id = row.id, hash = hash, dayStart = dayStart, dailyQueueCap = cap).value }
+      }
+      row.id to (update ?: whyNotConfirmed(row.id))
+    }
+    val confirmedIds = results
+      .filter { it.second == ConfirmResult.Confirmed || it.second == ConfirmResult.AlreadyConfirmed }
+      .map { it.first }
+    val outcomes = results.map { it.second }.toSet()
+    val result = listOf(ConfirmResult.Confirmed, ConfirmResult.CapReached, ConfirmResult.AlreadyConfirmed, ConfirmResult.Duplicate)
+      .firstOrNull { it in outcomes } ?: ConfirmResult.Expired
+    return Confirmation(result, confirmedIds, rows.size, ConfirmResult.CapReached in outcomes)
+  }
+
+  /**
+   * One confirming UPDATE: [ConfirmResult.Confirmed], or null when it changed nothing. A concurrent
+   * confirm of the same visitor and restaurant that loses on the unique `visitor_hash` index is
+   * [ConfirmResult.Duplicate], never an exception.
+   */
+  private suspend fun confirmStatement(update: (now: Long, dayStart: Long, cap: Long) -> Long): ConfirmResult? {
     val now = clock.millis()
-    val dayStart = RecipientRepository.utcDayStart(now)
-    val updated = try {
-      db.io { queries.confirm(now = now, confirmHash = hash, dayStart = dayStart, dailyQueueCap = dailyQueueCap.toLong()).value }
+    return try {
+      val changed = db.io { update(now, RecipientRepository.utcDayStart(now), dailyQueueCap.toLong()) }
+      ConfirmResult.Confirmed.takeIf { changed == 1L }
     } catch (e: SQLException) {
       if (!isConstraint(e)) throw e
-      return Confirmation(ConfirmResult.Duplicate, null)
+      ConfirmResult.Duplicate
     }
-    val row = db.io { queries.findByConfirmHash(hash).executeAsOneOrNull() }
-      ?: return Confirmation(ConfirmResult.Expired, null)
+  }
+
+  private suspend fun whyNotConfirmed(id: Long): ConfirmResult {
+    val now = clock.millis()
+    val row = db.io { queries.findConfirmState(id).executeAsOneOrNull() } ?: return ConfirmResult.Expired
     return when {
-      updated == 1L -> Confirmation(ConfirmResult.Confirmed, row.id)
-      row.confirmed_at != null -> Confirmation(ConfirmResult.AlreadyConfirmed, row.id)
-      row.expires_at == null || row.expires_at <= now -> Confirmation(ConfirmResult.Expired, null)
-      countConfirmedSince(dayStart) >= dailyQueueCap -> Confirmation(ConfirmResult.CapReached, null)
-      else -> Confirmation(ConfirmResult.Duplicate, null)
+      row.confirmed_at != null -> ConfirmResult.AlreadyConfirmed
+      row.expires_at == null || row.expires_at <= now -> ConfirmResult.Expired
+      countConfirmedSince(RecipientRepository.utcDayStart(now)) >= dailyQueueCap -> ConfirmResult.CapReached
+      else -> ConfirmResult.Duplicate
     }
   }
 
@@ -250,13 +353,12 @@ class RequestRepository(
   suspend fun countRequestsByAddress(address: String): Long = db.io { queries.countRequestsByAddress(address).executeAsOne() }
 
   /**
-   * The confirm page of [token]: the restaurant's name (null for none) of a request that is confirmed
-   * or still unexpired; null for an unknown, expired or purged token.
+   * The confirm page of [token]: each restaurant (name null for none) of the requests that are confirmed
+   * or still unexpired; empty for an unknown, expired or purged token.
    */
-  suspend fun confirmPage(token: String): ConfirmPage? {
-    val row = db.io { queries.findConfirmPage(confirmHash(token), clock.millis()).executeAsOneOrNull() } ?: return null
-    return ConfirmPage(row.id, row.business_name, row.confirmed_at != null)
-  }
+  suspend fun confirmPage(token: String): List<ConfirmPage> = db.io {
+    queries.findConfirmPage(confirmHash(token), clock.millis()).executeAsList()
+  }.map { ConfirmPage(it.id, it.restaurant_address, it.business_name, it.confirmed_at != null) }
 
   /** Unexpired unconfirmed visitor requests; an aggregate for the admin dashboard. */
   suspend fun countUnconfirmed(): Long = db.io { queries.countUnconfirmed(clock.millis()).executeAsOne() }

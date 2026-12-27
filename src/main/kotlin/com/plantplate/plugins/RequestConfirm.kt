@@ -55,9 +55,9 @@ fun Application.configureRequestConfirm(config: AppConfig, requests: RequestRepo
           return@get call.respondHtml(HttpStatusCode.ServiceUnavailable) { statusPage(ui, requestsPausedView(ui)) }
         }
         val token = call.parameters["token"]?.takeIf { CONFIRM_TOKEN_FORMAT.matches(it) }
-        val page = token?.let { requests.confirmPage(it) }
+        val page = token?.let { requests.confirmPage(it).firstOrNull() }
           ?: return@get call.respondHtml(HttpStatusCode.NotFound) { statusPage(ui, linkInvalidView(ui)) }
-        val count = requests.find(page.requestId)?.let { requests.countRequestsByAddress(it.restaurantAddress) } ?: 0
+        val count = requests.countRequestsByAddress(page.restaurantAddress)
         call.respondHtml { confirmPage(ui, page.businessName, count) }
       }
       rateLimit(ConfirmRequestRateLimit) {
