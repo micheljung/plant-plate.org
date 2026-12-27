@@ -15,6 +15,7 @@ import com.plantplate.i18n.UiLang
 import com.plantplate.i18n.uiLang
 import com.plantplate.outreach.Business
 import com.plantplate.outreach.IntakeResult
+import com.plantplate.outreach.InvalidAddress
 import com.plantplate.outreach.OsmListingRepository
 import com.plantplate.outreach.RecipientRepository
 import com.plantplate.outreach.RequestRepository
@@ -220,10 +221,11 @@ fun Application.configureLookup(
           requestCounted("invalid_language")
           return@post invalid(languageInvalidView(ui), null)
         }
-        val visitor = VisitorEmail.check(params["email"], config.extraJunkDomains) as? VisitorAddressCheck.Valid
+        val checkedEmail = VisitorEmail.check(params["email"], config.extraJunkDomains)
+        val visitor = checkedEmail as? VisitorAddressCheck.Valid
         if (visitor == null) {
           requestCounted("invalid_email")
-          return@post invalid(emailInvalidView(ui), language)
+          return@post invalid(emailInvalidView(ui, (checkedEmail as VisitorAddressCheck.Invalid).reason), language)
         }
         // 5. The lookup is spent here, whatever follows.
         val match = pending.take(params["lookup"])?.matches?.firstOrNull()
@@ -587,13 +589,23 @@ private fun languageInvalidView(ui: UiLang) = StatusView(
   ),
 )
 
-private fun emailInvalidView(ui: UiLang) = StatusView(
+private fun emailInvalidView(ui: UiLang, reason: InvalidAddress) = StatusView(
   Status.Error,
   title = ui.t(de = "E-Mail-Adresse prüfen", en = "Check the e-mail address"),
-  message = ui.t(
-    de = "Diese Adresse können wir nicht verwenden. Bitte gib deine eigene E-Mail-Adresse ein und sende die Anfrage erneut.",
-    en = "We can't use this address. Please enter your own e-mail address and send the request again.",
-  ),
+  message = when (reason) {
+    InvalidAddress.JunkDomain -> ui.t(
+      de = "Diese Adresse können wir nicht verwenden: Test- und Beispieldomains wie example.org sind ausgeschlossen. Bitte gib deine eigene E-Mail-Adresse ein und sende die Anfrage erneut.",
+      en = "We can't use this address: test and example domains such as example.org are excluded. Please enter your own e-mail address and send the request again.",
+    )
+    InvalidAddress.Syntax, InvalidAddress.Missing, InvalidAddress.TooLong, InvalidAddress.NonAsciiLocalPart -> ui.t(
+      de = "Diese Adresse können wir nicht verwenden: Sie sieht nicht wie eine gültige E-Mail-Adresse aus (Tippfehler?). Bitte prüfe sie und sende die Anfrage erneut.",
+      en = "We can't use this address: it doesn't look like a valid e-mail address (typo?). Please check it and send the request again.",
+    )
+    InvalidAddress.PlusTag -> ui.t(
+      de = "Diese Adresse können wir nicht verwenden. Bitte gib deine eigene E-Mail-Adresse ein und sende die Anfrage erneut.",
+      en = "We can't use this address. Please enter your own e-mail address and send the request again.",
+    )
+  },
 )
 
 private fun expiredView(ui: UiLang) = StatusView(

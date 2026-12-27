@@ -294,10 +294,10 @@ class LandingPageTest {
     assertEquals(listOf("sent-count", "catalogue-count", "no-reaction-count"), en.keys.toList())
     assertEquals(Triple(3L, "restaurants contacted", null), en["sent-count"])
     assertEquals(Triple(1L, "business in the directory", "/catalogue"), en["catalogue-count"])
-    assertEquals(Triple(1L, "business yet to reply", "/no-reaction"), en["no-reaction-count"])
+    assertEquals(Triple(1L, "business with no reply after 30+ days", "/no-reaction"), en["no-reaction-count"])
     val de = counters(client.get("/?lang=de").bodyAsText())
     assertEquals(Triple(1L, "Betrieb im Verzeichnis", "/catalogue?lang=de"), de["catalogue-count"])
-    assertEquals(Triple(1L, "Betrieb noch ohne Rückmeldung", "/no-reaction?lang=de"), de["no-reaction-count"])
+    assertEquals(Triple(1L, "Betrieb ohne Rückmeldung nach 30+ Tagen", "/no-reaction?lang=de"), de["no-reaction-count"])
     for (label in listOf(en, de).flatMap { it.values }.filter { it.third != null }.map { it.second }) {
       assertFalse("estaurant" in label, label)
     }

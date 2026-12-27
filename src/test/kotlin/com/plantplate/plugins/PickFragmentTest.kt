@@ -354,7 +354,7 @@ class PickFragmentTest {
       assertTrue(listOf("de", "en").all { Regex("""<button name="language" type="submit"[^>]* value="$it"""").containsMatchIn(body) }, "both language buttons: $body")
     }
     val body = assertFragment(request(id, email = "not-an-address", language = "en", headers = fragment), HttpStatusCode.BadRequest)
-    assertFormAgain(body, "We can't use this address.")
+    assertFormAgain(body, "We can't use this address: it doesn't look like a valid e-mail address")
     assertTrue("not-an-address" !in body, body)
     assertTrue("""type="hidden" name="language" value="en"""" in body, "the valid language is kept: $body")
     // Without the header the status page stays (no script: the browser's back button keeps the form).

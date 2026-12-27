@@ -396,8 +396,8 @@ private fun FlowContent.numbersBand(ui: UiLang, counts: LandingCounts) {
           one = ui.t(de = "Betrieb im Verzeichnis", en = "business in the directory"),
           many = ui.t(de = "Betriebe im Verzeichnis", en = "businesses in the directory"))
         stat(ui, "no-reaction-count", counts.noReaction, href = "/no-reaction",
-          one = ui.t(de = "Betrieb noch ohne Rückmeldung", en = "business yet to reply"),
-          many = ui.t(de = "Betriebe noch ohne Rückmeldung", en = "businesses yet to reply"))
+          one = ui.t(de = "Betrieb ohne Rückmeldung nach 30+ Tagen", en = "business with no reply after 30+ days"),
+          many = ui.t(de = "Betriebe ohne Rückmeldung nach 30+ Tagen", en = "businesses with no reply after 30+ days"))
       }
       val segments = listOf(
         Triple("vg-bar-replied", counts.replied, ui.t(de = "im Verzeichnis", en = "in the directory")),
