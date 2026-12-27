@@ -23,6 +23,7 @@ import com.plantplate.support.FakeOidcProvider
 import com.plantplate.support.confirmRequest
 import com.plantplate.support.request
 import com.plantplate.support.requestAndConfirm
+import com.plantplate.support.requestBasket
 import com.plantplate.support.TestModule
 import com.plantplate.support.csrfOf
 import com.plantplate.support.getWith
@@ -634,6 +635,46 @@ class PrivacyLogTest {
       }
     }
     assertTrue("request_total" in metrics && "request_confirm_total" in metrics && "outbox_queued" in metrics, "counters and gauges exist")
+    for (secret in secrets) assertTrue(secret !in metrics, "metrics leak a secret")
+    for (body in bodies) for (secret in secrets) assertTrue(secret !in body, "a response body leaks a secret")
+    assertNoneLogged(secrets)
+  }
+
+  /**
+   * A two-item basket (submit, confirm mail, confirm-all, restaurant mails): the sentinel address, the
+   * token and the stored secrets reach no log event, metric or response body.
+   */
+  @Test
+  fun aBasketLeaksNoVisitorData() {
+    val visitor = "zq9visitor+tag@zq9sentinel.ch"
+    val secrets = mutableListOf(visitor, "zq9visitor", "zq9sentinel.ch", "zq9sentinel")
+    val bodies = mutableListOf<String>()
+    val metrics = StringBuilder()
+    TestModule("RATE_LIMIT_PER_HOUR" to "100", "LOOKUP_RATE_LIMIT_PER_HOUR" to "100", "LOOKUP_NET_RATE_LIMIT_PER_HOUR" to "100").use { m ->
+      m.placeSource.byId[OsmRef.parse("N990021")!!] = OsmPlace("node/990021", "Zq9Eins", null, "info@zq9eins.ch", place = "Bern")
+      m.placeSource.byId[OsmRef.parse("N990022")!!] = OsmPlace("node/990022", "Zq9Zwei", null, "info@zq9zwei.ch", place = "Bern")
+      testApplication {
+        install(m)
+        suspend fun keep(response: HttpResponse): HttpResponse = response.also { bodies += it.bodyAsText() }
+        val ids = listOf("N990021", "N990022").map { assertNotNull(lookupIdIn(keep(lookup(osm = it)).bodyAsText())) }
+        assertEquals(HttpStatusCode.BadRequest, keep(requestBasket(ids + "nope", email = visitor)).status)
+        assertEquals(HttpStatusCode.OK, keep(requestBasket(ids, email = visitor, reply = true, notify = true)).status)
+        for (id in 1L..2L) assertNotNull(m.requests.find(id)).let { secrets += listOfNotNull(it.visitorHash, it.rateHash, it.emailEnc) }
+
+        m.worker().processDue()
+        val confirmMail = m.mailer.sent.single { "/request/confirm/" in it.textBody }
+        assertTrue("Zq9" !in confirmMail.textBody, "no restaurant name in a confirm mail")
+        val token = assertNotNull(Regex("/request/confirm/([A-Za-z0-9_-]{22})").find(confirmMail.textBody)).groupValues[1]
+        secrets += token
+
+        assertEquals(HttpStatusCode.OK, keep(client.get("/request/confirm/$token")).status)
+        assertEquals(HttpStatusCode.OK, keep(confirmRequest(token)).status)
+        m.clock.advance(Duration.ofMinutes(10))
+        m.worker().processDue()
+        assertEquals(2, m.mailer.sent.count { it.to == "info@zq9eins.ch" || it.to == "info@zq9zwei.ch" })
+        metrics.append(client.get("/metrics-micrometer").bodyAsText())
+      }
+    }
     for (secret in secrets) assertTrue(secret !in metrics, "metrics leak a secret")
     for (body in bodies) for (secret in secrets) assertTrue(secret !in body, "a response body leaks a secret")
     assertNoneLogged(secrets)

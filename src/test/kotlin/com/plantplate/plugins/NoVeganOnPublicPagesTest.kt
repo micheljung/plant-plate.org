@@ -6,6 +6,8 @@ import com.plantplate.support.request
 import com.plantplate.support.install
 import com.plantplate.support.lookup
 import com.plantplate.support.lookupIdIn
+import com.plantplate.support.pickForLanguage
+import com.plantplate.support.requestBasket
 import io.ktor.client.request.*
 import io.ktor.client.request.forms.*
 import io.ktor.client.statement.*
@@ -26,7 +28,7 @@ import kotlin.test.assertTrue
  * templates.
  */
 class NoVeganOnPublicPagesTest {
-  private val t = TestModule()
+  private val t = TestModule("RATE_LIMIT_PER_HOUR" to "100", "LOOKUP_RATE_LIMIT_PER_HOUR" to "100", "LOOKUP_NET_RATE_LIMIT_PER_HOUR" to "100")
 
   @AfterTest
   fun tearDown() = t.close()
@@ -53,6 +55,17 @@ class NoVeganOnPublicPagesTest {
       bodies["confirm-page $lang"] = client.get("/request/confirm/$token$q")
       bodies["confirmed $lang"] = confirmRequest(token, query = q)
       bodies["confirm-invalid $lang"] = client.get("/request/confirm/bogus$q")
+      // The basket: dead id, too many, check inbox, confirm-all page, confirmed.
+      val basket = listOf("N2", "N3").map { ref ->
+        t.seedPick(ref, address = "info-$ref-$lang@linde.ch", name = "Linde $ref")
+        pickForLanguage(ref)
+      }
+      bodies["basket-expired $lang"] = requestBasket(basket + "nope", path = "/request$q")
+      bodies["basket-too-many $lang"] = requestBasket((1..11).map { "x$it" }, path = "/request$q")
+      bodies["basket-check-inbox $lang"] = requestBasket(basket, path = "/request$q")
+      val basketToken = assertNotNull(t.lastConfirmToken())
+      bodies["basket-confirm-page $lang"] = client.get("/request/confirm/$basketToken$q")
+      bodies["basket-confirmed $lang"] = confirmRequest(basketToken, query = q)
       t.placeSource.lockHeld = true
       bodies["resolve-failed $lang"] = lookup(osm = "N1", path = "/lookup$q")
       t.placeSource.lockHeld = false
