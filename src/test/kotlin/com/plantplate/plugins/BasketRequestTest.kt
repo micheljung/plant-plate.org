@@ -129,4 +129,13 @@ class BasketRequestTest {
     val sent = requestBasket(listOf(id), headers = mapOf("X-VG-Fragment" to "1")).bodyAsText()
     assertTrue("data-vg-sent" in sent, sent)
   }
+
+  @Test
+  fun aPostedLanguageNeverBecomesThePlacesHint() = testApplication {
+    install(t)
+    val id = picks(1, country = null).single()
+    val again = request(id, email = "nope", language = "en", headers = mapOf("X-VG-Fragment" to "1")).bodyAsText()
+    val add = tags(again, "data-vg-add").single()
+    assertTrue("data-vg-language=\"\"" in add, add)
+  }
 }

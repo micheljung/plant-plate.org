@@ -347,8 +347,8 @@ private fun Match.pending() = PendingMatch(
   languageHint = languageHint?.takeIf { it in languages },
 )
 
-/** The pending match as the intake view shows it again (no language hint: the post carries the language). */
-private fun PendingMatch.shown() = Match(name, street, city, websiteHost, address, osmId, website, null)
+/** The pending match as the intake view shows it again; the form's language comes from the post. */
+private fun PendingMatch.shown() = Match(name, street, city, websiteHost, address, osmId, website, languageHint)
 
 private fun failureLabel(outcome: LookupOutcome): String = when (outcome) {
   LookupOutcome.LockBusy -> "lock_busy"
@@ -399,7 +399,7 @@ private fun FlowContent.intakeBody(ui: UiLang, intake: Intake) {
     }
     return
   }
-  basketAdd(ui, match, lookupId, intake.language)
+  basketAdd(ui, match, lookupId)
   intake.error?.let { error ->
     p(classes = "alert alert-danger") {
       id = "vg-request-error"
@@ -479,13 +479,14 @@ private fun FlowContent.intakeBody(ui: UiLang, intake: Intake) {
  * script there is no dead control. Carries what the browser stores for the place: its ref, name, the
  * lookup id and the mail language if recommended.
  */
-private fun FlowContent.basketAdd(ui: UiLang, match: Match, lookupId: String, language: String?) {
+private fun FlowContent.basketAdd(ui: UiLang, match: Match, lookupId: String) {
   div(classes = "vg-basket-add") {
     hidden = true
     attributes["data-vg-add"] = ""
     attributes["data-vg-ref"] = match.osmId.substringBefore('/').take(1).uppercase() + match.osmId.substringAfter('/')
     attributes["data-vg-lookup-id"] = lookupId
-    attributes["data-vg-language"] = language.orEmpty()
+    // The place's own hint, never the language a visitor posted.
+    attributes["data-vg-language"] = match.languageHint?.takeIf { it in languages }.orEmpty()
     p(classes = "small text-body-secondary mb-2") {
       +ui.t(
         de = "Mehrere Betriebe fragen? Setze sie auf deine Liste und sende alles mit einer Bestätigung.",

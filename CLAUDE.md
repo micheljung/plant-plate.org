@@ -209,7 +209,7 @@ The admin OIDC callback does not carry `?lang` (the header decides after login).
 
 Privacy rule: stored data is the restaurant address, language, the mail's status, attempts and timestamps (outbox), a request per mailed restaurant
 (for a visitor request also its `visitor_hash` (HMAC of the canonical visitor address and the restaurant,
-kept as long as the confirmed request exists, i.e. indefinitely: dedupe and count), `rate_hash` until
+kept as long as the confirmed request exists, i.e. indefinitely: dedupe and count), `rate_hash` (never on basket members) until
 confirm or expiry, the AES-GCM encrypted visitor address only while a mail or consent still needs it
 (`wipeDone`, `NOTIFY_RETENTION_DAYS` at most), the encrypted confirm token until its mail is done, the
 two consents, the UI language, expiry and confirm time; unconfirmed requests are purged at expiry,

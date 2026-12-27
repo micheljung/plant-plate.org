@@ -105,7 +105,7 @@ class RequestRow(
  *
  * Caps: [dailyQueueCap] counts requests confirmed per UTC day (visitor confirms and admin requests;
  * admin stops [adminQueueReserve] earlier); [visitorMailDailyCap] bounds visitor requests created per
- * UTC day (each costs one confirm mail); [maxUnconfirmedPerAddress] bounds unexpired unconfirmed
+ * UTC day (a basket counts once); [maxUnconfirmedPerAddress] bounds unexpired unconfirmed
  * requests per canonical visitor address. A basket counts once against both (one confirm mail) and once
  * per restaurant against [dailyQueueCap]. [crypto] is needed only by [createUnconfirmed] and
  * [createBasket].

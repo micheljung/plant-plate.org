@@ -490,6 +490,8 @@
     sending = on;
     var buttons = card.querySelectorAll("button");
     for (var i = 0; i < buttons.length; i++) buttons[i].disabled = on;
+    var add = result.querySelector("[data-vg-add-button]");
+    if (add) add.disabled = on;
   }
 
   function needsLanguage(entries) {
@@ -522,10 +524,6 @@
     sendBlock.hidden = ask;
     languageBlock.hidden = !ask;
     card.hidden = entries.length === 0;
-    if (entries.length) {
-      sent.hidden = true;
-      sent.replaceChildren();
-    }
     box.hidden = entries.length === 0 && sent.hidden;
   }
 
@@ -535,6 +533,7 @@
     var add = result.querySelector("[data-vg-add]");
     if (!add) return;
     add.hidden = false;
+    add.querySelector("[data-vg-add-button]").disabled = sending;
     if (position(readItems(), add.getAttribute("data-vg-ref")) >= 0) addPlace(add);
   }
 
@@ -560,6 +559,8 @@
     if (at < 0) entries.push(entry);
     else entries[at] = entry;
     note.textContent = "";
+    sent.hidden = true;
+    sent.replaceChildren();
     writeItems(entries);
     message.textContent = label("added").replace("{n}", String(entries.length));
     add.querySelector("[data-vg-add-button]").hidden = true;
