@@ -35,8 +35,8 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.URI
 
 /** The mail languages, in display order; [languages] is the same as a set. */
-private val mailLanguages = listOf("de", "en")
-private val languages = mailLanguages.toSet()
+internal val requestLanguages = listOf("de", "en")
+private val languages = requestLanguages.toSet()
 
 /** The most places one basket request may carry. */
 internal const val BASKET_MAX = 10
@@ -362,7 +362,7 @@ private fun FlowContent.newSearchLink(ui: UiLang) {
 }
 
 /** The endonym of a mail language, whatever the UI language. */
-private fun endonym(code: String) = if (code == "de") "Deutsch" else "English"
+internal fun endonym(code: String) = if (code == "de") "Deutsch" else "English"
 
 /** The intake view as a full page (the pick posted without the script's stage). */
 private fun HTML.intakePage(ui: UiLang, intake: Intake) =
@@ -399,6 +399,7 @@ private fun FlowContent.intakeBody(ui: UiLang, intake: Intake) {
     }
     return
   }
+  basketAdd(ui, match, lookupId, intake.language)
   intake.error?.let { error ->
     p(classes = "alert alert-danger") {
       id = "vg-request-error"
@@ -460,7 +461,7 @@ private fun FlowContent.intakeBody(ui: UiLang, intake: Intake) {
       }
       div(classes = "d-flex flex-wrap gap-2 mb-3") {
         // The UI language first.
-        for (code in mailLanguages.sortedBy { it != ui.lang.code }) {
+        for (code in requestLanguages.sortedBy { it != ui.lang.code }) {
           button(type = ButtonType.submit, name = "language", classes = "btn btn-primary btn-lg flex-fill") {
             value = code
             attributes["lang"] = code
@@ -470,6 +471,50 @@ private fun FlowContent.intakeBody(ui: UiLang, intake: Intake) {
       }
     }
     honeypot(ui)
+  }
+}
+
+/**
+ * "Add to list" for the script's request basket: hidden until `suggest.js` shows it, so without the
+ * script there is no dead control. Carries what the browser stores for the place: its ref, name, the
+ * lookup id and the mail language if recommended.
+ */
+private fun FlowContent.basketAdd(ui: UiLang, match: Match, lookupId: String, language: String?) {
+  div(classes = "vg-basket-add") {
+    hidden = true
+    attributes["data-vg-add"] = ""
+    attributes["data-vg-ref"] = match.osmId.substringBefore('/').take(1).uppercase() + match.osmId.substringAfter('/')
+    attributes["data-vg-lookup-id"] = lookupId
+    attributes["data-vg-language"] = language.orEmpty()
+    p(classes = "small text-body-secondary mb-2") {
+      +ui.t(
+        de = "Mehrere Betriebe fragen? Setze sie auf deine Liste und sende alles mit einer Bestätigung.",
+        en = "Asking several places? Put them on your list and send them all with one confirmation.",
+      )
+    }
+    button(type = ButtonType.button, classes = "btn btn-outline-primary w-100") {
+      attributes["data-vg-add-button"] = ""
+      +ui.t(de = "Zur Liste hinzufügen", en = "Add to list")
+    }
+    p(classes = "fw-semibold mt-2 mb-2") {
+      attributes["data-vg-add-status"] = ""
+      attributes["role"] = "status"
+    }
+    div(classes = "vg-basket-next") {
+      hidden = true
+      attributes["data-vg-add-next"] = ""
+      button(type = ButtonType.button, classes = "btn btn-primary") {
+        attributes["data-vg-more"] = ""
+        +ui.t(de = "Weiteren Betrieb suchen", en = "Search another place")
+      }
+      button(type = ButtonType.button, classes = "btn btn-outline-secondary") {
+        attributes["data-vg-show"] = ""
+        +ui.t(de = "Zur Liste", en = "Show your list")
+      }
+    }
+    p(classes = "small text-body-secondary mt-3 mb-0") {
+      +ui.t(de = "Oder frage nur diesen Betrieb direkt:", en = "Or ask only this place right away:")
+    }
   }
 }
 
@@ -593,14 +638,14 @@ private fun importedListedView(ui: UiLang) = StatusView(
 private fun OsmRef.osmId() = "${type.overpass}/$id"
 
 /** One unchecked consent checkbox posting `[name]=yes`. */
-private fun FlowContent.consent(name: String, text: String) {
+internal fun FlowContent.consent(name: String, text: String, inputId: String = "vg-$name") {
   div(classes = "form-check mb-3") {
     input(InputType.checkBox, name = name, classes = "form-check-input") {
-      id = "vg-$name"
+      id = inputId
       value = "yes"
     }
     label(classes = "form-check-label") {
-      htmlFor = "vg-$name"
+      htmlFor = inputId
       +text
     }
   }
@@ -682,6 +727,8 @@ private fun expiredView(ui: UiLang) = StatusView(
     de = "Diese Suche ist abgelaufen, ungültig oder wurde bereits verwendet. Bitte suche erneut.",
     en = "This search has expired, is invalid or has already been used. Please search again.",
   ),
+  // Position 0: the script's list of one refreshes that place, as for a basket's dead ids.
+  extra = { div { attributes["data-vg-expired"] = "0" } },
 )
 
 private fun basketTooLargeView(ui: UiLang) = StatusView(
@@ -716,6 +763,8 @@ internal fun checkInboxView(ui: UiLang, confirmHours: Long) = StatusView(
     en = "If the address can receive messages, a confirmation link is on its way. Your request counts only once you confirm it; the link is valid for $confirmHours hours. Several requests at once: confirm the earlier mails first, the number of open requests per address is limited.",
   ),
   backLabel = another(ui),
+  // Tells the script to empty its list; the same for every accepted outcome.
+  extra = { div { attributes["data-vg-sent"] = "" } },
 )
 
 /** `VISITOR_MAIL_ENABLED` is off: requests and confirmations are paused, nothing is stored or changed. */

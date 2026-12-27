@@ -5,6 +5,7 @@ import com.plantplate.support.CHECK_INBOX_TEXT
 import com.plantplate.support.TestModule
 import com.plantplate.support.confirmRequest
 import com.plantplate.support.install
+import com.plantplate.support.lookup
 import com.plantplate.support.pickForLanguage
 import com.plantplate.support.request
 import com.plantplate.support.requestBasket
@@ -103,5 +104,29 @@ class BasketRequestTest {
     t.clock.advance(Duration.ofHours(15))
     assertTrue("Requests confirmed: 3." in confirmRequest(token).bodyAsText())
     assertEquals(4, t.outbox.countQueued(MailKind.Restaurant))
+  }
+
+  private fun tags(body: String, attribute: String) = Regex("<[^>]*\\s$attribute(=|\\s|>)[^>]*>").findAll(body).map { it.value }.toList()
+
+  @Test
+  fun theLandingPageCarriesAHiddenBasketWithoutAnEmailOrLanguageField() = testApplication {
+    install(t)
+    val body = client.get("/").bodyAsText()
+    val box = tags(body, "data-vg-max").single()
+    assertTrue("id=\"vg-basket\"" in box && "hidden" in box && "data-vg-max=\"10\"" in box, box)
+    assertTrue("action=\"/request\"" in body)
+    assertTrue("type=\"email\"" !in body && "name=\"language\"" !in body, body)
+  }
+
+  @Test
+  fun theRequestStepOffersTheHiddenAddButtonAndTheAnswersMarkTheirState() = testApplication {
+    install(t)
+    t.seedPick("N1", country = "DE")
+    val step = lookup(osm = "N1", headers = mapOf("X-VG-Fragment" to "1")).bodyAsText()
+    val add = tags(step, "data-vg-add").single()
+    assertTrue("hidden" in add && "data-vg-ref=\"N1\"" in add && "data-vg-language=\"de\"" in add, add)
+    val id = assertNotNull(Regex("data-vg-lookup-id=\"([^\"]+)\"").find(add)).groupValues[1]
+    val sent = requestBasket(listOf(id), headers = mapOf("X-VG-Fragment" to "1")).bodyAsText()
+    assertTrue("data-vg-sent" in sent, sent)
   }
 }

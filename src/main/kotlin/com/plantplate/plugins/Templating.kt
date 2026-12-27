@@ -152,6 +152,7 @@ internal fun HTML.landingPage(
       if (tilesBaseUrl != null) heroMap(ui, tilesBaseUrl)
     }
   }
+  requestBasket(ui)
   section(classes = "vg-how") {
     id = "how"
     div(classes = "container") {

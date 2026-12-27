@@ -21,7 +21,7 @@ be >= 1 (except `LOOKUP_GLOBAL_PER_HOUR` and `SUGGEST_GLOBAL_PER_HOUR`, which ma
 | `VISITOR_DATA_KEY` | unset | if either flag | AES-256 key for visitor addresses and confirmation tokens at rest: base64 of exactly 32 bytes (`openssl rand -base64 32`). Required when `VISITOR_MAIL_ENABLED` or `SENDING_ENABLED` is `true`. |
 | `VISITOR_HASH_KEY` | unset | if either flag | HMAC key for the visitor hashes (dedupe, count, per-address limit): base64 of exactly 32 bytes, different from `VISITOR_DATA_KEY`. Required when either flag is `true`. |
 | `CONFIRM_TTL_HOURS` | `24` | no | How long a confirmation link stays valid; an unconfirmed request is purged afterwards. |
-| `VISITOR_MAIL_DAILY_CAP` | `200` | no | Confirmation and notification mails per UTC day, and new visitor requests per UTC day (each costs one confirmation mail). |
+| `VISITOR_MAIL_DAILY_CAP` | `200` | no | Confirmation and notification mails per UTC day, and new visitor requests per UTC day (each costs one confirmation mail; a basket of several places counts once). |
 | `MAX_UNCONFIRMED_PER_ADDRESS` | `3` | no | Unexpired unconfirmed requests per visitor address (canonical form: plus tags and Gmail dots do not multiply it). |
 | `NOTIFY_RETENTION_DAYS` | `365` | no | The longest a visitor address kept for a notification waits for the restaurant to be listed; then it is deleted. |
 | `SMTP_HOST` | empty | if either flag | SMTP server. |
@@ -237,6 +237,16 @@ address limit), so a response never tells whether an address asked before; only
 the link's page shows a button, and only its POST confirms (mail link scanners only GET). A repeat
 POST finishes a flow a crash interrupted and shows the same thanks page. `DAILY_QUEUE_CAP` counts
 requests confirmed per UTC day; a confirm over it answers 503 and the link stays valid until its TTL.
+
+**Request basket.** With JavaScript and browser storage a visitor can put up to 10 places on a list
+(`localStorage` key `vg-basket`: OSM ref, name, lookup id, language, added time; never an address) and
+send them with one address. The result is one confirmation mail and one link whose page lists every
+place; the button confirms all. A basket takes one slot of the per-address limit and of
+`VISITOR_MAIL_DAILY_CAP`, while `DAILY_QUEUE_CAP` counts every place: if the cap is reached partway,
+the page says "k of N requests are confirmed" and the same link finishes the rest on a later day,
+as long as it has not expired. Each place stays its own request (schema v6 adds
+`request.basket_hash`; the rows of one basket share it). Lookup ids live 15 minutes, so the page
+looks an expired place up again (counted against the lookup limits).
 
 **Flag states.**
 
@@ -625,9 +635,9 @@ At `/metrics-micrometer` (Prometheus format):
   that ignored the suggestion list).
 - `request_total{outcome}`: `POST /request` (`created`, `refused` for an address that already asked or
   hit its per-address limit (the visitor sees the same page), `queue_full`, `paused`, `expired`,
-  `invalid_language`, `invalid_email`).
+  `invalid_language`, `invalid_email`, `too_many` for more than 10 places). A basket counts once.
 - `request_confirm_total{outcome}`: the confirmation link's POST (`confirmed`, `repeat`, `duplicate`,
-  `expired`, `queue_full`, `paused`, `forbidden`).
+  `expired`, `queue_full`, `paused`, `forbidden`, `partial` for a basket stopped by the daily cap).
 - `outbox_queued{mail}` and `outbox_oldest_queued_seconds{mail}`: queued mails per kind and the age of
   the oldest. **Alert** when `outbox_oldest_queued_seconds{mail="restaurant"}` exceeds 48 h while
   `SENDING_ENABLED=true` (throttle, caps, pause or breaker holding mails back).
@@ -718,6 +728,7 @@ Before going live, replace the placeholders served at `/impressum` and `/privacy
 (`plugins/Legal.kt`, marked `PLATZHALTER / PLACEHOLDER`) with the real Impressum and privacy
 policy, including the visitor data of a request (encrypted address and its deletion triggers, the
 two hashes and their retention, the consents, the confirmation expiry, what the restaurant sees),
+the request basket kept in the visitor's browser storage,
 that restaurant addresses, an upload token and the business data (OSM ref, name, city,
 website) are stored, that submissions (menu URL, note) are stored, that `/catalogue` and
 `/no-reaction` are public lists, that typed names go to Photon and a picked place's OSM id to Overpass and the business's website is read (a found match is kept in memory for at most 15 minutes), and, depending on

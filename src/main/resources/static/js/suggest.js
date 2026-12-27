@@ -20,7 +20,12 @@
    load, and only from the details to the search.
    Below 1200px a pin's pick opens the stage as a bottom sheet (.vg-sheet) inside the map frame, so
    the card above the map keeps its height and the map does not move; "Back", an edit of the name,
-   an empty hash and a bfcache restore put the stage back after the form, as does crossing 1200px. */
+   an empty hash and a bfcache restore put the stage back after the form, as does crossing 1200px.
+   The request basket (#vg-basket): "Add to list" on the request step keeps {ref, name, lookup,
+   hint, added} per place in localStorage under vg-basket, never an address. Its one form posts
+   every lookup id to /request. Positions reported dead (data-vg-expired) are looked up again, those
+   places only, and the list is sent once more. The accepted view (data-vg-sent) empties the list.
+   Without storage the basket stays hidden. */
 (function () {
   "use strict";
 
@@ -231,13 +236,17 @@
     pickController = new AbortController();
     var mine = pickController;
     pickTimer = setTimeout(function () { mine.abort(); }, timeoutMs);
+    return post(target, body, mine.signal);
+  }
+
+  function post(target, body, signal) {
     return fetch(target, {
       method: "POST",
       body: body,
       credentials: "same-origin",
       redirect: "error",
       headers: { "X-VG-Fragment": "1" },
-      signal: mine.signal
+      signal: signal
     }).then(function (response) {
       var type = (response.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
       if (type !== "text/html" || response.headers.get("X-VG-Fragment") !== "1") throw new Error("shape");
@@ -333,6 +342,7 @@
       }) : null;
       focusMap(current, point);
     }
+    offerAdd();
     if (sheet && centre) reveal();
   }
 
@@ -397,13 +407,303 @@
     busy = token;
     var buttons = target.querySelectorAll("button");
     for (var i = 0; i < buttons.length; i++) buttons[i].disabled = true;
+    var ref = current;
     send(target.getAttribute("action"), body).then(function (html) {
       if (!finished(token)) return;
       swap(html);
+      /* Asked directly: the place needs no second request from the list. */
+      if (basketOn && result.querySelector("[data-vg-sent]")) removeItems([ref]);
     }).catch(function () {
       if (!finished(token)) return;
       failPick();
     });
+  }
+
+  /* The request basket. */
+  var BASKET_KEY = "vg-basket";
+  var LOOKUP_ID = /^[A-Za-z0-9_-]{1,64}$/;
+  var box = document.getElementById("vg-basket");
+  var card = box && box.querySelector("[data-vg-basket-card]");
+  var sent = box && box.querySelector("[data-vg-basket-result]");
+  var rows = card && card.querySelector("ul");
+  var sender = card && card.querySelector("form");
+  var note = card && card.querySelector("[data-vg-basket-status]");
+  var sendBlock = card && card.querySelector("[data-vg-basket-send]");
+  var languageBlock = card && card.querySelector("[data-vg-basket-languages]");
+  var max = box ? parseInt(box.getAttribute("data-vg-max"), 10) : 0;
+  var sending = false;
+  var basketOn = !!(inPlace && box && card && sent && rows && sender && note && sendBlock && languageBlock &&
+    max > 0 && window.SubmitEvent && "submitter" in window.SubmitEvent.prototype && storageWorks());
+
+  function label(key) {
+    return box.getAttribute("data-vg-msg-" + key) || "";
+  }
+
+  function storageWorks() {
+    try {
+      window.localStorage.setItem(BASKET_KEY + "-test", "1");
+      window.localStorage.removeItem(BASKET_KEY + "-test");
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function validEntry(entry) {
+    return entry && typeof entry.ref === "string" && REF.test(entry.ref) &&
+      typeof entry.name === "string" && entry.name !== "" &&
+      typeof entry.lookup === "string" && LOOKUP_ID.test(entry.lookup) &&
+      (entry.hint === "" || entry.hint === "de" || entry.hint === "en");
+  }
+
+  function readItems() {
+    try {
+      var stored = JSON.parse(window.localStorage.getItem(BASKET_KEY) || "[]");
+      return Array.isArray(stored) ? stored.filter(validEntry).slice(0, max) : [];
+    } catch (error) {
+      return [];
+    }
+  }
+
+  function writeItems(entries) {
+    try {
+      if (entries.length) window.localStorage.setItem(BASKET_KEY, JSON.stringify(entries));
+      else window.localStorage.removeItem(BASKET_KEY);
+    } catch (error) {
+      note.textContent = label("failed");
+    }
+    showItems();
+  }
+
+  function position(entries, ref) {
+    for (var i = 0; i < entries.length; i++) {
+      if (entries[i].ref === ref) return i;
+    }
+    return -1;
+  }
+
+  function removeItems(refs) {
+    writeItems(readItems().filter(function (entry) { return refs.indexOf(entry.ref) < 0; }));
+  }
+
+  function lockBasket(on) {
+    sending = on;
+    var buttons = card.querySelectorAll("button");
+    for (var i = 0; i < buttons.length; i++) buttons[i].disabled = on;
+  }
+
+  function needsLanguage(entries) {
+    return entries.some(function (entry) { return entry.hint === ""; });
+  }
+
+  function showItems() {
+    var entries = readItems();
+    rows.textContent = "";
+    entries.forEach(function (entry) {
+      var row = document.createElement("li");
+      var title = document.createElement("span");
+      title.textContent = entry.name;
+      row.appendChild(title);
+      var remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "btn btn-link";
+      remove.textContent = label("remove");
+      remove.setAttribute("aria-label", label("remove") + ": " + entry.name);
+      remove.disabled = sending;
+      remove.addEventListener("click", function () {
+        note.textContent = "";
+        removeItems([entry.ref]);
+        if (!card.hidden) card.querySelector("h2").focus();
+      });
+      row.appendChild(remove);
+      rows.appendChild(row);
+    });
+    var ask = needsLanguage(entries);
+    sendBlock.hidden = ask;
+    languageBlock.hidden = !ask;
+    card.hidden = entries.length === 0;
+    if (entries.length) {
+      sent.hidden = true;
+      sent.replaceChildren();
+    }
+    box.hidden = entries.length === 0 && sent.hidden;
+  }
+
+  /* Reveals "Add to list" on a request step; a place already listed gets the fresh lookup id. */
+  function offerAdd() {
+    if (!basketOn) return;
+    var add = result.querySelector("[data-vg-add]");
+    if (!add) return;
+    add.hidden = false;
+    if (position(readItems(), add.getAttribute("data-vg-ref")) >= 0) addPlace(add);
+  }
+
+  function addPlace(add) {
+    if (sending) return;
+    var title = result.querySelector("h1");
+    var entry = {
+      ref: add.getAttribute("data-vg-ref"),
+      name: title ? title.textContent : "",
+      lookup: add.getAttribute("data-vg-lookup-id"),
+      hint: add.getAttribute("data-vg-language") || "",
+      added: Date.now()
+    };
+    if (!validEntry(entry)) return;
+    var entries = readItems();
+    var at = position(entries, entry.ref);
+    var message = add.querySelector("[data-vg-add-status]");
+    if (at < 0 && entries.length >= max) {
+      message.textContent = label("full");
+      add.querySelector("[data-vg-add-next]").hidden = false;
+      return;
+    }
+    if (at < 0) entries.push(entry);
+    else entries[at] = entry;
+    note.textContent = "";
+    writeItems(entries);
+    message.textContent = label("added").replace("{n}", String(entries.length));
+    add.querySelector("[data-vg-add-button]").hidden = true;
+    add.querySelector("[data-vg-add-next]").hidden = false;
+  }
+
+  function showList() {
+    var target = card.hidden ? sent : card.querySelector("h2");
+    box.scrollIntoView({ block: "start" });
+    target.focus({ preventScroll: true });
+  }
+
+  /* One basket request with its own timeout, apart from the stage's. */
+  function basketPost(target, body) {
+    var aborter = new AbortController();
+    var limit = setTimeout(function () { aborter.abort(); }, timeoutMs);
+    return post(target, body, aborter.signal).then(function (html) {
+      clearTimeout(limit);
+      return new DOMParser().parseFromString(html, "text/html");
+    }, function (error) {
+      clearTimeout(limit);
+      throw error;
+    });
+  }
+
+  /* Looks the dead places up again, one after the other. Rejects with the name of the first one
+     that gives no request step; it stays on the list for the visitor to remove or retry. */
+  function refresh(entries) {
+    return entries.reduce(function (chain, entry) {
+      return chain.then(function () {
+        var body = new URLSearchParams();
+        body.set("osm", entry.ref);
+        return basketPost(form.getAttribute("action"), body).then(function (doc) {
+          var add = doc.querySelector("[data-vg-add]");
+          var stored = readItems();
+          var at = position(stored, entry.ref);
+          if (!add || add.getAttribute("data-vg-ref") !== entry.ref) throw { stale: entry.name };
+          if (at < 0) return;
+          stored[at].lookup = add.getAttribute("data-vg-lookup-id");
+          stored[at].hint = add.getAttribute("data-vg-language") || "";
+          writeItems(stored);
+        });
+      });
+    }, Promise.resolve());
+  }
+
+  function accept(doc, refs) {
+    var nodes = Array.prototype.slice.call(doc.body.childNodes);
+    sent.replaceChildren.apply(sent, nodes);
+    sent.hidden = false;
+    sender.reset();
+    note.textContent = "";
+    removeItems(refs);
+    var heading = sent.querySelector("h1, h2, h3");
+    if (heading && card.hidden) {
+      heading.setAttribute("tabindex", "-1");
+      heading.focus();
+    }
+  }
+
+  function refusal(doc) {
+    var message = doc.querySelector("#vg-request-error") || doc.querySelector("h1 + p");
+    return message ? message.textContent : label("failed");
+  }
+
+  function sendBasket(fields, language, retry) {
+    var entries = readItems();
+    if (!entries.length) return Promise.resolve();
+    if (needsLanguage(entries) && !language) {
+      note.textContent = label("language");
+      return Promise.resolve();
+    }
+    var body = new URLSearchParams(fields);
+    entries.forEach(function (entry) { body.append("lookup", entry.lookup); });
+    /* One place takes the single-request path, which always wants a language. */
+    if (language) body.set("language", language);
+    else if (entries.length === 1) body.set("language", entries[0].hint);
+    return basketPost(sender.getAttribute("action"), body).then(function (doc) {
+      if (doc.querySelector("[data-vg-sent]")) {
+        accept(doc, entries.map(function (entry) { return entry.ref; }));
+        return null;
+      }
+      var expired = doc.querySelector("[data-vg-expired]");
+      if (expired && retry) {
+        var dead = expired.getAttribute("data-vg-expired").split(",").map(function (index) {
+          return entries[parseInt(index, 10)];
+        }).filter(Boolean);
+        return refresh(dead).then(function () { return sendBasket(fields, language, false); });
+      }
+      note.textContent = refusal(doc);
+      return null;
+    });
+  }
+
+  if (basketOn) {
+    var address = card.querySelector("#vg-basket-email");
+    address.type = "email";
+    address.name = "email";
+    Array.prototype.forEach.call(languageBlock.querySelectorAll("button"), function (button) {
+      button.name = "language";
+    });
+    sender.addEventListener("submit", function (event) {
+      event.preventDefault();
+      if (sending) return;
+      var pressed = event.submitter;
+      var language = pressed && pressed.name === "language" ? pressed.value : "";
+      var fields = new URLSearchParams(new FormData(sender));
+      lockBasket(true);
+      note.textContent = label("sending");
+      sendBasket(fields, language, true).catch(function (error) {
+        note.textContent = error && error.stale ? label("stale").replace("{name}", error.stale) : label("failed");
+      }).then(function () {
+        lockBasket(false);
+        if (note.textContent === label("sending")) note.textContent = "";
+      });
+    });
+
+    card.querySelector("[data-vg-basket-empty]").addEventListener("click", function () {
+      note.textContent = "";
+      writeItems([]);
+      name.focus();
+    });
+
+    stage.addEventListener("click", function (event) {
+      var target = event.target && event.target.closest ? event.target : null;
+      var add = target ? target.closest("[data-vg-add]") : null;
+      if (!add) return;
+      if (target.closest("[data-vg-add-button]")) {
+        addPlace(add);
+        var next = add.querySelector("[data-vg-add-next]");
+        if (!next.hidden) focusQuietly(next.querySelector("[data-vg-more]"));
+      } else if (target.closest("[data-vg-more]") && !busy) {
+        clearMap();
+        restore(true);
+      } else if (target.closest("[data-vg-show]")) {
+        showList();
+      }
+    });
+
+    /* Another tab changed the list. */
+    window.addEventListener("storage", function (event) {
+      if (event.key === BASKET_KEY) showItems();
+    });
+    showItems();
   }
 
   function render(found) {
@@ -685,6 +985,7 @@
       osm.value = "";
       close();
       announce("");
+      if (basketOn) showItems();
     }
   });
 })();
