@@ -142,11 +142,17 @@ class StaticAssetsTest {
     val fonts = setOf("Noto Sans Regular", "Noto Sans Medium")
     for ((file, lang) in listOf("style.json" to "de", "style.en.json" to "en")) {
       val style = String(resource("static/map/$file"), Charsets.UTF_8)
-      // No sprite, glyphs from this site only, both sources from the tile base; only the shipped fonts.
+      // No sprite, glyphs from this site only, all three sources from the tile base; only the shipped fonts.
       assertFalse("\"sprite\"" in style || "icon-image" in style, "no sprite")
       assertTrue("\"glyphs\":\"PP_ORIGIN/static/map/fonts/{fontstack}/{range}.pbf\"" in style, "glyphs")
-      assertTrue("pmtiles://PP_TILES/basemap.pmtiles" in style && "pmtiles://PP_TILES/places.pmtiles" in style, "sources")
-      assertEquals(2, Regex("://").findAll(style).count(), "no other URL")
+      for (source in listOf("overview", "basemap", "places")) assertTrue("pmtiles://PP_TILES/$source.pmtiles" in style, "source $source")
+      assertEquals(3, Regex("://").findAll(style).count(), "no other URL")
+      // The overview layers sit right above the background and below every detail layer, so detail wins.
+      val ids = Regex("\"id\":\"([^\"]+)\"").findAll(style).map { it.groupValues[1] }.toList()
+      val overview = ids.drop(1).takeWhile { it.startsWith("ov_") }
+      assertEquals("background", ids.first(), "$file background first")
+      assertTrue(overview.isNotEmpty() && ids.count { it.startsWith("ov_") } == overview.size, "$file ov_ layers directly after background")
+      assertEquals(overview.size, Regex("\"source\":\"overview\"").findAll(style).count(), "$file only ov_ layers read the overview")
       assertEquals(fonts, Regex("\"(Noto Sans [A-Za-z ]+)\"").findAll(style).map { it.groupValues[1] }.toSet())
       assertTrue("\"name:$lang\"" in style, "$file labels in $lang")
       if (lang == "en") assertFalse("\"name:de\"" in style, "$file has no German names")
@@ -260,8 +266,8 @@ class StaticAssetsTest {
 
     /** `static/map/` file to SHA-384: the generated style, the glyph ranges (protomaps/basemaps-assets) and their licence. */
     val MAP_FILES = mapOf(
-      "style.json" to "sha384-u90vaBdyoRX6C5FEiDppPjtBaGKY+s9eKohURct/R5fabLoLSB8bnsC98GSqdHUP",
-      "style.en.json" to "sha384-++SIZo6tCgalJY6zyZuCJPMUNMmBIxpJNZ9/XMeP3czGwyU/HgCFjEIYRUF0++H1",
+      "style.json" to "sha384-JRnBr23MNKcJfjk8lgaIybSasqNh8FNfidsIGVaiySLbtpZHAb4ddL2j0XK0mkor",
+      "style.en.json" to "sha384-yqt9vQQcLgcOBPkkraQpaMvIMWar4yNqq17uass42yCK4a/QEiOiY3i7DgutrfaO",
       "fonts/Noto Sans Regular/0-255.pbf" to "sha384-FjHEFFH28lL/4wsb1N0ZTA15vKVKx+ANN9uUp95x5T+P/imyj0cC7KRXl7UzIBRH",
       "fonts/Noto Sans Regular/256-511.pbf" to "sha384-Hv/Jc7siGSKYD2Kk7GZLMd8P22Xd5jB77RMll124ZhyWHFHQmHHqVTvQyMhjg7eA",
       "fonts/Noto Sans Medium/0-255.pbf" to "sha384-tmFjGdd1KAy/rADxcSPG19LR8mc8yR3lWeGt+Z6pPhfRP6j/sPEbj4n3BVpC6iP5",
