@@ -266,8 +266,8 @@ class StaticAssetsTest {
 
     /** `static/map/` file to SHA-384: the generated style, the glyph ranges (protomaps/basemaps-assets) and their licence. */
     val MAP_FILES = mapOf(
-      "style.json" to "sha384-JRnBr23MNKcJfjk8lgaIybSasqNh8FNfidsIGVaiySLbtpZHAb4ddL2j0XK0mkor",
-      "style.en.json" to "sha384-yqt9vQQcLgcOBPkkraQpaMvIMWar4yNqq17uass42yCK4a/QEiOiY3i7DgutrfaO",
+      "style.json" to "sha384-iK0VqqTCpI8UppRxhOql07qKPAv9hA10TudwikQmynb6NI7Pb1GS6LTcIVmWif5u",
+      "style.en.json" to "sha384-Rp7vwvybJ9qOo8YIPTFuv3+/nBDwteAqD0x5nejqG161oeEbtsRCGdGCaMonVTRU",
       "fonts/Noto Sans Regular/0-255.pbf" to "sha384-FjHEFFH28lL/4wsb1N0ZTA15vKVKx+ANN9uUp95x5T+P/imyj0cC7KRXl7UzIBRH",
       "fonts/Noto Sans Regular/256-511.pbf" to "sha384-Hv/Jc7siGSKYD2Kk7GZLMd8P22Xd5jB77RMll124ZhyWHFHQmHHqVTvQyMhjg7eA",
       "fonts/Noto Sans Medium/0-255.pbf" to "sha384-tmFjGdd1KAy/rADxcSPG19LR8mc8yR3lWeGt+Z6pPhfRP6j/sPEbj4n3BVpC6iP5",

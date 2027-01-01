@@ -6,8 +6,8 @@
 #
 # Usage:   scripts/build-basemap-pmtiles.sh <YYYYMMDD|latest> [output]
 #          default output: ./basemap.pmtiles, with OVERVIEW=1 ./overview.pmtiles
-# Env:     MAXZOOM   optional integer 0..16, default 12 (with OVERVIEW=1: 8).
-#          OVERVIEW  optional, 1 builds the overview (bbox MAX_BOUNDS, default MAXZOOM 8).
+# Env:     MAXZOOM   optional integer 0..16, default 12 (with OVERVIEW=1: 6).
+#          OVERVIEW  optional, 1 builds the overview (bbox MAX_BOUNDS, default MAXZOOM 6).
 # Build date: pick a recent daily build listed at https://maps.protomaps.com/builds/ (the file is
 #          https://build.protomaps.com/<YYYYMMDD>.pmtiles); builds are not kept forever, so use a recent date.
 #          `latest` takes the newest build of the last 10 days that answers a HEAD request (needs curl).
@@ -35,7 +35,7 @@ fi
 echo "using build $build" >&2
 
 if [ "${OVERVIEW:-}" = 1 ]; then
-  bbox=1.5,43,19.5,57.5 maxzoom="${MAXZOOM:-8}" output="${2:-overview.pmtiles}"
+  bbox=1.5,43,19.5,57.5 maxzoom="${MAXZOOM:-6}" output="${2:-overview.pmtiles}"
 else
   bbox=5.85,45.8,15.05,55.1 maxzoom="${MAXZOOM:-12}" output="${2:-basemap.pmtiles}"
 fi

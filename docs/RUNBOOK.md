@@ -750,7 +750,7 @@ With `TILES_BASE_URL` set, `GET /map/counts.json` publishes `{"<osm_ref>": {"n":
 
 The hero map needs three PMTiles files under `TILES_BASE_URL`: `basemap.pmtiles` (Protomaps basemap
 schema, CH/DE bbox to z12), `overview.pmtiles` (the same schema over the map's whole `MAX_BOUNDS`
-`1.5,43,19.5,57.5` to z8) and `places.pmtiles` (layer `places`, properties `osm_ref`, `name`, `street`,
+`1.5,43,19.5,57.5` to z6) and `places.pmtiles` (layer `places`, properties `osm_ref`, `name`, `street`,
 `city`, `website`; contract under [Map counts](#map-counts)). All are built offline with the scripts in
 `scripts/` (usage in each script's header) and uploaded to a bucket; the app never builds or serves them.
 Data: OpenStreetMap contributors (ODbL), basemap by Protomaps.
@@ -759,13 +759,14 @@ Data: OpenStreetMap contributors (ODbL), basemap by Protomaps.
 Copenhagen, the edges at low zoom) shows the grey background. The style draws its `ov_` layers right
 above `background` and below every detail layer; the detail `earth` and `water` fills cover every
 present detail tile, so CH/DE look unchanged (checked pixel by pixel on 2027-01-01) and the overview
-shows only where the basemap has no tile, coarse when zoomed in (MapLibre overzooms z8), with a visible
-edge where the detail stops. Build it with `OVERVIEW=1 scripts/build-basemap-pmtiles.sh D
+shows only where the basemap has no tile, coarse when zoomed in (MapLibre overzooms z6), with a visible
+edge where the detail stops. The style's `background` has the land colour `#e2dfda` (not the upstream
+grey), so the hairline gaps an overzoomed overview leaves between land and water show land colour. Build it with `OVERVIEW=1 scripts/build-basemap-pmtiles.sh D
 build/overview.pmtiles`. **One build date `D` for basemap and overview:** `latest` is resolved per run and
 two runs can pick different days, so resolve it once (the script prints `using build YYYYMMDD` on stderr)
 and pass that date to both runs; rebuild and upload both files together. **Upload `overview.pmtiles`
 before deploying the style that reads it.** Without the file (404) the map still loads and CH/DE render
-(checked 2027-01-01, no lingering "unavailable" state), but everything outside is grey again. **Owner
+(checked 2027-01-01, no lingering "unavailable" state), but everything outside is plain land colour (no water, borders or labels) again. **Owner
 action before deploy:** `curl -I -H 'Range: bytes=0-16383' https://plant-plate.org/tiles/overview.pmtiles`
 answers `206`. Until the mj-server follow-up lands (below), the monthly timer rebuilds only the basemap, so
 the overview's build date drifts from it: accepted, the schema changes rarely and the overview is coarse.
@@ -815,7 +816,7 @@ way can be exported twice by osmium (as a line and as an area); the points step 
 object (area id `a<k>`: way `k/2` for even k, relation `(k-1)/2` for odd k). A name containing `@` drops the
 place and a website with user or password is left empty. The basemap bbox
 `5.85,45.8,15.05,55.1` is the smallest box covering Switzerland and Germany; the overview bbox
-`1.5,43,19.5,57.5` is `MAX_BOUNDS` of `static/js/map.js` (`OVERVIEW=1` sets it, the default `MAXZOOM` 8
+`1.5,43,19.5,57.5` is `MAX_BOUNDS` of `static/js/map.js` (`OVERVIEW=1` sets it, the default `MAXZOOM` 6
 and the default output `overview.pmtiles`).
 
 **Cadence.** Rebuild all three monthly (basemap and overview together, from one build date) (Geofabrik extracts are daily; a monthly run is enough for a pin map)
@@ -886,6 +887,7 @@ view is z4/z5); only the places layer changes, because tippecanoe thins the low 
 | `basemap.pmtiles` | 10 | 188.6 MB | 391 KB | measured |
 | `basemap.pmtiles` | 12 | 1.04 GB | 391 KB | measured |
 | `basemap.pmtiles` | 14 | 4.14 GB | 391 KB | measured |
+| `overview.pmtiles` | 6 | 2.6 MB | see below | measured 2027-01-01 |
 | `overview.pmtiles` | 8 | 48.0 MB | 414 KB (see below) | measured 2027-01-01 |
 | `places.pmtiles` (points) | 10 | 14.9 MB | 104 KB | measured |
 | `places.pmtiles` (points) | 12 | 18.7 MB | 20 KB | measured |
@@ -904,12 +906,14 @@ about 463 KB, not re-measured in a browser), and the
 page's own Inter and Space Grotesk fonts 71 KB. A phone-sized window was not measured.
 Owner decision (2026-12-17): `MAXZOOM=12`.
 
-Overview (2027-01-01, Protomaps build `20261231`, `OVERVIEW=1`, 336 tiles, 48,037,059 bytes; the basemap
-of the same build is 1,042,808,247 bytes). The overview's tiles load wherever the view is, also where
-the basemap covers them, so it roughly doubles the basemap bytes of a view. Range bytes served to headless
+Overview (2027-01-01, Protomaps build `20261231`; the basemap of the same build is 1,042,808,247
+bytes). `MAXZOOM=8` (336 tiles, 48,037,059 bytes) was measured first. The overview's tiles load wherever the view is, also where
+the basemap covers them; at z8 that roughly doubles the basemap bytes of a view. Range bytes served to headless
 Chromium until the first idle (header and directories included, tiles gzip as on the wire), overview vs
 basemap: 1280x720 without a region hint (z5.6) 414 KB vs 425 KB; 1280x720 with the Swiss start view
 (timezone `Europe/Zurich`, z7.4) 1.95 MB vs 1.25 MB; 390x844 190-196 KB vs 154-207 KB. Measured
 alternatives: `MAXZOOM=7` loads the same bytes at these views; `MAXZOOM=6` is a 2.6 MB file and 776 KB
-at the Swiss start view. JS heap at Zürich z16: about 16-30 MB more with the overview; frame time while
-panning unchanged (60 fps in both).
+at the Swiss start view. JS heap at Zürich z16: about 16-30 MB more with the overview (z8); frame time
+while panning unchanged (60 fps in both). Owner decision (2027-01-01): `MAXZOOM=6` for the overview
+(+0.78 MB instead of +1.95 MB at the Swiss start view); grey-free at the corners, cities and seams of
+check M1/M2 and CH/DE pixel-identical (M3), rechecked with the z6 file.

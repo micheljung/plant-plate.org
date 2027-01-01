@@ -24,6 +24,10 @@ style.json
       .filter((l) => l.type === "fill" || l.type === "line" || OV_LABELS.has(l.id))
       .map((l) => ({ ...l, id: "ov_" + l.id }));
     const [background, ...detail] = build("protomaps");
+    // The background takes the land colour: overzoomed overview polygons leave hairline gaps, which
+    // must not show the grey default. Inside CH/DE the detail earth covers it, so nothing changes there.
+    const earth = detail.find((l) => l.id === "earth");
+    background.paint = { ...background.paint, "background-color": earth.paint["fill-color"] };
     const style = {
       version: 8,
       glyphs: "PP_ORIGIN/static/map/fonts/{fontstack}/{range}.pbf",
@@ -47,7 +51,10 @@ style.json
   placed right after background, below every detail layer. The detail earth and water fills cover
   every present detail tile, so inside CH and DE the overview is hidden (the picture is unchanged) and
   outside it fills what would otherwise be the grey background; MapLibre overzooms it beyond its
-  maxzoom 8. The detail layers are exactly the ones of the previous two-source style.
+  maxzoom (6 by default). The background layer takes the colour of the detail earth fill (#e2dfda
+  instead of the upstream #cccccc): an overview overzoomed from z6 leaves hairline gaps between its land
+  and water polygons at high zoom, which then show land colour, not grey. The detail layers are exactly
+  the ones of the previous two-source style.
 
   Changes against the upstream layers: no sprite, so the icon layers (one-way arrows, road shields,
   POIs) are dropped and the icon properties of the remaining layers removed; the italic and Devanagari
