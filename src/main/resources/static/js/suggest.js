@@ -18,9 +18,14 @@
    The address lookup behind [data-vg-lookup] is a further step with its own history entry (same
    hash): "Back", the button or the browser's, returns from it to the details, kept from the first
    load, and only from the details to the search.
-   Below 1200px a pin's pick opens the stage as a bottom sheet (.vg-sheet) inside the map frame, so
-   the card above the map keeps its height and the map does not move; "Back", an edit of the name,
-   an empty hash and a bfcache restore put the stage back after the form, as does crossing 1200px.
+   Below 1200px, while the map runs (#vg-map shown, not .vg-map-off, its canvas built), a pick, from a
+   pin or from the suggestions, opens the stage as a bottom sheet (.vg-sheet) inside the map frame
+   (openSheet), so the card above the map keeps its height and the map does not move; a suggestion
+   pick also drops the name's focus (the on-screen keyboard closes) and scrolls the frame into view.
+   Otherwise a pick opens in the card. The map counts as running once its canvas exists, before it
+   has loaded: a map that fails after that leaves an open sheet in place until "Back" or an edit.
+   "Back", an edit of the name, an empty hash and a bfcache restore put the stage back after the
+   form, as does crossing 1200px.
    The request basket (#vg-basket): "Add to list" on the request step keeps {ref, name, lookup,
    hint, added} per place in localStorage under vg-basket, never an address. Its one form posts
    every lookup id to /request. Positions reported dead (data-vg-expired) are looked up again, those
@@ -183,6 +188,16 @@
     name.value = item.name;
     osm.value = item.ref;
     close();
+    if (sheetMode()) {
+      name.blur();
+      openSheet(item.ref, coords(item));
+      /* On the next frame, once the keyboard has started to close; "nearest" keeps a taller frame's
+         bottom, the sheet, in view. */
+      window.requestAnimationFrame(function () {
+        mapFrame.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
+      });
+      return;
+    }
     focusMap(item.ref, coords(item));
     if (!inPlace) {
       announce(text("picked"));
@@ -285,6 +300,33 @@
     clearHash();
   }
 
+  function reducedMotion() {
+    return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  }
+
+  /* The hero map is shown and has built its canvas (it may still be loading). */
+  function mapRunning() {
+    var root = document.getElementById("vg-map");
+    return !!(root && !root.hidden && !root.classList.contains("vg-map-off") && mapFrame &&
+      mapFrame.querySelector("canvas"));
+  }
+
+  /* Below 1200px with the map running a pick opens as a sheet over the map, else in the card. */
+  function sheetMode() {
+    return inPlace && !!mapFrame && !(WIDE && WIDE.matches) && mapRunning();
+  }
+
+  /* Opens a pick as the sheet; both pick paths (pin and suggestion) end here. */
+  function openSheet(ref, point) {
+    /* A pick shown in the card first: the card returns to the search once, then the sheet takes over. */
+    if (!sheet && hero) hero.classList.remove("vg-picked");
+    dock(true);
+    markPicked(ref, false);
+    runDetails();
+    /* After the stage is open, so the map can leave room for the sheet. */
+    focusMap(ref, point);
+  }
+
   /* Moves the stage into the map frame as a bottom sheet (on) or back after the form (off). */
   function dock(on) {
     if (on === sheet || !home) return;
@@ -350,8 +392,7 @@
   function reveal() {
     var box = stage.getBoundingClientRect();
     if (box.top >= 0 && box.bottom <= window.innerHeight) return;
-    var smooth = !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
-    stage.scrollIntoView({ block: "nearest", behavior: smooth ? "smooth" : "auto" });
+    stage.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
   }
 
   /* Only the request still waited for may swap: a late answer never replaces a newer view. */
@@ -903,9 +944,9 @@
   }
 
   /* A pick handed over by the hero map (map.js, detail {name, ref}, optionally lon and lat): the
-     same flow as a picked suggestion. Below 1200px the stage opens as a sheet over the map (the card
-     above it is left as it is, so the map stays put); without the stage the filled form is scrolled
-     into view. From 1200px up the card over the map is already in view. */
+     same flow as a picked suggestion. Below 1200px the stage opens as a sheet over the map (openSheet;
+     the card above it is left as it is, so the map stays put); without the stage the filled form is
+     scrolled into view. From 1200px up the card over the map is already in view. */
   form.addEventListener("vg:pick", function (event) {
     var detail = event.detail;
     if (!detail || typeof detail.name !== "string" || detail.name === "" ||
@@ -918,22 +959,20 @@
     close();
     name.value = detail.name;
     osm.value = detail.ref;
-    var smooth = !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
-    var wide = !!(WIDE && WIDE.matches);
     if (!inPlace) {
       focusMap(detail.ref, coords(detail));
       announce(text("picked"));
-      if (!wide) form.scrollIntoView({ block: "start", behavior: smooth ? "smooth" : "auto" });
+      if (!(WIDE && WIDE.matches)) {
+        form.scrollIntoView({ block: "start", behavior: reducedMotion() ? "auto" : "smooth" });
+      }
       return;
     }
-    if (!wide && mapFrame) {
-      /* A pick shown in the card first: the card returns to the search once, then the sheet takes over. */
-      if (!sheet && hero) hero.classList.remove("vg-picked");
-      dock(true);
+    if (sheetMode()) {
+      openSheet(detail.ref, coords(detail));
+      return;
     }
     markPicked(detail.ref, false);
     runDetails();
-    /* After the stage is open, so the map can leave room for the sheet. */
     focusMap(detail.ref, coords(detail));
   });
 
