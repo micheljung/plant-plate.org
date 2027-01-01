@@ -764,14 +764,10 @@ edge where the detail stops. The style's `background` has the land colour `#e2df
 grey), so the hairline gaps an overzoomed overview leaves between land and water show land colour. Build it with `OVERVIEW=1 scripts/build-basemap-pmtiles.sh D
 build/overview.pmtiles`. **One build date `D` for basemap and overview:** `latest` is resolved per run and
 two runs can pick different days, so resolve it once (the script prints `using build YYYYMMDD` on stderr)
-and pass that date to both runs; rebuild and upload both files together. **Upload `overview.pmtiles`
-before deploying the style that reads it.** Without the file (404) the map still loads and CH/DE render
-(checked 2027-01-01, no lingering "unavailable" state), but everything outside is plain land colour (no water, borders or labels) again. **Owner
-action before deploy:** `curl -I -H 'Range: bytes=0-16383' https://plant-plate.org/tiles/overview.pmtiles`
-answers `206`. Until the mj-server follow-up lands (below), the monthly timer rebuilds only the basemap, so
-the overview's build date drifts from it: accepted, the schema changes rarely and the overview is coarse.
-Follow-up in the `mj-server` repo: `modules/plant-plate.nix` resolves the date once and builds
-`basemap.pmtiles` and `overview.pmtiles` with it.
+and pass that date to both runs; rebuild and publish both files together. The overview must exist before
+the style that reads it is served: without it (404) the map still loads and CH/DE render (checked
+2027-01-01, no lingering "unavailable" state), but everything outside is plain land colour (no water,
+borders or labels). On mj-server both happen without a manual step (below).
 
 **Tools** (not part of the repository or the image): `osmium-tool` >= 1.16, `tippecanoe` >= 2.17 (PMTiles
 output), `curl`, a JDK 25 for `./gradlew`, and the `pmtiles` CLI (go-pmtiles; `pmtiles extract` with
@@ -827,11 +823,13 @@ cache-lifetime short (for example `Cache-Control: public, max-age=3600`).
 **Production (mj-server).** The tiles are not in a bucket: Caddy serves `/persist/plant-plate-tiles` under
 `https://plant-plate.org/tiles` (same origin as the app, so no CORS; no `encode`, so `Range` gives `206`;
 `Cache-Control: public, max-age=3600`), and `TILES_BASE_URL=https://plant-plate.org/tiles`. A systemd timer
-in the `mj-server` repo (`modules/plant-plate.nix`) rebuilds both files monthly on the server: the basemap
-with `scripts/build-basemap-pmtiles.sh latest`, the points with `scripts/build-places-pmtiles.sh` and
+in the `mj-server` repo (`modules/plant-plate.nix`) rebuilds all three files monthly on the server: it
+resolves one Protomaps build date, builds the basemap and (`OVERVIEW=1`) the overview from it, the points with `scripts/build-places-pmtiles.sh` and
 `PLACES_GEOJSON_CMD` running `com.plantplate.tools.PlacesGeoJsonKt` from the pinned app image, then moves
-each finished file into place (same filesystem, so the replace is atomic). A failed build leaves the old
-files. Check with `systemctl status plant-plate-tiles.service` and `journalctl -u plant-plate-tiles`; start
+each finished file into place (same filesystem, so the replace is atomic), the overview first. A failed build
+leaves the old files. On deploy, `plant-plate-tiles-overview.service` builds `overview.pmtiles` once if it is
+missing (about 3 MB, a minute), so a deploy of a style that reads it needs no manual step; check with
+`systemctl status plant-plate-tiles-overview.service`. Check with `systemctl status plant-plate-tiles.service` and `journalctl -u plant-plate-tiles`; start
 one by hand with `systemctl start plant-plate-tiles.service`. The sections below describe a separate
 bucket and apply only if the tiles move there.
 
