@@ -250,6 +250,24 @@ class AppConfigTest {
   }
 
   @Test
+  fun mailRedirectToIsOptionalNormalisedAndNeverEchoed() {
+    assertNull(AppConfig.fromEnv(validEnv).mailRedirectTo)
+    val config = AppConfig.fromEnv(validEnv + ("MAIL_REDIRECT_TO" to " Ops+Test@Example.CH "))
+    assertEquals("ops+test@example.ch", config.mailRedirectTo?.value, "plus tag kept, lowercased")
+    assertFalse(config.toString().contains("ops+test"), "a logged config never carries it")
+    val message = "MAIL_REDIRECT_TO must be a valid e-mail address (no reserved or junk domain)"
+    for (bad in listOf("zq9a@@b.ch", "zq9x", "zq9me@example.com", "zq9me@sink.test")) {
+      val problems = problemsOf(validEnv + ("MAIL_REDIRECT_TO" to bad))
+      assertEquals(listOf(message), problems, bad)
+      assertTrue(problems.none { "zq9" in it }, "value not echoed: $bad")
+    }
+    val junk = validEnv + mapOf("EXTRA_JUNK_DOMAINS" to "zq9junk.ch", "MAIL_REDIRECT_TO" to "ops@zq9junk.ch")
+    val exception = assertFailsWith<ConfigException> { AppConfig.fromEnv(junk) }
+    assertEquals(listOf(message), exception.problems)
+    assertFalse("ops@" in exception.message.orEmpty())
+  }
+
+  @Test
   fun overpassApiKeyIsOptionalHeaderSafeAndNeverPrinted() {
     val config = AppConfig.fromEnv(validEnv + ("OVERPASS_API_KEY" to " abc123 "))
     assertEquals("abc123", config.overpassApiKey?.value)

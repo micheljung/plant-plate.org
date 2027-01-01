@@ -35,9 +35,12 @@ internal fun sameOrigin(origin: String?, referer: String?, publicHost: String): 
   return host.lowercase() == publicHost
 }
 
-private fun FlowContent.backLink(ui: UiLang) {
-  p { a(href = ui.href("/"), classes = "btn btn-primary") { +ui.t(de = "Zurück", en = "Back") } }
+private fun FlowContent.backLink(ui: UiLang, label: String? = null) {
+  p { a(href = ui.href("/"), classes = "btn btn-primary") { +(label ?: ui.t(de = "Zurück", en = "Back")) } }
 }
+
+/** The back link's label after a request: the start page is where the next restaurant is picked. */
+internal fun another(ui: UiLang) = ui.t(de = "Weiteren Betrieb anfragen", en = "Ask about another place")
 
 internal enum class Status(val css: String) {
   Ok("vg-status-ok"),
@@ -51,6 +54,8 @@ internal class StatusView(
   val title: String,
   val message: String,
   val heading: String = title,
+  /** Replaces the label "Back" of the full page's link to the start page (the link target stays). */
+  val backLabel: String? = null,
   val extra: FlowContent.() -> Unit = {},
 )
 
@@ -65,7 +70,7 @@ internal fun HTML.statusPage(
   message: String,
   heading: String = title,
   extra: FlowContent.() -> Unit = {},
-) = statusPage(ui, StatusView(status, title, message, heading, extra))
+) = statusPage(ui, StatusView(status, title, message, heading, extra = extra))
 
 internal fun HTML.statusPage(ui: UiLang, view: StatusView) = page(view.title, ui) { statusBody(ui, view) }
 
@@ -76,7 +81,7 @@ internal fun FlowContent.statusBody(ui: UiLang, view: StatusView, back: Boolean 
     h1(classes = "h3") { +view.heading }
     p(classes = "text-body-secondary mb-4") { +view.message }
     view.extra(this)
-    if (back) backLink(ui)
+    if (back) backLink(ui, view.backLabel)
   }
 }
 
@@ -147,6 +152,7 @@ internal fun HTML.landingPage(
       if (tilesBaseUrl != null) heroMap(ui, tilesBaseUrl)
     }
   }
+  requestBasket(ui)
   section(classes = "vg-how") {
     id = "how"
     div(classes = "container") {
@@ -160,8 +166,8 @@ internal fun HTML.landingPage(
             en = "Type the name and pick the place from the suggestions.",
           ),
           ui.t(de = "Kontaktieren", en = "Contact") to ui.t(
-            de = "Du bestätigst per E-Mail; wir finden die Kontaktadresse, ohne sie anzuzeigen, und leiten deine Anfrage weiter.",
-            en = "You confirm by e-mail; we find the contact address without showing it and pass your request on.",
+            de = "Du bestätigst jede Anfrage per E-Mail; wir finden die Kontaktadresse, ohne sie anzuzeigen, und leiten deine Anfrage weiter.",
+            en = "You confirm each request by e-mail; we find the contact address without showing it and pass your request on.",
           ),
           ui.t(de = "Der Betrieb antwortet", en = "The business replies") to ui.t(
             de = "Über den Link in der E-Mail bestätigt er sein Angebot; nach unserer Prüfung erscheint er im Verzeichnis.",
@@ -391,8 +397,8 @@ private fun FlowContent.numbersBand(ui: UiLang, counts: LandingCounts) {
           one = ui.t(de = "Betrieb im Verzeichnis", en = "business in the directory"),
           many = ui.t(de = "Betriebe im Verzeichnis", en = "businesses in the directory"))
         stat(ui, "no-reaction-count", counts.noReaction, href = "/no-reaction",
-          one = ui.t(de = "Betrieb noch ohne Rückmeldung", en = "business yet to reply"),
-          many = ui.t(de = "Betriebe noch ohne Rückmeldung", en = "businesses yet to reply"))
+          one = ui.t(de = "Betrieb ohne Rückmeldung nach 30+ Tagen", en = "business with no reply after 30+ days"),
+          many = ui.t(de = "Betriebe ohne Rückmeldung nach 30+ Tagen", en = "businesses with no reply after 30+ days"))
       }
       val segments = listOf(
         Triple("vg-bar-replied", counts.replied, ui.t(de = "im Verzeichnis", en = "in the directory")),

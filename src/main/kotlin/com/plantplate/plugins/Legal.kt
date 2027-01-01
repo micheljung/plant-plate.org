@@ -159,6 +159,21 @@ private fun FlowContent.storedData(
           "described above.",
       )
     }
+    li {
+      +ui.t(
+        de = "Setzen Sie Betriebe auf Ihre Liste, speichert Ihr Browser (localStorage, kein Cookie) je Eintrag die " +
+          "OpenStreetMap-Kennung, den Namen, eine vorübergehende Such-Kennung, die erkannte Sprache der Nachricht und " +
+          "den Zeitpunkt des Hinzufügens, nie eine E-Mail-Adresse. Die Liste wird geleert, sobald Sie sie gesendet " +
+          "haben; vorher können Sie einzelne Einträge entfernen, „Liste leeren“ wählen oder die Websitedaten im " +
+          "Browser löschen. Beim Senden erhalten wir eine Anfrage pro Betrieb und schicken Ihnen einen Bestätigungslink " +
+          "für alle.",
+        en = "If you put places on your list, your browser keeps for each entry (in localStorage, not a cookie) the " +
+          "OpenStreetMap id, the name, a temporary lookup id, the detected language of the message and the time it was " +
+          "added, never an e-mail address. The list is emptied once you have sent it; before that you can remove single " +
+          "entries, choose “Empty list” or delete the site data in your browser. When you send it we receive one request " +
+          "per place and mail you one confirmation link for all of them.",
+      )
+    }
     if (tileHost != null) {
       li {
         +ui.t(

@@ -12,3 +12,6 @@ build/
 out/
 
 data/
+
+### oh-my-claudecode working state ###
+.omc/

@@ -11,6 +11,8 @@ import com.plantplate.support.confirmRequest
 import com.plantplate.support.request
 import com.plantplate.support.lookup
 import com.plantplate.support.lookupIdIn
+import com.plantplate.support.pickForLanguage
+import com.plantplate.support.requestBasket
 import com.plantplate.support.suggest
 import io.ktor.client.request.*
 import io.ktor.client.request.forms.*
@@ -90,6 +92,15 @@ class VisitorCookieTest {
         responses += confirmRequest(confirmToken)
         responses += confirmRequest(confirmToken)
         responses += confirmRequest("A".repeat(22))
+        // A basket: dead id, accepted, confirm-all page and confirm.
+        t.seedPick("N2", address = "zq7tag2@hiltl.ch", name = "Zwei")
+        t.seedPick("N3", address = "zq7tag3@hiltl.ch", name = "Drei")
+        val basket = listOf(pickForLanguage("N2"), pickForLanguage("N3"))
+        responses += requestBasket(basket + "nope")
+        responses += requestBasket(basket)
+        val basketToken = assertNotNull(t.lastConfirmToken())
+        responses += client.get("/request/confirm/$basketToken")
+        responses += confirmRequest(basketToken)
         val pixel = t.repo.findByAddress("zq7tag@hiltl.ch")!!.pixel_token!!
         responses += client.get("/o/$pixel.gif")
         responses += client.get("/o/${"0".repeat(32)}.gif")

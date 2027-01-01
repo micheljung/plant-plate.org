@@ -218,6 +218,30 @@ suspend fun ApplicationTestBuilder.request(
   headers.forEach { (name, value) -> header(name, value) }
 }
 
+/** Posts a basket to `/request`: one `lookup` field per id of [lookupIds]; otherwise like [request]. */
+suspend fun ApplicationTestBuilder.requestBasket(
+  lookupIds: List<String>,
+  email: String? = nextVisitorEmail(),
+  language: String? = "de",
+  reply: Boolean = false,
+  notify: Boolean = false,
+  website: String? = null,
+  headers: Map<String, String> = emptyMap(),
+  path: String = "/request",
+): HttpResponse = client.submitForm(
+  url = path,
+  formParameters = parameters {
+    lookupIds.forEach { append("lookup", it) }
+    email?.let { append("email", it) }
+    language?.let { append("language", it) }
+    if (reply) append("reply", "yes")
+    if (notify) append("notify", "yes")
+    website?.let { append("website", it) }
+  },
+) {
+  headers.forEach { (name, value) -> header(name, value) }
+}
+
 /** Posts the confirm button of the link `/request/confirm/<token>` (with [query], e.g. `?lang=de`). */
 suspend fun ApplicationTestBuilder.confirmRequest(
   token: String,

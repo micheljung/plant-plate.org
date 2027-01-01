@@ -5,6 +5,7 @@ import com.plantplate.mail.FailureKind
 import com.plantplate.mail.Mailer
 import com.plantplate.mail.MailerException
 import com.plantplate.mail.OutgoingMail
+import com.plantplate.mail.RedirectingMailer
 import com.plantplate.outreach.template.EnglishConfirmTemplate
 import com.plantplate.outreach.template.EnglishNotifyTemplate
 import com.plantplate.outreach.template.EnglishTemplate
@@ -48,13 +49,16 @@ import java.time.Duration
  */
 class OutreachWorker(
   private val outbox: OutboxRepository,
-  private val mailer: Mailer,
+  transport: Mailer,
   private val config: AppConfig,
   private val clock: Clock,
   private val registry: MeterRegistry,
   private val crypto: VisitorCrypto? = config.visitorCrypto(),
   private val renderer: (OutreachTemplate, Map<String, String>) -> RenderedMail = TemplateRenderer::render,
 ) {
+  /** With `MAIL_REDIRECT_TO` every mail goes to that one address; outcomes are handled as usual. */
+  private val mailer: Mailer = config.mailRedirectTo?.let { RedirectingMailer(transport, it.value) } ?: transport
+
   /** One kind group: its gate, daily cap, transport pause and whether the breaker gates it. */
   private class Group(
     val kinds: Set<MailKind>,

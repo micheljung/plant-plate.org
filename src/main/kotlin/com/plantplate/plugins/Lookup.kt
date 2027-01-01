@@ -13,8 +13,10 @@ import com.plantplate.discovery.PendingMatch
 import com.plantplate.discovery.storableUrl
 import com.plantplate.i18n.UiLang
 import com.plantplate.i18n.uiLang
+import com.plantplate.outreach.BasketItem
 import com.plantplate.outreach.Business
 import com.plantplate.outreach.IntakeResult
+import com.plantplate.outreach.InvalidAddress
 import com.plantplate.outreach.OsmListingRepository
 import com.plantplate.outreach.RecipientRepository
 import com.plantplate.outreach.RequestRepository
@@ -33,8 +35,11 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.URI
 
 /** The mail languages, in display order; [languages] is the same as a set. */
-private val mailLanguages = listOf("de", "en")
-private val languages = mailLanguages.toSet()
+internal val requestLanguages = listOf("de", "en")
+private val languages = requestLanguages.toSet()
+
+/** The most places one basket request may carry. */
+internal const val BASKET_MAX = 10
 
 /**
  * The public intake. `POST /lookup` resolves a picked suggestion, the `osm` field (e.g. `N123`), through
@@ -56,6 +61,11 @@ private val languages = mailLanguages.toSet()
  * after the checks (created, already asked, per-address limit) answers the same "check your inbox"
  * view, so a response never tells whether an address asked before; only the address-independent
  * daily cap answers 503. The address is never echoed. Confirming is `RequestConfirm.kt`.
+ *
+ * More than one distinct `lookup` field is a basket (at most [BASKET_MAX]): every id is checked before
+ * any is spent (dead ones answer 400 with their positions in `data-vg-expired`), each place takes its
+ * own language hint (else the posted `language`), and [RequestRepository.createBasket] stores them under
+ * one confirm link. The answer is the same neutral view.
  *
  * With the `X-VG-Fragment` request header (the script's pick) `/lookup`, `/request` and their error
  * pages answer an HTML fragment (no shell, `Vary: X-VG-Fragment`) instead of the full page.
@@ -79,6 +89,59 @@ fun Application.configureLookup(
   fun requestCounted(outcome: String) = Counter.builder("request").tag("outcome", outcome).register(registry).increment()
   fun detailsCounted(outcome: String) = Counter.builder("details").tag("outcome", outcome).register(registry).increment()
   val confirmHours = config.confirmTtl.toHours()
+
+  // Several `lookup` fields: one basket, one confirm mail. Everything is checked before any id is spent.
+  suspend fun basket(call: ApplicationCall, ui: UiLang, params: Parameters, lookupIds: List<String>) {
+    if (lookupIds.size > BASKET_MAX) {
+      requestCounted("too_many")
+      return call.respondStatus(HttpStatusCode.BadRequest, ui, basketTooLargeView(ui))
+    }
+    val peeked = lookupIds.map { pending.peek(it)?.matches?.firstOrNull() }
+    val dead = peeked.indices.filter { peeked[it] == null }
+    if (dead.isNotEmpty()) {
+      requestCounted("expired")
+      return call.respondStatus(HttpStatusCode.BadRequest, ui, basketExpiredView(ui, dead))
+    }
+    val posted = params["language"]?.takeIf { it in languages }
+    if (posted == null && peeked.any { it?.languageHint == null }) {
+      requestCounted("invalid_language")
+      return call.respondStatus(HttpStatusCode.BadRequest, ui, languageInvalidView(ui))
+    }
+    val checkedEmail = VisitorEmail.check(params["email"], config.extraJunkDomains)
+    val visitor = checkedEmail as? VisitorAddressCheck.Valid
+    if (visitor == null) {
+      requestCounted("invalid_email")
+      val reason = (checkedEmail as VisitorAddressCheck.Invalid).reason
+      return call.respondStatus(HttpStatusCode.BadRequest, ui, emailInvalidView(ui, reason))
+    }
+    val matches = lookupIds.mapNotNull { pending.take(it)?.matches?.firstOrNull() }
+    if (matches.isEmpty()) {
+      requestCounted("expired")
+      return call.respondStatus(HttpStatusCode.BadRequest, ui, expiredView(ui))
+    }
+    // An imported listed place starts no request; it is dropped without a trace in the answer.
+    val items = matches.filterNot { osmListings.isImportedListedRef(it.osmId) }.map { match ->
+      BasketItem(
+        restaurantAddress = match.address,
+        language = match.languageHint ?: checkNotNull(posted),
+        business = Business(match.osmId, match.name, match.city, match.website),
+        replyConsent = params["reply"] == "yes",
+        notifyConsent = params["notify"] == "yes" && !repo.isListed(match.address),
+      )
+    }
+    when (val result = requests.createBasket(visitor, items, ui.lang.code)) {
+      is IntakeResult.Created -> {
+        requests.enqueueConfirmMail(result.requestId)
+        requestCounted("created")
+      }
+      IntakeResult.Refused -> requestCounted("refused")
+      IntakeResult.CapReached -> {
+        requestCounted("queue_full")
+        return call.respondStatus(HttpStatusCode.ServiceUnavailable, ui, queueFullView(ui))
+      }
+    }
+    call.respondStatus(ui = ui, view = checkInboxView(ui, confirmHours))
+  }
 
   routing {
     // Per-IP outermost: a client over its own limit is stopped before it spends its network's tokens.
@@ -137,7 +200,7 @@ fun Application.configureLookup(
             }
             LookupOutcome.Unavailable, LookupOutcome.LockBusy, LookupOutcome.GlobalLimited, LookupOutcome.Paused -> {
               resolveCounted(failureLabel(outcome))
-              call.respondStatus(HttpStatusCode.ServiceUnavailable, ui, resolveFailedView(ui))
+              call.respondStatus(HttpStatusCode.ServiceUnavailable, ui, resolveFailedView(ui, "/lookup", ref))
             }
           }
         }
@@ -175,7 +238,7 @@ fun Application.configureLookup(
             }
             is DetailsOutcome.Failed -> {
               detailsCounted(failureLabel(outcome.outcome))
-              call.respondStatus(HttpStatusCode.ServiceUnavailable, ui, resolveFailedView(ui))
+              call.respondStatus(HttpStatusCode.ServiceUnavailable, ui, resolveFailedView(ui, "/details", ref))
             }
           }
         }
@@ -199,6 +262,8 @@ fun Application.configureLookup(
           requestCounted("paused")
           return@post call.respondStatus(HttpStatusCode.ServiceUnavailable, ui, requestsPausedView(ui))
         }
+        val lookupIds = params.getAll("lookup").orEmpty().distinct()
+        if (lookupIds.size > 1) return@post basket(call, ui, params, lookupIds)
         // 4. Language and address are checked first, so a malformed post does not spend the lookup. In
         // fragment mode the form comes back with the message and the same, unspent lookup id.
         suspend fun invalid(view: StatusView, language: String?) {
@@ -220,10 +285,11 @@ fun Application.configureLookup(
           requestCounted("invalid_language")
           return@post invalid(languageInvalidView(ui), null)
         }
-        val visitor = VisitorEmail.check(params["email"], config.extraJunkDomains) as? VisitorAddressCheck.Valid
+        val checkedEmail = VisitorEmail.check(params["email"], config.extraJunkDomains)
+        val visitor = checkedEmail as? VisitorAddressCheck.Valid
         if (visitor == null) {
           requestCounted("invalid_email")
-          return@post invalid(emailInvalidView(ui), language)
+          return@post invalid(emailInvalidView(ui, (checkedEmail as VisitorAddressCheck.Invalid).reason), language)
         }
         // 5. The lookup is spent here, whatever follows.
         val match = pending.take(params["lookup"])?.matches?.firstOrNull()
@@ -276,10 +342,13 @@ private class Intake(
 )
 
 /** The match as it waits for its request: the city from OSM (`addr:city`, else none), the website by rule W. */
-private fun Match.pending() = PendingMatch(address, osmId, name, place, storableUrl(website), street, websiteHost)
+private fun Match.pending() = PendingMatch(
+  address, osmId, name, place, storableUrl(website), street, websiteHost,
+  languageHint = languageHint?.takeIf { it in languages },
+)
 
-/** The pending match as the intake view shows it again (no language hint: the post carries the language). */
-private fun PendingMatch.shown() = Match(name, street, city, websiteHost, address, osmId, website, null)
+/** The pending match as the intake view shows it again; the form's language comes from the post. */
+private fun PendingMatch.shown() = Match(name, street, city, websiteHost, address, osmId, website, languageHint)
 
 private fun failureLabel(outcome: LookupOutcome): String = when (outcome) {
   LookupOutcome.LockBusy -> "lock_busy"
@@ -293,7 +362,7 @@ private fun FlowContent.newSearchLink(ui: UiLang) {
 }
 
 /** The endonym of a mail language, whatever the UI language. */
-private fun endonym(code: String) = if (code == "de") "Deutsch" else "English"
+internal fun endonym(code: String) = if (code == "de") "Deutsch" else "English"
 
 /** The intake view as a full page (the pick posted without the script's stage). */
 private fun HTML.intakePage(ui: UiLang, intake: Intake) =
@@ -330,6 +399,7 @@ private fun FlowContent.intakeBody(ui: UiLang, intake: Intake) {
     }
     return
   }
+  basketAdd(ui, match, lookupId)
   intake.error?.let { error ->
     p(classes = "alert alert-danger") {
       id = "vg-request-error"
@@ -391,7 +461,7 @@ private fun FlowContent.intakeBody(ui: UiLang, intake: Intake) {
       }
       div(classes = "d-flex flex-wrap gap-2 mb-3") {
         // The UI language first.
-        for (code in mailLanguages.sortedBy { it != ui.lang.code }) {
+        for (code in requestLanguages.sortedBy { it != ui.lang.code }) {
           button(type = ButtonType.submit, name = "language", classes = "btn btn-primary btn-lg flex-fill") {
             value = code
             attributes["lang"] = code
@@ -401,6 +471,51 @@ private fun FlowContent.intakeBody(ui: UiLang, intake: Intake) {
       }
     }
     honeypot(ui)
+  }
+}
+
+/**
+ * "Add to list" for the script's request basket: hidden until `suggest.js` shows it, so without the
+ * script there is no dead control. Carries what the browser stores for the place: its ref, name, the
+ * lookup id and the mail language if recommended.
+ */
+private fun FlowContent.basketAdd(ui: UiLang, match: Match, lookupId: String) {
+  div(classes = "vg-basket-add") {
+    hidden = true
+    attributes["data-vg-add"] = ""
+    attributes["data-vg-ref"] = match.osmId.substringBefore('/').take(1).uppercase() + match.osmId.substringAfter('/')
+    attributes["data-vg-lookup-id"] = lookupId
+    // The place's own hint, never the language a visitor posted.
+    attributes["data-vg-language"] = match.languageHint?.takeIf { it in languages }.orEmpty()
+    p(classes = "small text-body-secondary mb-2") {
+      +ui.t(
+        de = "Mehrere Betriebe fragen? Setze sie auf deine Liste und sende alles mit einer Bestätigung.",
+        en = "Asking several places? Put them on your list and send them all with one confirmation.",
+      )
+    }
+    button(type = ButtonType.button, classes = "btn btn-outline-primary w-100") {
+      attributes["data-vg-add-button"] = ""
+      +ui.t(de = "Zur Liste hinzufügen", en = "Add to list")
+    }
+    p(classes = "fw-semibold mt-2 mb-2") {
+      attributes["data-vg-add-status"] = ""
+      attributes["role"] = "status"
+    }
+    div(classes = "vg-basket-next") {
+      hidden = true
+      attributes["data-vg-add-next"] = ""
+      button(type = ButtonType.button, classes = "btn btn-primary") {
+        attributes["data-vg-more"] = ""
+        +ui.t(de = "Weiteren Betrieb suchen", en = "Search another place")
+      }
+      button(type = ButtonType.button, classes = "btn btn-outline-secondary") {
+        attributes["data-vg-show"] = ""
+        +ui.t(de = "Zur Liste", en = "Show your list")
+      }
+    }
+    p(classes = "small text-body-secondary mt-3 mb-0") {
+      +ui.t(de = "Oder frage nur diesen Betrieb direkt:", en = "Or ask only this place right away:")
+    }
   }
 }
 
@@ -524,14 +639,14 @@ private fun importedListedView(ui: UiLang) = StatusView(
 private fun OsmRef.osmId() = "${type.overpass}/$id"
 
 /** One unchecked consent checkbox posting `[name]=yes`. */
-private fun FlowContent.consent(name: String, text: String) {
+internal fun FlowContent.consent(name: String, text: String, inputId: String = "vg-$name") {
   div(classes = "form-check mb-3") {
     input(InputType.checkBox, name = name, classes = "form-check-input") {
-      id = "vg-$name"
+      id = inputId
       value = "yes"
     }
     label(classes = "form-check-label") {
-      htmlFor = "vg-$name"
+      htmlFor = inputId
       +text
     }
   }
@@ -587,13 +702,23 @@ private fun languageInvalidView(ui: UiLang) = StatusView(
   ),
 )
 
-private fun emailInvalidView(ui: UiLang) = StatusView(
+private fun emailInvalidView(ui: UiLang, reason: InvalidAddress) = StatusView(
   Status.Error,
   title = ui.t(de = "E-Mail-Adresse prüfen", en = "Check the e-mail address"),
-  message = ui.t(
-    de = "Diese Adresse können wir nicht verwenden. Bitte gib deine eigene E-Mail-Adresse ein und sende die Anfrage erneut.",
-    en = "We can't use this address. Please enter your own e-mail address and send the request again.",
-  ),
+  message = when (reason) {
+    InvalidAddress.JunkDomain -> ui.t(
+      de = "Diese Adresse können wir nicht verwenden: Test- und Beispieldomains wie example.org sind ausgeschlossen. Bitte gib deine eigene E-Mail-Adresse ein und sende die Anfrage erneut.",
+      en = "We can't use this address: test and example domains such as example.org are excluded. Please enter your own e-mail address and send the request again.",
+    )
+    InvalidAddress.Syntax, InvalidAddress.Missing, InvalidAddress.TooLong, InvalidAddress.NonAsciiLocalPart -> ui.t(
+      de = "Diese Adresse können wir nicht verwenden: Sie sieht nicht wie eine gültige E-Mail-Adresse aus (Tippfehler?). Bitte prüfe sie und sende die Anfrage erneut.",
+      en = "We can't use this address: it doesn't look like a valid e-mail address (typo?). Please check it and send the request again.",
+    )
+    InvalidAddress.PlusTag -> ui.t(
+      de = "Diese Adresse können wir nicht verwenden. Bitte gib deine eigene E-Mail-Adresse ein und sende die Anfrage erneut.",
+      en = "We can't use this address. Please enter your own e-mail address and send the request again.",
+    )
+  },
 )
 
 private fun expiredView(ui: UiLang) = StatusView(
@@ -603,6 +728,28 @@ private fun expiredView(ui: UiLang) = StatusView(
     de = "Diese Suche ist abgelaufen, ungültig oder wurde bereits verwendet. Bitte suche erneut.",
     en = "This search has expired, is invalid or has already been used. Please search again.",
   ),
+  // Position 0: the script's list of one refreshes that place, as for a basket's dead ids.
+  extra = { div { attributes["data-vg-expired"] = "0" } },
+)
+
+private fun basketTooLargeView(ui: UiLang) = StatusView(
+  Status.Error,
+  title = ui.t(de = "Zu viele Betriebe", en = "Too many places"),
+  message = ui.t(
+    de = "Eine Liste kann höchstens $BASKET_MAX Betriebe enthalten. Bitte entferne einige und sende sie erneut.",
+    en = "A list can hold at most $BASKET_MAX places. Please remove some and send it again.",
+  ),
+)
+
+/** Dead lookups of a basket: nothing was spent. [dead] are positions in the posted order, for the script. */
+private fun basketExpiredView(ui: UiLang, dead: List<Int>) = StatusView(
+  Status.Error,
+  title = ui.t(de = "Liste nicht mehr aktuell", en = "List out of date"),
+  message = ui.t(
+    de = "Einige Einträge deiner Liste sind abgelaufen. Es wurde noch nichts gesendet.",
+    en = "Some entries of your list have expired. Nothing has been sent yet.",
+  ),
+  extra = { div { attributes["data-vg-expired"] = dead.joinToString(",") } },
 )
 
 /**
@@ -613,9 +760,12 @@ internal fun checkInboxView(ui: UiLang, confirmHours: Long) = StatusView(
   Status.Ok,
   title = ui.t(de = "Bitte prüfe dein Postfach", en = "Please check your inbox"),
   message = ui.t(
-    de = "Wenn die Adresse Nachrichten empfangen kann, ist ein Bestätigungslink unterwegs. Deine Anfrage zählt erst, wenn du sie bestätigst; der Link gilt $confirmHours Stunden.",
-    en = "If the address can receive messages, a confirmation link is on its way. Your request counts only once you confirm it; the link is valid for $confirmHours hours.",
+    de = "Wenn die Adresse Nachrichten empfangen kann, ist ein Bestätigungslink unterwegs. Deine Anfrage zählt erst, wenn du sie bestätigst; der Link gilt $confirmHours Stunden. Mehrere Anfragen: bestätige zuerst die früheren Mails, die Zahl offener Anfragen pro Adresse ist begrenzt.",
+    en = "If the address can receive messages, a confirmation link is on its way. Your request counts only once you confirm it; the link is valid for $confirmHours hours. Several requests at once: confirm the earlier mails first, the number of open requests per address is limited.",
   ),
+  backLabel = another(ui),
+  // Tells the script to empty its list; the same for every accepted outcome.
+  extra = { div { attributes["data-vg-sent"] = "" } },
 )
 
 /** `VISITOR_MAIL_ENABLED` is off: requests and confirmations are paused, nothing is stored or changed. */
@@ -628,12 +778,21 @@ internal fun requestsPausedView(ui: UiLang) = StatusView(
   ),
 )
 
-/** A picked place could not be resolved (unavailable, lock busy, global limit, paused), in the pick flow. */
-private fun resolveFailedView(ui: UiLang) = StatusView(
+/**
+ * A picked place could not be resolved (unavailable, lock busy, global limit, paused), in the pick flow:
+ * the retry button posts the same pick to [action] again (`suggest.js` adopts the answer in place).
+ */
+private fun resolveFailedView(ui: UiLang, action: String, ref: OsmRef) = StatusView(
   Status.Warn,
   title = ui.t(de = "Vorübergehend nicht verfügbar", en = "Temporarily unavailable"),
   message = ui.t(
     de = "Dieser Eintrag lässt sich gerade nicht abrufen. Bitte versuche es in einigen Minuten erneut.",
     en = "We couldn't look up this place just now. Please try again in a few minutes.",
   ),
+  extra = {
+    form(action = ui.href(action), method = FormMethod.post, classes = "mb-3") {
+      hiddenInput(name = "osm") { value = ref.code }
+      button(type = ButtonType.submit, classes = "btn btn-primary") { +ui.t(de = "Erneut versuchen", en = "Try again") }
+    }
+  },
 )

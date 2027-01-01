@@ -21,7 +21,7 @@ be >= 1 (except `LOOKUP_GLOBAL_PER_HOUR` and `SUGGEST_GLOBAL_PER_HOUR`, which ma
 | `VISITOR_DATA_KEY` | unset | if either flag | AES-256 key for visitor addresses and confirmation tokens at rest: base64 of exactly 32 bytes (`openssl rand -base64 32`). Required when `VISITOR_MAIL_ENABLED` or `SENDING_ENABLED` is `true`. |
 | `VISITOR_HASH_KEY` | unset | if either flag | HMAC key for the visitor hashes (dedupe, count, per-address limit): base64 of exactly 32 bytes, different from `VISITOR_DATA_KEY`. Required when either flag is `true`. |
 | `CONFIRM_TTL_HOURS` | `24` | no | How long a confirmation link stays valid; an unconfirmed request is purged afterwards. |
-| `VISITOR_MAIL_DAILY_CAP` | `200` | no | Confirmation and notification mails per UTC day, and new visitor requests per UTC day (each costs one confirmation mail). |
+| `VISITOR_MAIL_DAILY_CAP` | `200` | no | Confirmation and notification mails per UTC day, and new visitor requests per UTC day (each costs one confirmation mail; a basket of several places counts once). |
 | `MAX_UNCONFIRMED_PER_ADDRESS` | `3` | no | Unexpired unconfirmed requests per visitor address (canonical form: plus tags and Gmail dots do not multiply it). |
 | `NOTIFY_RETENTION_DAYS` | `365` | no | The longest a visitor address kept for a notification waits for the restaurant to be listed; then it is deleted. |
 | `SMTP_HOST` | empty | if either flag | SMTP server. |
@@ -29,6 +29,7 @@ be >= 1 (except `LOOKUP_GLOBAL_PER_HOUR` and `SUGGEST_GLOBAL_PER_HOUR`, which ma
 | `SMTP_USER` | unset | no | SMTP login. |
 | `SMTP_PASSWORD` | unset | no | SMTP password (masked in logs). |
 | `SMTP_FROM` | empty | if either flag | Envelope and header sender. Bounces go here and are never processed. |
+| `MAIL_REDIRECT_TO` | unset | no | End-to-end test only: every outgoing mail (confirm, restaurant, notify) goes to this one address instead of its recipient; subject, bodies and Reply-To are unchanged, the address is never logged. Not a gate: confirm and notify mails still need `VISITOR_MAIL_ENABLED`, restaurant mails `SENDING_ENABLED` and the legal gate. Plus tags are allowed; a reserved or junk domain (`EXTRA_JUNK_DOMAINS` included) fails at startup. A redirected mail is recorded as plain `sent`: the restaurant counts as mailed (and appears on `/no-reaction` after 30 days without a submission), its throttle and the daily caps are consumed, and while it is set real visitors' requests never reach the restaurant. A 5xx on the redirect address marks the restaurant mail `failed/pre_data_permanent`; one mailbox receiving everything may rate-limit (a 4xx is retried with backoff and the rows wait). Keep it on briefly, and test the address with one confirm mail first. |
 | `SMTP_SECURITY` | `starttls` | no | `starttls`, `ssl` or `none`. `none` is accepted only for a localhost `SMTP_HOST`. |
 | `RATE_LIMIT_PER_HOUR` | `5` | no | Requests (`POST /request`) per client IP per hour; the confirmation link's POST and the upload POST each have their own bucket of the same size. |
 | `LOOKUP_RATE_LIMIT_PER_HOUR` | `10` | no | Lookups (`POST /lookup`) per client IP per hour. |
@@ -237,6 +238,16 @@ address limit), so a response never tells whether an address asked before; only
 the link's page shows a button, and only its POST confirms (mail link scanners only GET). A repeat
 POST finishes a flow a crash interrupted and shows the same thanks page. `DAILY_QUEUE_CAP` counts
 requests confirmed per UTC day; a confirm over it answers 503 and the link stays valid until its TTL.
+
+**Request basket.** With JavaScript and browser storage a visitor can put up to 10 places on a list
+(`localStorage` key `vg-basket`: OSM ref, name, lookup id, language, added time; never an address) and
+send them with one address. The result is one confirmation mail and one link whose page lists every
+place; the button confirms all. A basket takes one slot of the per-address limit and of
+`VISITOR_MAIL_DAILY_CAP`, while `DAILY_QUEUE_CAP` counts every place: if the cap is reached partway,
+the page says "k of N requests are confirmed" and the same link finishes the rest on a later day,
+as long as it has not expired. Each place stays its own request (schema v6 adds
+`request.basket_hash`; the rows of one basket share it). Lookup ids live 15 minutes, so the page
+looks an expired place up again (counted against the lookup limits).
 
 **Flag states.**
 
@@ -625,9 +636,9 @@ At `/metrics-micrometer` (Prometheus format):
   that ignored the suggestion list).
 - `request_total{outcome}`: `POST /request` (`created`, `refused` for an address that already asked or
   hit its per-address limit (the visitor sees the same page), `queue_full`, `paused`, `expired`,
-  `invalid_language`, `invalid_email`).
+  `invalid_language`, `invalid_email`, `too_many` for more than 10 places). A basket counts once.
 - `request_confirm_total{outcome}`: the confirmation link's POST (`confirmed`, `repeat`, `duplicate`,
-  `expired`, `queue_full`, `paused`, `forbidden`).
+  `expired`, `queue_full`, `paused`, `forbidden`, `partial` for a basket stopped by the daily cap).
 - `outbox_queued{mail}` and `outbox_oldest_queued_seconds{mail}`: queued mails per kind and the age of
   the oldest. **Alert** when `outbox_oldest_queued_seconds{mail="restaurant"}` exceeds 48 h while
   `SENDING_ENABLED=true` (throttle, caps, pause or breaker holding mails back).
@@ -718,6 +729,7 @@ Before going live, replace the placeholders served at `/impressum` and `/privacy
 (`plugins/Legal.kt`, marked `PLATZHALTER / PLACEHOLDER`) with the real Impressum and privacy
 policy, including the visitor data of a request (encrypted address and its deletion triggers, the
 two hashes and their retention, the consents, the confirmation expiry, what the restaurant sees),
+the request basket kept in the visitor's browser storage,
 that restaurant addresses, an upload token and the business data (OSM ref, name, city,
 website) are stored, that submissions (menu URL, note) are stored, that `/catalogue` and
 `/no-reaction` are public lists, that typed names go to Photon and a picked place's OSM id to Overpass and the business's website is read (a found match is kept in memory for at most 15 minutes), and, depending on
@@ -736,11 +748,26 @@ With `TILES_BASE_URL` set, `GET /map/counts.json` publishes `{"<osm_ref>": {"n":
 
 ## Map datasets
 
-The hero map needs two PMTiles files under `TILES_BASE_URL`: `basemap.pmtiles` (Protomaps basemap
-schema) and `places.pmtiles` (layer `places`, properties `osm_ref`, `name`, `street`, `city`,
-`website`; contract under [Map counts](#map-counts)). Both are built offline with the scripts in
+The hero map needs three PMTiles files under `TILES_BASE_URL`: `basemap.pmtiles` (Protomaps basemap
+schema, CH/DE bbox to z12), `overview.pmtiles` (the same schema over the map's whole `MAX_BOUNDS`
+`1.5,43,19.5,57.5` to z6) and `places.pmtiles` (layer `places`, properties `osm_ref`, `name`, `street`,
+`city`, `website`; contract under [Map counts](#map-counts)). All are built offline with the scripts in
 `scripts/` (usage in each script's header) and uploaded to a bucket; the app never builds or serves them.
 Data: OpenStreetMap contributors (ODbL), basemap by Protomaps.
+
+**Overview.** Without it every spot inside `MAX_BOUNDS` but outside the basemap bbox (Paris, Vienna,
+Copenhagen, the edges at low zoom) shows the grey background. The style draws its `ov_` layers right
+above `background` and below every detail layer; the detail `earth` and `water` fills cover every
+present detail tile, so CH/DE look unchanged (checked pixel by pixel on 2027-01-01) and the overview
+shows only where the basemap has no tile, coarse when zoomed in (MapLibre overzooms z6), with a visible
+edge where the detail stops. The style's `background` has the land colour `#e2dfda` (not the upstream
+grey), so the hairline gaps an overzoomed overview leaves between land and water show land colour. Build it with `OVERVIEW=1 scripts/build-basemap-pmtiles.sh D
+build/overview.pmtiles`. **One build date `D` for basemap and overview:** `latest` is resolved per run and
+two runs can pick different days, so resolve it once (the script prints `using build YYYYMMDD` on stderr)
+and pass that date to both runs; rebuild and publish both files together. The overview must exist before
+the style that reads it is served: without it (404) the map still loads and CH/DE render (checked
+2027-01-01, no lingering "unavailable" state), but everything outside is plain land colour (no water,
+borders or labels). On mj-server both happen without a manual step (below).
 
 **Tools** (not part of the repository or the image): `osmium-tool` >= 1.16, `tippecanoe` >= 2.17 (PMTiles
 output), `curl`, a JDK 25 for `./gradlew`, and the `pmtiles` CLI (go-pmtiles; `pmtiles extract` with
@@ -763,8 +790,9 @@ values replaced). The build URL form `https://build.protomaps.com/<YYYYMMDD>.pmt
 ```bash
 # points layer: downloads the Geofabrik extracts (switzerland-latest and germany-latest) when absent
 MAXZOOM=12 scripts/build-places-pmtiles.sh build/places     # build/places/places.pmtiles
-# basemap: pick a recent daily build date from https://maps.protomaps.com/builds/
+# basemap and overview: pick one recent daily build date from https://maps.protomaps.com/builds/
 MAXZOOM=12 scripts/build-basemap-pmtiles.sh 20260101 build/basemap.pmtiles
+OVERVIEW=1 scripts/build-basemap-pmtiles.sh 20260101 build/overview.pmtiles
 ```
 
 The points script runs `osmium tags-filter nwr/amenity=restaurant,cafe,fast_food` on both extracts,
@@ -783,9 +811,11 @@ and moved into place on success; one older than 7 days is downloaded again unles
 way can be exported twice by osmium (as a line and as an area); the points step keeps one point per OSM
 object (area id `a<k>`: way `k/2` for even k, relation `(k-1)/2` for odd k). A name containing `@` drops the
 place and a website with user or password is left empty. The basemap bbox
-`5.85,45.8,15.05,55.1` is the smallest box covering Switzerland and Germany.
+`5.85,45.8,15.05,55.1` is the smallest box covering Switzerland and Germany; the overview bbox
+`1.5,43,19.5,57.5` is `MAX_BOUNDS` of `static/js/map.js` (`OVERVIEW=1` sets it, the default `MAXZOOM` 6
+and the default output `overview.pmtiles`).
 
-**Cadence.** Rebuild both monthly (Geofabrik extracts are daily; a monthly run is enough for a pin map)
+**Cadence.** Rebuild all three monthly (basemap and overview together, from one build date) (Geofabrik extracts are daily; a monthly run is enough for a pin map)
 and replace the files in the bucket. Replacing a file while visitors read it can give a mismatch between
 header and body for a request in flight; upload under the same key last, and keep the old object
 cache-lifetime short (for example `Cache-Control: public, max-age=3600`).
@@ -793,11 +823,13 @@ cache-lifetime short (for example `Cache-Control: public, max-age=3600`).
 **Production (mj-server).** The tiles are not in a bucket: Caddy serves `/persist/plant-plate-tiles` under
 `https://plant-plate.org/tiles` (same origin as the app, so no CORS; no `encode`, so `Range` gives `206`;
 `Cache-Control: public, max-age=3600`), and `TILES_BASE_URL=https://plant-plate.org/tiles`. A systemd timer
-in the `mj-server` repo (`modules/plant-plate.nix`) rebuilds both files monthly on the server: the basemap
-with `scripts/build-basemap-pmtiles.sh latest`, the points with `scripts/build-places-pmtiles.sh` and
+in the `mj-server` repo (`modules/plant-plate.nix`) rebuilds all three files monthly on the server: it
+resolves one Protomaps build date, builds the basemap and (`OVERVIEW=1`) the overview from it, the points with `scripts/build-places-pmtiles.sh` and
 `PLACES_GEOJSON_CMD` running `com.plantplate.tools.PlacesGeoJsonKt` from the pinned app image, then moves
-each finished file into place (same filesystem, so the replace is atomic). A failed build leaves the old
-files. Check with `systemctl status plant-plate-tiles.service` and `journalctl -u plant-plate-tiles`; start
+each finished file into place (same filesystem, so the replace is atomic), the overview first. A failed build
+leaves the old files. On deploy, `plant-plate-tiles-overview.service` builds `overview.pmtiles` once if it is
+missing (about 3 MB, a minute), so a deploy of a style that reads it needs no manual step; check with
+`systemctl status plant-plate-tiles-overview.service`. Check with `systemctl status plant-plate-tiles.service` and `journalctl -u plant-plate-tiles`; start
 one by hand with `systemctl start plant-plate-tiles.service`. The sections below describe a separate
 bucket and apply only if the tiles move there.
 
@@ -805,6 +837,7 @@ bucket and apply only if the tiles move there.
 
 ```bash
 aws s3 cp build/basemap.pmtiles s3://BUCKET/PREFIX/basemap.pmtiles --content-type application/octet-stream
+aws s3 cp build/overview.pmtiles s3://BUCKET/PREFIX/overview.pmtiles --content-type application/octet-stream
 aws s3 cp build/places/places.pmtiles s3://BUCKET/PREFIX/places.pmtiles --content-type application/octet-stream
 ```
 
@@ -852,6 +885,8 @@ view is z4/z5); only the places layer changes, because tippecanoe thins the low 
 | `basemap.pmtiles` | 10 | 188.6 MB | 391 KB | measured |
 | `basemap.pmtiles` | 12 | 1.04 GB | 391 KB | measured |
 | `basemap.pmtiles` | 14 | 4.14 GB | 391 KB | measured |
+| `overview.pmtiles` | 6 | 2.6 MB | see below | measured 2027-01-01 |
+| `overview.pmtiles` | 8 | 48.0 MB | 414 KB (see below) | measured 2027-01-01 |
 | `places.pmtiles` (points) | 10 | 14.9 MB | 104 KB | measured |
 | `places.pmtiles` (points) | 12 | 18.7 MB | 20 KB | measured |
 | `places.pmtiles` (points) | 14 | 30.9 MB | 4 KB | measured |
@@ -868,3 +903,15 @@ Of that, the HTML is 7 KB, `/tiles` 453 KB (12 range requests, headers included)
 about 463 KB, not re-measured in a browser), and the
 page's own Inter and Space Grotesk fonts 71 KB. A phone-sized window was not measured.
 Owner decision (2026-12-17): `MAXZOOM=12`.
+
+Overview (2027-01-01, Protomaps build `20261231`; the basemap of the same build is 1,042,808,247
+bytes). `MAXZOOM=8` (336 tiles, 48,037,059 bytes) was measured first. The overview's tiles load wherever the view is, also where
+the basemap covers them; at z8 that roughly doubles the basemap bytes of a view. Range bytes served to headless
+Chromium until the first idle (header and directories included, tiles gzip as on the wire), overview vs
+basemap: 1280x720 without a region hint (z5.6) 414 KB vs 425 KB; 1280x720 with the Swiss start view
+(timezone `Europe/Zurich`, z7.4) 1.95 MB vs 1.25 MB; 390x844 190-196 KB vs 154-207 KB. Measured
+alternatives: `MAXZOOM=7` loads the same bytes at these views; `MAXZOOM=6` is a 2.6 MB file and 776 KB
+at the Swiss start view. JS heap at Zürich z16: about 16-30 MB more with the overview (z8); frame time
+while panning unchanged (60 fps in both). Owner decision (2027-01-01): `MAXZOOM=6` for the overview
+(+0.78 MB instead of +1.95 MB at the Swiss start view); grey-free at the corners, cities and seams of
+check M1/M2 and CH/DE pixel-identical (M3), rechecked with the z6 file.

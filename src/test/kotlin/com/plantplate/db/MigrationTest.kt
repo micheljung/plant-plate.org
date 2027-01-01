@@ -147,7 +147,7 @@ class MigrationTest {
    * recipient is left queued or sending (B3 freezes those as failed/internal; their mail keeps the state).
    */
   private fun assertV4(rowsBefore: Map<String, List<Any?>>, v3Columns: Boolean = false) {
-    assertEquals(5L, userVersion())
+    assertEquals(6L, userVersion())
     assertEquals(V5_INDEXES, indexNames())
     assertEquals(freshColumns(), columnNames("recipient"), "column order equals a fresh file's")
     assertEquals(listOf("pixel_token", "opened_at") + V3_COLUMNS, columnNames("recipient").takeLast(7))
@@ -406,7 +406,7 @@ class MigrationTest {
     assertEquals(4L, userVersion())
 
     openAndClose()
-    assertEquals(5L, userVersion())
+    assertEquals(6L, userVersion())
     assertEquals(outbox, query("SELECT * FROM outbox"), "live outbox rows are untouched")
     assertEquals(requests, query("SELECT * FROM request"))
     assertEquals(recipients, query("SELECT * FROM recipient"), "no backfill freezes a queued row")
@@ -416,15 +416,44 @@ class MigrationTest {
     assertEquals(outbox, query("SELECT * FROM outbox"))
   }
 
-  /** AC12: the chain-locations change has no schema change, a v5 file opens without a migration. */
+  /** A v5 file (no `request.basket_hash`) with live rows gains the column and its index; nothing is backfilled. */
   @Test
-  fun v5FileStaysAtUserVersion5() {
+  fun v5FileGainsTheBasketColumnWithoutABackfill() = runBlocking<Unit> {
+    val db = Database.open(path)
+    try {
+      val repo = RecipientRepository(db, clock)
+      val seed = Seed(repo, OutboxRepository(db, clock, Duration.ofSeconds(60), 10), testRequests(db, clock))
+      assertEquals(QueueResult.Queued, seed.enqueue("a@restaurant.ch", "de", business = Business("node/1", "Hiltl", "Zürich", null)))
+    } finally {
+      db.close()
+    }
+    val fresh = columnNames("request")
+    exec("DROP INDEX request_basket_hash", "ALTER TABLE request DROP COLUMN basket_hash", "PRAGMA user_version = 5")
+    val outbox = query("SELECT * FROM outbox")
+    val requests = query("SELECT * FROM request")
+    val recipients = query("SELECT * FROM recipient")
+
     openAndClose()
-    assertEquals(5L, userVersion())
+    assertEquals(6L, userVersion())
+    assertEquals(fresh, columnNames("request"), "column order equals a fresh file's")
+    assertEquals("basket_hash", fresh.last())
+    assertEquals(V5_INDEXES, indexNames())
+    assertEquals(requests.map { it + null }, query("SELECT * FROM request"))
+    assertEquals(outbox, query("SELECT * FROM outbox"), "the v4 backfill does not run again")
+    assertEquals(recipients, query("SELECT * FROM recipient"))
+    openAndClose()
+    assertEquals(outbox, query("SELECT * FROM outbox"))
+  }
+
+  /** A fresh file opens again without a migration. */
+  @Test
+  fun v6FileStaysAtUserVersion6() {
+    openAndClose()
+    assertEquals(6L, userVersion())
     val tables = query("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
     val indexes = indexNames()
     openAndClose()
-    assertEquals(5L, userVersion())
+    assertEquals(6L, userVersion())
     assertEquals(tables, query("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"))
     assertEquals(indexes, indexNames())
   }
@@ -483,7 +512,7 @@ class MigrationTest {
       "outbox_status_updated_at",
     )
 
-    val V5_INDEXES = V4_INDEXES + setOf("recipient_osm_ref", "osm_listing_country", "import_job_status")
+    val V5_INDEXES = V4_INDEXES + setOf("recipient_osm_ref", "osm_listing_country", "import_job_status", "request_basket_hash")
 
     /** The literal v3 DDL of `Recipient.sq`. */
     const val V3_RECIPIENT_TABLE = """CREATE TABLE IF NOT EXISTS recipient (

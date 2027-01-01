@@ -209,9 +209,10 @@ class LookupResolveTest {
         val body = response.bodyAsText()
         assertTrue("Temporarily unavailable" in body, body)
         assertTrue("We couldn't look up this place just now. Please try again in a few minutes." in body, body)
-        // A status page: Back to the landing page, no form, no script, the name not echoed.
+        // A status page: Back to the landing page, only the retry form (the pick again), no script, the name not echoed.
         assertTrue("href=\"/?lang=en\"" in body, body)
-        assertFalse("action=\"/lookup" in body || "name=\"osm\"" in body || "name=\"name\"" in body, body)
+        assertTrue("Try again" in body && "action=\"/lookup?lang=en\"" in body && "name=\"osm\"" in body, body)
+        assertFalse("action=\"/request" in body || "name=\"name\"" in body || "name=\"email\"" in body, body)
         assertFalse("<script" in body, label)
         assertFalse("Zq7Picked" in body, label)
         for (secret in listOf("zq7tag", "@")) assertFalse(secret in body, secret)

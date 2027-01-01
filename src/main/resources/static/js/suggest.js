@@ -18,9 +18,19 @@
    The address lookup behind [data-vg-lookup] is a further step with its own history entry (same
    hash): "Back", the button or the browser's, returns from it to the details, kept from the first
    load, and only from the details to the search.
-   Below 1200px a pin's pick opens the stage as a bottom sheet (.vg-sheet) inside the map frame, so
-   the card above the map keeps its height and the map does not move; "Back", an edit of the name,
-   an empty hash and a bfcache restore put the stage back after the form, as does crossing 1200px. */
+   Below 1200px, while the map runs (#vg-map shown, not .vg-map-off, its canvas built), a pick, from a
+   pin or from the suggestions, opens the stage as a bottom sheet (.vg-sheet) inside the map frame
+   (openSheet), so the card above the map keeps its height and the map does not move; a suggestion
+   pick also drops the name's focus (the on-screen keyboard closes) and scrolls the frame into view.
+   Otherwise a pick opens in the card. The map counts as running once its canvas exists, before it
+   has loaded: a map that fails after that leaves an open sheet in place until "Back" or an edit.
+   "Back", an edit of the name, an empty hash and a bfcache restore put the stage back after the
+   form, as does crossing 1200px.
+   The request basket (#vg-basket): "Add to list" on the request step keeps {ref, name, lookup,
+   hint, added} per place in localStorage under vg-basket, never an address. Its one form posts
+   every lookup id to /request. Positions reported dead (data-vg-expired) are looked up again, those
+   places only, and the list is sent once more. The accepted view (data-vg-sent) empties the list.
+   Without storage the basket stays hidden. */
 (function () {
   "use strict";
 
@@ -178,6 +188,16 @@
     name.value = item.name;
     osm.value = item.ref;
     close();
+    if (sheetMode()) {
+      name.blur();
+      openSheet(item.ref, coords(item));
+      /* On the next frame, once the keyboard has started to close; "nearest" keeps a taller frame's
+         bottom, the sheet, in view. */
+      window.requestAnimationFrame(function () {
+        mapFrame.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
+      });
+      return;
+    }
     focusMap(item.ref, coords(item));
     if (!inPlace) {
       announce(text("picked"));
@@ -231,13 +251,17 @@
     pickController = new AbortController();
     var mine = pickController;
     pickTimer = setTimeout(function () { mine.abort(); }, timeoutMs);
+    return post(target, body, mine.signal);
+  }
+
+  function post(target, body, signal) {
     return fetch(target, {
       method: "POST",
       body: body,
       credentials: "same-origin",
       redirect: "error",
       headers: { "X-VG-Fragment": "1" },
-      signal: mine.signal
+      signal: signal
     }).then(function (response) {
       var type = (response.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
       if (type !== "text/html" || response.headers.get("X-VG-Fragment") !== "1") throw new Error("shape");
@@ -274,6 +298,33 @@
     if (hero) hero.classList.remove("vg-picked");
     dock(false);
     clearHash();
+  }
+
+  function reducedMotion() {
+    return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  }
+
+  /* The hero map is shown and has built its canvas (it may still be loading). */
+  function mapRunning() {
+    var root = document.getElementById("vg-map");
+    return !!(root && !root.hidden && !root.classList.contains("vg-map-off") && mapFrame &&
+      mapFrame.querySelector("canvas"));
+  }
+
+  /* Below 1200px with the map running a pick opens as a sheet over the map, else in the card. */
+  function sheetMode() {
+    return inPlace && !!mapFrame && !(WIDE && WIDE.matches) && mapRunning();
+  }
+
+  /* Opens a pick as the sheet; both pick paths (pin and suggestion) end here. */
+  function openSheet(ref, point) {
+    /* A pick shown in the card first: the card returns to the search once, then the sheet takes over. */
+    if (!sheet && hero) hero.classList.remove("vg-picked");
+    dock(true);
+    markPicked(ref, false);
+    runDetails();
+    /* After the stage is open, so the map can leave room for the sheet. */
+    focusMap(ref, point);
   }
 
   /* Moves the stage into the map frame as a bottom sheet (on) or back after the form (off). */
@@ -333,6 +384,7 @@
       }) : null;
       focusMap(current, point);
     }
+    offerAdd();
     if (sheet && centre) reveal();
   }
 
@@ -340,8 +392,7 @@
   function reveal() {
     var box = stage.getBoundingClientRect();
     if (box.top >= 0 && box.bottom <= window.innerHeight) return;
-    var smooth = !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
-    stage.scrollIntoView({ block: "nearest", behavior: smooth ? "smooth" : "auto" });
+    stage.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
   }
 
   /* Only the request still waited for may swap: a late answer never replaces a newer view. */
@@ -397,13 +448,304 @@
     busy = token;
     var buttons = target.querySelectorAll("button");
     for (var i = 0; i < buttons.length; i++) buttons[i].disabled = true;
+    var ref = current;
     send(target.getAttribute("action"), body).then(function (html) {
       if (!finished(token)) return;
       swap(html);
+      /* Asked directly: the place needs no second request from the list. */
+      if (basketOn && result.querySelector("[data-vg-sent]")) removeItems([ref]);
     }).catch(function () {
       if (!finished(token)) return;
       failPick();
     });
+  }
+
+  /* The request basket. */
+  var BASKET_KEY = "vg-basket";
+  var LOOKUP_ID = /^[A-Za-z0-9_-]{1,64}$/;
+  var box = document.getElementById("vg-basket");
+  var card = box && box.querySelector("[data-vg-basket-card]");
+  var sent = box && box.querySelector("[data-vg-basket-result]");
+  var rows = card && card.querySelector("ul");
+  var sender = card && card.querySelector("form");
+  var note = card && card.querySelector("[data-vg-basket-status]");
+  var sendBlock = card && card.querySelector("[data-vg-basket-send]");
+  var languageBlock = card && card.querySelector("[data-vg-basket-languages]");
+  var max = box ? parseInt(box.getAttribute("data-vg-max"), 10) : 0;
+  var sending = false;
+  var basketOn = !!(inPlace && box && card && sent && rows && sender && note && sendBlock && languageBlock &&
+    max > 0 && window.SubmitEvent && "submitter" in window.SubmitEvent.prototype && storageWorks());
+
+  function label(key) {
+    return box.getAttribute("data-vg-msg-" + key) || "";
+  }
+
+  function storageWorks() {
+    try {
+      window.localStorage.setItem(BASKET_KEY + "-test", "1");
+      window.localStorage.removeItem(BASKET_KEY + "-test");
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function validEntry(entry) {
+    return entry && typeof entry.ref === "string" && REF.test(entry.ref) &&
+      typeof entry.name === "string" && entry.name !== "" &&
+      typeof entry.lookup === "string" && LOOKUP_ID.test(entry.lookup) &&
+      (entry.hint === "" || entry.hint === "de" || entry.hint === "en");
+  }
+
+  function readItems() {
+    try {
+      var stored = JSON.parse(window.localStorage.getItem(BASKET_KEY) || "[]");
+      return Array.isArray(stored) ? stored.filter(validEntry).slice(0, max) : [];
+    } catch (error) {
+      return [];
+    }
+  }
+
+  function writeItems(entries) {
+    try {
+      if (entries.length) window.localStorage.setItem(BASKET_KEY, JSON.stringify(entries));
+      else window.localStorage.removeItem(BASKET_KEY);
+    } catch (error) {
+      note.textContent = label("failed");
+    }
+    showItems();
+  }
+
+  function position(entries, ref) {
+    for (var i = 0; i < entries.length; i++) {
+      if (entries[i].ref === ref) return i;
+    }
+    return -1;
+  }
+
+  function removeItems(refs) {
+    writeItems(readItems().filter(function (entry) { return refs.indexOf(entry.ref) < 0; }));
+  }
+
+  function lockBasket(on) {
+    sending = on;
+    var buttons = card.querySelectorAll("button");
+    for (var i = 0; i < buttons.length; i++) buttons[i].disabled = on;
+    var add = result.querySelector("[data-vg-add-button]");
+    if (add) add.disabled = on;
+  }
+
+  function needsLanguage(entries) {
+    return entries.some(function (entry) { return entry.hint === ""; });
+  }
+
+  function showItems() {
+    var entries = readItems();
+    rows.textContent = "";
+    entries.forEach(function (entry) {
+      var row = document.createElement("li");
+      var title = document.createElement("span");
+      title.textContent = entry.name;
+      row.appendChild(title);
+      var remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "btn btn-link";
+      remove.textContent = label("remove");
+      remove.setAttribute("aria-label", label("remove") + ": " + entry.name);
+      remove.disabled = sending;
+      remove.addEventListener("click", function () {
+        note.textContent = "";
+        removeItems([entry.ref]);
+        if (!card.hidden) card.querySelector("h2").focus();
+      });
+      row.appendChild(remove);
+      rows.appendChild(row);
+    });
+    var ask = needsLanguage(entries);
+    sendBlock.hidden = ask;
+    languageBlock.hidden = !ask;
+    card.hidden = entries.length === 0;
+    box.hidden = entries.length === 0 && sent.hidden;
+  }
+
+  /* Reveals "Add to list" on a request step; a place already listed gets the fresh lookup id. */
+  function offerAdd() {
+    if (!basketOn) return;
+    var add = result.querySelector("[data-vg-add]");
+    if (!add) return;
+    add.hidden = false;
+    add.querySelector("[data-vg-add-button]").disabled = sending;
+    if (position(readItems(), add.getAttribute("data-vg-ref")) >= 0) addPlace(add);
+  }
+
+  function addPlace(add) {
+    if (sending) return;
+    var title = result.querySelector("h1");
+    var entry = {
+      ref: add.getAttribute("data-vg-ref"),
+      name: title ? title.textContent : "",
+      lookup: add.getAttribute("data-vg-lookup-id"),
+      hint: add.getAttribute("data-vg-language") || "",
+      added: Date.now()
+    };
+    if (!validEntry(entry)) return;
+    var entries = readItems();
+    var at = position(entries, entry.ref);
+    var message = add.querySelector("[data-vg-add-status]");
+    if (at < 0 && entries.length >= max) {
+      message.textContent = label("full");
+      add.querySelector("[data-vg-add-next]").hidden = false;
+      return;
+    }
+    if (at < 0) entries.push(entry);
+    else entries[at] = entry;
+    note.textContent = "";
+    sent.hidden = true;
+    sent.replaceChildren();
+    writeItems(entries);
+    message.textContent = label("added").replace("{n}", String(entries.length));
+    add.querySelector("[data-vg-add-button]").hidden = true;
+    add.querySelector("[data-vg-add-next]").hidden = false;
+  }
+
+  function showList() {
+    var target = card.hidden ? sent : card.querySelector("h2");
+    box.scrollIntoView({ block: "start" });
+    target.focus({ preventScroll: true });
+  }
+
+  /* One basket request with its own timeout, apart from the stage's. */
+  function basketPost(target, body) {
+    var aborter = new AbortController();
+    var limit = setTimeout(function () { aborter.abort(); }, timeoutMs);
+    return post(target, body, aborter.signal).then(function (html) {
+      clearTimeout(limit);
+      return new DOMParser().parseFromString(html, "text/html");
+    }, function (error) {
+      clearTimeout(limit);
+      throw error;
+    });
+  }
+
+  /* Looks the dead places up again, one after the other. Rejects with the name of the first one
+     that gives no request step; it stays on the list for the visitor to remove or retry. */
+  function refresh(entries) {
+    return entries.reduce(function (chain, entry) {
+      return chain.then(function () {
+        var body = new URLSearchParams();
+        body.set("osm", entry.ref);
+        return basketPost(form.getAttribute("action"), body).then(function (doc) {
+          var add = doc.querySelector("[data-vg-add]");
+          var stored = readItems();
+          var at = position(stored, entry.ref);
+          if (!add || add.getAttribute("data-vg-ref") !== entry.ref) throw { stale: entry.name };
+          if (at < 0) return;
+          stored[at].lookup = add.getAttribute("data-vg-lookup-id");
+          stored[at].hint = add.getAttribute("data-vg-language") || "";
+          writeItems(stored);
+        });
+      });
+    }, Promise.resolve());
+  }
+
+  function accept(doc, refs) {
+    var nodes = Array.prototype.slice.call(doc.body.childNodes);
+    sent.replaceChildren.apply(sent, nodes);
+    sent.hidden = false;
+    sender.reset();
+    note.textContent = "";
+    removeItems(refs);
+    var heading = sent.querySelector("h1, h2, h3");
+    if (heading && card.hidden) {
+      heading.setAttribute("tabindex", "-1");
+      heading.focus();
+    }
+  }
+
+  function refusal(doc) {
+    var message = doc.querySelector("#vg-request-error") || doc.querySelector("h1 + p");
+    return message ? message.textContent : label("failed");
+  }
+
+  function sendBasket(fields, language, retry) {
+    var entries = readItems();
+    if (!entries.length) return Promise.resolve();
+    if (needsLanguage(entries) && !language) {
+      note.textContent = label("language");
+      return Promise.resolve();
+    }
+    var body = new URLSearchParams(fields);
+    entries.forEach(function (entry) { body.append("lookup", entry.lookup); });
+    /* One place takes the single-request path, which always wants a language. */
+    if (language) body.set("language", language);
+    else if (entries.length === 1) body.set("language", entries[0].hint);
+    return basketPost(sender.getAttribute("action"), body).then(function (doc) {
+      if (doc.querySelector("[data-vg-sent]")) {
+        accept(doc, entries.map(function (entry) { return entry.ref; }));
+        return null;
+      }
+      var expired = doc.querySelector("[data-vg-expired]");
+      if (expired && retry) {
+        var dead = expired.getAttribute("data-vg-expired").split(",").map(function (index) {
+          return entries[parseInt(index, 10)];
+        }).filter(Boolean);
+        return refresh(dead).then(function () { return sendBasket(fields, language, false); });
+      }
+      note.textContent = refusal(doc);
+      return null;
+    });
+  }
+
+  if (basketOn) {
+    var address = card.querySelector("#vg-basket-email");
+    address.type = "email";
+    address.name = "email";
+    Array.prototype.forEach.call(languageBlock.querySelectorAll("button"), function (button) {
+      button.name = "language";
+    });
+    sender.addEventListener("submit", function (event) {
+      event.preventDefault();
+      if (sending) return;
+      var pressed = event.submitter;
+      var language = pressed && pressed.name === "language" ? pressed.value : "";
+      var fields = new URLSearchParams(new FormData(sender));
+      lockBasket(true);
+      note.textContent = label("sending");
+      sendBasket(fields, language, true).catch(function (error) {
+        note.textContent = error && error.stale ? label("stale").replace("{name}", error.stale) : label("failed");
+      }).then(function () {
+        lockBasket(false);
+        if (note.textContent === label("sending")) note.textContent = "";
+      });
+    });
+
+    card.querySelector("[data-vg-basket-empty]").addEventListener("click", function () {
+      note.textContent = "";
+      writeItems([]);
+      name.focus();
+    });
+
+    stage.addEventListener("click", function (event) {
+      var target = event.target && event.target.closest ? event.target : null;
+      var add = target ? target.closest("[data-vg-add]") : null;
+      if (!add) return;
+      if (target.closest("[data-vg-add-button]")) {
+        addPlace(add);
+        var next = add.querySelector("[data-vg-add-next]");
+        if (!next.hidden) focusQuietly(next.querySelector("[data-vg-more]"));
+      } else if (target.closest("[data-vg-more]") && !busy) {
+        clearMap();
+        restore(true);
+      } else if (target.closest("[data-vg-show]")) {
+        showList();
+      }
+    });
+
+    /* Another tab changed the list. */
+    window.addEventListener("storage", function (event) {
+      if (event.key === BASKET_KEY) showItems();
+    });
+    showItems();
   }
 
   function render(found) {
@@ -602,9 +944,9 @@
   }
 
   /* A pick handed over by the hero map (map.js, detail {name, ref}, optionally lon and lat): the
-     same flow as a picked suggestion. Below 1200px the stage opens as a sheet over the map (the card
-     above it is left as it is, so the map stays put); without the stage the filled form is scrolled
-     into view. From 1200px up the card over the map is already in view. */
+     same flow as a picked suggestion. Below 1200px the stage opens as a sheet over the map (openSheet;
+     the card above it is left as it is, so the map stays put); without the stage the filled form is
+     scrolled into view. From 1200px up the card over the map is already in view. */
   form.addEventListener("vg:pick", function (event) {
     var detail = event.detail;
     if (!detail || typeof detail.name !== "string" || detail.name === "" ||
@@ -617,22 +959,20 @@
     close();
     name.value = detail.name;
     osm.value = detail.ref;
-    var smooth = !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
-    var wide = !!(WIDE && WIDE.matches);
     if (!inPlace) {
       focusMap(detail.ref, coords(detail));
       announce(text("picked"));
-      if (!wide) form.scrollIntoView({ block: "start", behavior: smooth ? "smooth" : "auto" });
+      if (!(WIDE && WIDE.matches)) {
+        form.scrollIntoView({ block: "start", behavior: reducedMotion() ? "auto" : "smooth" });
+      }
       return;
     }
-    if (!wide && mapFrame) {
-      /* A pick shown in the card first: the card returns to the search once, then the sheet takes over. */
-      if (!sheet && hero) hero.classList.remove("vg-picked");
-      dock(true);
+    if (sheetMode()) {
+      openSheet(detail.ref, coords(detail));
+      return;
     }
     markPicked(detail.ref, false);
     runDetails();
-    /* After the stage is open, so the map can leave room for the sheet. */
     focusMap(detail.ref, coords(detail));
   });
 
@@ -685,6 +1025,7 @@
       osm.value = "";
       close();
       announce("");
+      if (basketOn) showItems();
     }
   });
 })();

@@ -136,6 +136,7 @@ fun Application.module(
   // Always, before any worker launch: a row left `sending` by a crash is never resent.
   val interrupted = runBlocking { outbox.failInterrupted() }
   if (interrupted > 0) log.warn("marked {} interrupted send(s) as failed", interrupted)
+  if (config.mailRedirectTo != null) log.warn("MAIL_REDIRECT_TO is set: every outgoing mail goes to the redirect address")
   // Always, right after: finish flows a stop interrupted between their statements. A failure here
   // (e.g. a broken disk) is logged and the app still starts, so /health can report it.
   val requests = RequestRepository(database, clock, config)

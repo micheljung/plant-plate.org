@@ -10,7 +10,8 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * One found match waiting for its request: the address and the business it belongs to ([osmId] like
  * `node/1`, [city] possibly null, [website] already reduced by rule W, [storableUrl]), plus [street]
- * and [websiteHost], only to show the place again with the request form after an invalid post.
+ * and [websiteHost], only to show the place again with the request form after an invalid post, and the
+ * mail [languageHint] a basket request uses for this place.
  * [toString] holds no field, so an entry can never reach a log.
  */
 class PendingMatch(
@@ -21,6 +22,7 @@ class PendingMatch(
   val website: String?,
   val street: String? = null,
   val websiteHost: String? = null,
+  val languageHint: String? = null,
 ) {
   override fun toString(): String = "PendingMatch"
 }

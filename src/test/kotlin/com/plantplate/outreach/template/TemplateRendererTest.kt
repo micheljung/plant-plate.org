@@ -111,13 +111,13 @@ class TemplateRendererTest {
   }
 
   @Test
-  fun previewShowsRawTokensInLabelledBox() {
+  fun previewShowsSampleValuesInLabelledBox() {
     val page = createHTML().html { body { preview(GermanTemplate, Lang.EN) } }
     assertTrue("<h2>Preview</h2>" in page && "Subject: " in page, "labels in the UI language")
     assertTrue("lang=\"de\"" in page, "the mail text keeps its own language")
     assertTrue("<h2>Vorschau</h2>" in createHTML().html { body { preview(GermanTemplate, Lang.DE) } })
-    assertTrue("{{Upload-URL}}" in page)
-    assertTrue("{{Website-URL}}" in page)
+    assertFalse("{{" in page, "no raw token")
+    assertTrue("plant-plate.org/upload/" in page && "plant-plate.org/catalogue" in page)
     assertTrue("Eine Idee für Ihre Speisekarte" in page)
     assertFalse("href=\"{{" in page, "preview must not render dead token links")
   }

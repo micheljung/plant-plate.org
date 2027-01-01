@@ -37,7 +37,7 @@ class Database internal constructor(val driver: SqlDriver) {
   }
 
   companion object {
-    private const val SCHEMA_VERSION = 5L
+    private const val SCHEMA_VERSION = 6L
 
     fun open(path: String): Database {
       File(path).absoluteFile.parentFile?.mkdirs()
@@ -71,12 +71,25 @@ class Database internal constructor(val driver: SqlDriver) {
       "delisted_at" to "INTEGER",
     )
 
+    /** The request columns added after v4, in CREATE order (`Request.sq`): v6 `basket_hash`. */
+    private val addedRequestColumns = listOf("basket_hash" to "TEXT")
+
+    /** The column names of [table]; empty when it does not exist. */
+    private fun columnsOf(driver: SqlDriver, table: String): Set<String> = driver.executeQuery(
+      identifier = null,
+      sql = "PRAGMA table_info($table)",
+      mapper = { cursor ->
+        QueryResult.Value(buildSet { while (cursor.next().value) add(cursor.getString(1)!!) })
+      },
+      parameters = 0,
+    ).value
+
     /**
-     * Brings a file at `user_version` 0 (new, or a v1 run that crashed before setting it), 1, 2, 3 or 4 to
+     * Brings a file at `user_version` 0 (new, or a v1 run that crashed before setting it), 1 to 5 to
      * [SCHEMA_VERSION]. Every step is one idempotent statement and `user_version` is set last, so a run
      * that crashed half-way is completed by the next one:
-     * 1. add each missing column of [addedColumns], in list order, if a recipient table already exists
-     *    (a partial upgrade thus still ends in CREATE order);
+     * 1. add each missing column of [addedColumns] and [addedRequestColumns], in list order, if the
+     *    table already exists (a partial upgrade thus still ends in CREATE order);
      * 2. give every row without one a pixel token (same 32 hex format as the app's tokens);
      * 3. Schema.create, all IF NOT EXISTS: new tables and indexes, existing ones are skipped;
      * 4. v4 backfill, each statement guarded by NOT EXISTS: B1 a `legacy` request per recipient, B2 its
@@ -84,7 +97,7 @@ class Database internal constructor(val driver: SqlDriver) {
      *    sending rows as failed/internal, so a pre-v4 binary on this file mails nothing.
      * v5 only adds tables and indexes (step 3): `osm_listing`, `osm_delisted`, `import_job` and
      * `recipient_osm_ref`; the backfill (step 4) runs only for a file below v4, so live outbox rows of a
-     * v4 file are never touched.
+     * v4 file are never touched. v6 adds `request.basket_hash` (step 1) and its index (step 3); no backfill.
      * The columns come first because Schema.create skips an existing recipient table and would then
      * fail on the pixel_token index of a v1-era table. A v4 or newer file never runs step 4 again.
      */
@@ -96,14 +109,7 @@ class Database internal constructor(val driver: SqlDriver) {
         parameters = 0,
       ).value
       if (version >= SCHEMA_VERSION) return
-      val columns = driver.executeQuery(
-        identifier = null,
-        sql = "PRAGMA table_info(recipient)",
-        mapper = { cursor ->
-          QueryResult.Value(buildSet { while (cursor.next().value) add(cursor.getString(1)) })
-        },
-        parameters = 0,
-      ).value
+      val columns = columnsOf(driver, "recipient")
       if (columns.isNotEmpty()) {
         for ((name, type) in addedColumns) {
           if (name !in columns) driver.execute(null, "ALTER TABLE recipient ADD COLUMN $name $type", 0)
@@ -113,6 +119,12 @@ class Database internal constructor(val driver: SqlDriver) {
           "UPDATE recipient SET pixel_token = lower(hex(randomblob(16))) WHERE pixel_token IS NULL",
           0,
         )
+      }
+      val requestColumns = columnsOf(driver, "request")
+      if (requestColumns.isNotEmpty()) {
+        for ((name, type) in addedRequestColumns) {
+          if (name !in requestColumns) driver.execute(null, "ALTER TABLE request ADD COLUMN $name $type", 0)
+        }
       }
       PlantPlateDb.Schema.create(driver)
       val db = PlantPlateDb(driver)
