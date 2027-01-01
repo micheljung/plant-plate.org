@@ -681,6 +681,45 @@ class PrivacyLogTest {
   }
 
   /**
+   * The visitor flow with `MAIL_REDIRECT_TO`: every mail goes to the redirect address, a confirm mail
+   * that fails with an exception naming it included; the address, its local part and its domain appear
+   * in no log event, no metric and no response body, and the fixed startup warning is logged.
+   */
+  @Test
+  fun noRedirectAddressInAnyLogEventMetricOrResponseBody() {
+    val redirect = "zq9redirect@zq9sink.ch"
+    val secrets = listOf(redirect, "zq9redirect", "zq9sink")
+    val bodies = mutableListOf<String>()
+    val metrics = StringBuilder()
+    TestModule("RATE_LIMIT_PER_HOUR" to "100", "MAIL_REDIRECT_TO" to redirect).use { m ->
+      m.placeSource.byId[OsmRef.parse("N990013")!!] = OsmPlace("node/990013", "Zq9Stube", null, "info@zq9stube.ch", place = "Bern")
+      testApplication {
+        install(m)
+        suspend fun keep(response: HttpResponse): HttpResponse = response.also { bodies += it.bodyAsText() }
+        val id = assertNotNull(lookupIdIn(keep(lookup(osm = "N990013")).bodyAsText()))
+        assertEquals(HttpStatusCode.OK, keep(request(id, email = "v@mailbox.ch", reply = true, notify = true)).status)
+        m.mailer.thenThrow(leakyException(redirect)).thenSucceed()
+        m.worker().processDue()
+        m.clock.advance(Duration.ofMinutes(10))
+        m.worker().processDue()
+        val token = assertNotNull(m.lastConfirmToken())
+        assertEquals(HttpStatusCode.OK, keep(client.get("/request/confirm/$token")).status)
+        assertEquals(HttpStatusCode.OK, keep(confirmRequest(token)).status)
+        m.clock.advance(Duration.ofMinutes(10))
+        m.worker().processDue()
+        val restaurant = assertNotNull(m.repo.findByAddress("info@zq9stube.ch"))
+        assertEquals("sent", m.outbox.restaurantMails(restaurant.id).single().status)
+        assertTrue(m.mailer.attempts.size >= 2 && m.mailer.attempts.all { it.to == redirect })
+        metrics.append(client.get("/metrics-micrometer").bodyAsText())
+      }
+    }
+    assertTrue(logs.list.any { it.formattedMessage == "MAIL_REDIRECT_TO is set: every outgoing mail goes to the redirect address" })
+    for (secret in secrets) assertTrue(secret !in metrics, "metrics leak the redirect address")
+    for (body in bodies) for (secret in secrets) assertTrue(secret !in body, "a response body leaks the redirect address")
+    assertNoneLogged(secrets)
+  }
+
+  /**
    * With the map enabled, the confirmed business's OSM ref is published in `/map/counts.json` (the body
    * may carry it) and appears in no log event and no metric.
    */

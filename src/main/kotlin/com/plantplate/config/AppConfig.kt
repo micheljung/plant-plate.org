@@ -2,6 +2,8 @@ package com.plantplate.config
 
 import com.plantplate.discovery.AddressPolicy
 import com.plantplate.discovery.SafeHttp
+import com.plantplate.outreach.AddressCheck
+import com.plantplate.outreach.EmailAddress
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.URI
 import java.time.Duration
@@ -132,6 +134,11 @@ data class AppConfig(
   val suggestTimeout: Duration,
   /** `SUGGEST_MAX_ROWS`: suggestion rows returned to the browser. */
   val suggestMaxRows: Int,
+  /**
+   * `MAIL_REDIRECT_TO`: every outgoing mail goes to this one address instead (e2e tests); not a gate.
+   * A [Secret] so a logged [AppConfig] never carries it.
+   */
+  val mailRedirectTo: Secret? = null,
 ) {
   companion object {
     private const val VISITOR_KEY_BYTES = 32
@@ -296,6 +303,16 @@ data class AppConfig(
           raw.toLongOrNull()?.takeIf { it >= 60 } ?: 60L.also { problems += "RESTAURANT_MIN_INTERVAL_SECONDS must be an integer >= 60" }
         } ?: 60L,
       )
+      val extraJunkDomains = junkDomains(value("EXTRA_JUNK_DOMAINS"))
+      // Plus tags allowed, the junk filter applies; the value is never echoed.
+      val mailRedirectTo = value("MAIL_REDIRECT_TO")?.let { raw ->
+        when (val checked = EmailAddress.check(raw, extraJunkDomains, allowPlusTag = true)) {
+          is AddressCheck.Valid -> Secret(checked.address)
+          is AddressCheck.Invalid -> null.also {
+            problems += "MAIL_REDIRECT_TO must be a valid e-mail address (no reserved or junk domain)"
+          }
+        }
+      }
       val lookupTimeout = seconds("LOOKUP_TIMEOUT_SECONDS", 25)
       val lookupLockWait = seconds("LOOKUP_LOCK_WAIT_SECONDS", 2)
       if (lookupLockWait >= lookupTimeout) problems += "LOOKUP_LOCK_WAIT_SECONDS must be less than LOOKUP_TIMEOUT_SECONDS"
@@ -337,7 +354,7 @@ data class AppConfig(
         websiteUrl = optionalUrl("WEBSITE_URL"),
         senderName = required("SENDER_NAME"),
         initiativeName = required("INITIATIVE_NAME"),
-        extraJunkDomains = junkDomains(value("EXTRA_JUNK_DOMAINS")),
+        extraJunkDomains = extraJunkDomains,
         trustForwardedHeaders = bool("TRUST_FORWARDED_HEADERS", false),
         trustedProxyCount = int("TRUSTED_PROXY_COUNT", 1),
         readReceiptEnabled = bool("READ_RECEIPT_ENABLED", false),
@@ -364,6 +381,7 @@ data class AppConfig(
         suggestGlobalPerHour = nonNegativeInt("SUGGEST_GLOBAL_PER_HOUR", 1800),
         suggestTimeout = seconds("SUGGEST_TIMEOUT_SECONDS", 3),
         suggestMaxRows = int("SUGGEST_MAX_ROWS", 6),
+        mailRedirectTo = mailRedirectTo,
       )
       if (problems.isNotEmpty()) throw ConfigException(problems)
       return config

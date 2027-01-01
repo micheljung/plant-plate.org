@@ -17,6 +17,8 @@ With JavaScript and browser storage the visitor may instead put up to 10 places 
 `VISITOR_MAIL_ENABLED` (the intake `POST /request`, the confirmation link and the confirm and notify
 mails; off: the pick shows the count and "requests are paused", `/request` and the link answer 503
 and store nothing) and `SENDING_ENABLED` (restaurant mails only; the RUNBOOK legal gate comes first).
+`MAIL_REDIRECT_TO` (optional, not a gate; `RedirectingMailer`, applied in the `OutreachWorker` constructor) sends
+every mail to one address for end-to-end tests and records plain `sent` (RUNBOOK env table).
 There is no flag for the lookup: it is always on, `LOOKUP_GLOBAL_PER_HOUR=0` pauses it.
 While the visitor types a name, a first-party script asks our server (`POST /suggest`) for
 suggestions from Photon (komoot, OSM data; the browser never contacts Photon; with `TILES_BASE_URL` the browser does contact the tile host for the hero map, and `/privacy` names that host); a pick posts its OSM
@@ -228,7 +230,7 @@ expires. A restaurant mail never carries the visitor's address in its text; only
 the Reply-To header. No response echoes the visitor's address or a confirm token, and none tells whether
 an address asked before (one neutral page); no lookup response echoes the
 posted name (`PrivacyLogTest` posts a sentinel name); suggestions store nothing (`/privacy` always discloses Photon, and with `TILES_BASE_URL` the tile host, its sight of visitor IPs and `/map/counts.json`). Never
-logged or put in metrics: client IPs, full addresses, upload tokens, pixel tokens, OIDC codes, state, nonces,
+logged or put in metrics: client IPs, full addresses, the `MAIL_REDIRECT_TO` address, upload tokens, pixel tokens, OIDC codes, state, nonces,
 verifiers, ID tokens, lookup ids, the lookup's posted name, typed suggestion fragments, suggestion rows (including their optional coordinates) and OSM refs, found candidate data, scraped page text, address hits and their contexts, bare hosts of lookup scrapes, admin subjects, session or CSRF values and candidate names, addresses and URLs, business names,
 cities, websites and OSM refs of confirmed businesses, menu URLs and notes, visitor addresses, their
 local parts and their domains, confirm tokens, `visitor_hash`/`rate_hash` values, ciphertexts and
