@@ -123,8 +123,9 @@ class RequestConfirmTest {
       assertEquals(listOf("Reply-To: $visitor"), headers(restaurantWire, "Reply-To"))
       assertEquals(listOf("From: Sender <sender@plant-plate.test>"), headers(restaurantWire, "From"))
       val text = restaurantMail.textBody.replace("\n", " ")
-      assertTrue("inzwischen 1 Anfrage." in text && "(höchstens 10 pro Tag)" in text, text)
-      assertTrue("direkt den Gast" in text, text)
+      // The guest text; one request: no count line. The visitor answers through the Reply-To header only.
+      assertEquals("Ein pflanzliches Gericht für meinen Besuch?", restaurantMail.subject)
+      assertTrue("ich würde gern bei Ihnen essen" in text && "nicht allein" !in text, text)
       assertFalse("zq5visitor" in restaurantMail.textBody + restaurantMail.htmlBody + restaurantMail.subject)
       assertEquals(listOf("sent"), t.outbox.restaurantMails(recipient.id).map { it.status })
       assertEquals(2, mailer.sent.size)
@@ -215,7 +216,8 @@ class RequestConfirmTest {
     val de = client.get("/no-reaction?lang=de").bodyAsText()
     assertTrue("2 Personen haben schon gefragt." in de && "1 Person hat schon gefragt." in de, de)
     for (path in listOf("/", "/catalogue", "/?lang=de", "/catalogue?lang=de")) {
-      val body = client.get(path).bodyAsText()
+      // The landing page's mail preview shows a fixed sample count line ("3 Gäste haben schon gefragt"), no real count.
+      val body = client.get(path).bodyAsText().replace(Regex("""<section class="mail-preview card card-body">.*?</section>""", RegexOption.DOT_MATCHES_ALL), "")
       for (phrase in listOf("have asked", "has asked", "be the first", "schon gefragt", "sei die erste")) assertFalse(phrase in body, "$path: $phrase")
     }
     // The pick shows it too: an unconfirmed request does not count.

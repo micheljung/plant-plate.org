@@ -1,96 +1,79 @@
 package com.plantplate.outreach.template
 
-import com.plantplate.outreach.template.Inline.Bold
 import com.plantplate.outreach.template.Inline.LineBreak
 import com.plantplate.outreach.template.Inline.Link
 import com.plantplate.outreach.template.Inline.Text
 
-/** The authoritative German outreach e-mail (name-free copy, plan D1). */
+/**
+ * The authoritative German restaurant mail for a guest's request: a short note in the guest's voice
+ * (disclosed in the footer), name-free. `{{Anzahl-Satz}}` is empty below two requests (its paragraph is
+ * then dropped); the upload paragraph goes only to a named recipient.
+ */
 val GermanTemplate = OutreachTemplate(
   language = "de",
-  subject = "Eine Idee für Ihre Speisekarte",
+  subject = "Ein pflanzliches Gericht für meinen Besuch?",
   paragraphs = listOf(
-    Paragraph(Text("Guten Tag,")),
+    Paragraph(Text("Guten Tag")),
     Paragraph(
       Text(
-        "wir sind eine kleine Gruppe von Freiwilligen und schreiben Ihnen aus einem " +
-          "einfachen Grund: Wir möchten, dass pflanzliche Gerichte überall ein Stück " +
-          "selbstverständlicher werden – und Gastronomien wie Ihre spielen dabei die Hauptrolle.",
+        "ich würde gern bei Ihnen essen, esse aber pflanzlich. Hätten Sie ein Gericht ohne tierische Produkte, " +
+          "das auf der Karte so gekennzeichnet ist?",
       ),
     ),
+    Paragraph(Text("{{Anzahl-Satz}}")),
     Paragraph(
-      Text("Vorab, damit es keine Missverständnisse gibt: "),
-      Bold("Wir verkaufen nichts."),
       Text(
-        " Hinter dieser Nachricht steht kein Unternehmen, kein Produkt und keine Rechnung – " +
-          "nur ein ehrenamtliches Projekt. {{Anlass}} Für jede " +
-          "weitere Anfrage erhalten Sie eine solche Nachricht{{Tageslimit}}, bis Sie über Ihren Link " +
-          "unten geantwortet haben; danach schreiben wir Ihnen nicht mehr. {{Antwort-Hinweis}}",
+        "Falls ja (oder sobald es so weit ist), zeigen Sie es hier mit einem Link oder Foto der Karte. " +
+          "Dann empfehlen wir Sie in unserem Verzeichnis:",
       ),
-    ),
-    Paragraph(
-      Text("Immer mehr Gäste suchen gezielt nach pflanzlichen Gerichten – aus ganz unterschiedlichen Gründen: "),
-      Bold(
-        "der Umwelt zuliebe, wegen einer Laktose- oder anderen Unverträglichkeit " +
-          "gegenüber tierischen Produkten, aus gesundheitlichen Überlegungen oder einfach " +
-          "aus Neugier.",
-      ),
-      Text(" Das ist längst keine kleine Randgruppe mehr."),
-    ),
-    Paragraph(
-      Text("Und oft gibt genau diese Person den Ausschlag: Eine Gruppe von vier bis sechs Personen sucht ein Lokal, und "),
-      Bold("wer weitgehend auf tierische Produkte verzichtet, entscheidet mit, wohin alle gehen."),
-      Text(
-        " Fehlt ein passendes Gericht, zieht die ganze Runde weiter – schade um einen Tisch, " +
-          "der eigentlich zu Ihnen gehört hätte.",
-      ),
-    ),
-    Paragraph(
-      Text("Das Schöne daran: Es braucht keine neue Küche und keine zweite Speisekarte. Oft genügt "),
-      Bold("ein einziges, gut gemachtes pflanzliches Gericht"),
-      Text("."),
-    ),
-    Paragraph(
-      Bold("Ein Punkt ist dabei entscheidend:"),
-      Text(" Es reicht nicht, ein solches Gericht anzubieten – es muss auf der Karte "),
-      Bold("klar gekennzeichnet"),
-      Text(
-        " sein. Ohne deutliche Markierung wird es von genau den Gästen übersehen, für die es " +
-          "gedacht ist. Erst die sichtbare Kennzeichnung macht daraus einen Grund, bei Ihnen zu " +
-          "reservieren.",
-      ),
-    ),
-    Paragraph(
-      Text("Damit das mühelos gelingt, stellen wir Ihnen "),
-      Bold("kostenlose, einheitliche Symbole"),
-      Text(
-        " zum Kennzeichnen pflanzlicher und vegetarischer Gerichte bereit – frei zum " +
-          "Herunterladen und Verwenden. Zusammen mit einfachen, risikoarmen Ideen für den " +
-          "ersten Schritt finden Sie alles hier:",
-      ),
-    ),
-    Paragraph(Link("{{Website-URL}}", "→ {{Website-URL}}", bold = true)),
-    Paragraph(Text("Kostenlos, ohne Anmeldung. Ob Sie etwas davon übernehmen, entscheiden natürlich ganz allein Sie.")),
-    Paragraph(
-      Text("Und noch etwas: Wir führen ein öffentliches Verzeichnis von Restaurants, die pflanzliche Gerichte "),
-      Bold("klar gekennzeichnet"),
-      Text(" anbieten – als Orientierung für Gäste, die gezielt danach suchen: "),
-      Link("{{Verzeichnis-URL}}", "{{Verzeichnis-URL}}"),
-      Text(
-        ". Wenn Sie dort erscheinen möchten, bestätigen Sie es einfach über Ihren persönlichen " +
-          "Link, der nur für Ihr Haus gültig ist – gern mit einem Link zu Ihrer gekennzeichneten " +
-          "Speisekarte oder einer kurzen Notiz:",
-      ),
-    ),
-    Paragraph(Link("{{Upload-URL}}", "→ {{Upload-URL}}", bold = true)),
-    Paragraph(
-      Text("Herzliche Grüsse"),
       LineBreak,
-      Text("{{Absendername}}"),
+      Link("{{Upload-URL}}", "{{Upload-URL}}"),
+      requiresUpload = true,
+    ),
+    Paragraph(Text("Ein einziges Gericht reicht. Ich freue mich darauf.")),
+    Paragraph(Text("Freundliche Grüsse"), LineBreak, Text("ein Gast")),
+    Paragraph(Text("P.S. Ideen und kostenlose Symbole für die Karte: "), Link("{{Website-URL}}", "{{Website-URL}}")),
+    Paragraph(
+      Text("--"),
       LineBreak,
-      Text("im Namen der Initiative {{Initiativenname}}"),
+      Text("Im Auftrag eines Gastes über plant-plate.org gesendet. Keine weiteren Mails: "),
+      Link("{{Abmelde-URL}}", "{{Abmelde-URL}}"),
+    ),
+  ),
+)
+
+/**
+ * The German restaurant mail without a guest behind it (an admin approval, a nameless legacy request):
+ * the guest structure in a "wir Gäste" voice, no count line, a footer without "im Auftrag eines Gastes".
+ */
+val GermanAdminTemplate = OutreachTemplate(
+  language = "de",
+  subject = "Ein pflanzliches Gericht auf Ihrer Karte?",
+  paragraphs = listOf(
+    Paragraph(Text("Guten Tag")),
+    Paragraph(
+      Text(
+        "wir Gäste würden gern bei Ihnen essen, essen aber pflanzlich. Hätten Sie ein Gericht ohne tierische " +
+          "Produkte, das auf der Karte so gekennzeichnet ist?",
+      ),
+    ),
+    Paragraph(
+      Text(
+        "Falls ja (oder sobald es so weit ist), zeigen Sie es hier mit einem Link oder Foto der Karte. " +
+          "Dann empfehlen wir Sie in unserem Verzeichnis:",
+      ),
       LineBreak,
-      Link("{{Website-URL}}", "{{Website-URL}}"),
+      Link("{{Upload-URL}}", "{{Upload-URL}}"),
+      requiresUpload = true,
+    ),
+    Paragraph(Text("Ein einziges Gericht reicht. Wir freuen uns darauf.")),
+    Paragraph(Text("Freundliche Grüsse"), LineBreak, Text("das Team von plant-plate.org")),
+    Paragraph(Text("P.S. Ideen und kostenlose Symbole für die Karte: "), Link("{{Website-URL}}", "{{Website-URL}}")),
+    Paragraph(
+      Text("--"),
+      LineBreak,
+      Text("Über plant-plate.org gesendet. Keine weiteren Mails: "),
+      Link("{{Abmelde-URL}}", "{{Abmelde-URL}}"),
     ),
   ),
 )

@@ -66,12 +66,20 @@ class VisitorMailWorkerTest {
     assertEquals(1.0, counter("outreach.sent", "mail", "confirm"))
   }
 
+  /**
+   * An admin request gets the "wir Gäste" text without a count line and, to its nameless recipient, no
+   * upload paragraph; a later visitor request names the recipient and its mail is the guest text with the
+   * upload link.
+   */
   @Test
   fun anAdminRequestNeverClaimsAGuestAndALaterVisitorRequestDoes() = runBlocking<Unit> {
-    val guest = Regex("""\b(ein|einen|der|den|dem|des) Gast\b|\b(a|the) guest\b""", RegexOption.IGNORE_CASE)
-    for ((language, ownInitiative, guestAsked) in listOf(
-      Triple("de", "Wir schreiben Ihnen aus eigener Initiative.", "weil ein Gast über plant-plate.org nach pflanzlichen Gerichten bei Ihnen gefragt hat – inzwischen 1 Anfrage."),
-      Triple("en", "We are writing to you on our own initiative.", "because a guest asked about plant-based dishes at your place through plant-plate.org – 1 request so far."),
+    val banned = mapOf(
+      "de" to listOf("ein gast", "eines gastes", "im auftrag", "ich würde", "ich bin nicht allein", "ich freue mich", "ich esse"),
+      "en" to listOf("a guest", "on behalf of", "i would", "i'm not alone", "i am not alone", "i look forward", "i eat"),
+    )
+    for ((language, adminSubject, guestSubject) in listOf(
+      Triple("de", "Ein pflanzliches Gericht auf Ihrer Karte?", "Ein pflanzliches Gericht für meinen Besuch?"),
+      Triple("en", "A plant-based dish on your menu?", "A plant-based dish for my visit?"),
     )) {
       val address = "info@$language-admin.ch"
       t.seed.queued(address, language)
@@ -80,17 +88,15 @@ class VisitorMailWorkerTest {
       worker().processDue()
       val admin = t.mailer.sent.last()
       assertEquals(address, admin.to)
-      for (body in listOf(admin.textBody, admin.htmlBody)) {
-        val text = body.replace("\n", " ")
-        assertTrue(ownInitiative in text, text)
-        assertFalse(guest.containsMatchIn(text), "$language: $text")
-        assertFalse(Regex("""\b\d+ (Anfrage|Anfragen|request|requests)\b""").containsMatchIn(text), "$language: no count: $text")
-        assertFalse("Gast" in text.replace("Gastronomien", ""), "$language: $text")
-        assertFalse("guest who" in text || "guest did" in text, "$language: $text")
+      assertEquals(adminSubject, admin.subject)
+      for (body in listOf(admin.subject, admin.textBody, admin.htmlBody)) {
+        for (phrase in banned.getValue(language)) assertFalse(phrase in body.lowercase(), "$language: $phrase")
+        // The recipient is nameless: its upload link would not work, so the mail carries none.
+        for (phrase in listOf("/upload/", "verzeichnis", "directory")) assertFalse(phrase in body.lowercase(), "$language: $phrase")
+        assertTrue("/optout/" in body || body == admin.subject)
       }
-      assertTrue(RestaurantPhrases.replyNote(language, toGuest = false, guestRequested = false) in admin.textBody.replace("\n", " "))
 
-      // A visitor confirms later: that request's restaurant mail says a guest asked.
+      // A visitor confirms later: that request's restaurant mail is the guest text, with the upload link.
       val token = assertNotNull(requests.intake("v-$language@mailbox.ch", address, language = language))
       worker().processDue()
       requests.confirmAndComplete(token)
@@ -98,9 +104,9 @@ class VisitorMailWorkerTest {
       worker().processDue()
       val visitorMail = t.mailer.sent.last()
       assertEquals(address, visitorMail.to)
-      val text = visitorMail.textBody.replace("\n", " ")
-      assertTrue(guestAsked in text, text)
-      assertFalse(ownInitiative in text, text)
+      assertEquals(guestSubject, visitorMail.subject)
+      assertTrue("https://plant-plate.test/upload/${t.seed.recipient(address).upload_token}" in visitorMail.textBody)
+      assertFalse("nicht allein" in visitorMail.textBody || "not alone" in visitorMail.textBody, "one request: no count line")
     }
   }
 
@@ -219,11 +225,11 @@ class VisitorMailWorkerTest {
     assertEquals(1.0, counter("outreach.reply_to.dropped"))
   }
 
+  /** The mail text no longer says where a reply goes; a wiped address only drops the Reply-To header. */
   @Test
-  fun aWipedOrUnreadableAddressWithConsentNeverSaysTheGuestDidNotShareAndWithoutConsentItDoes() = runBlocking<Unit> {
+  fun aWipedAddressWithConsentDropsOnlyTheReplyToAndTheTextIsTheSameWithoutConsent() = runBlocking<Unit> {
     module("VISITOR_MAIL_ENABLED" to "false")
     val requests = requests()
-    val notShared = Regex("nicht freigegeben|did not share")
     for ((language, restaurant) in listOf("de" to "info@de-wipe.ch", "en" to "info@en-wipe.ch")) {
       val token = assertNotNull(requests.intake("v@mailbox.ch", restaurant, language = language, reply = true))
       requests.confirmAndComplete(token)
@@ -235,12 +241,11 @@ class VisitorMailWorkerTest {
     for (language in listOf("de", "en")) {
       val wiped = t.mailer.sent.single { it.to == "info@$language-wipe.ch" }
       assertNull(wiped.replyTo)
-      for (part in listOf(wiped.textBody, wiped.htmlBody)) assertFalse(notShared.containsMatchIn(part), part)
-      val neutral = if (language == "de") "Eine Antwort auf diese Mail erreicht nur uns." else "A reply to this e-mail reaches only us."
-      assertTrue(neutral in wiped.textBody.replace("\n", " "), wiped.textBody)
       val declined = t.mailer.sent.single { it.to == "info@$language-no.ch" }
       assertNull(declined.replyTo)
-      for (part in listOf(declined.textBody, declined.htmlBody)) assertTrue(notShared.containsMatchIn(part), part)
+      // Same text apart from the restaurant's own links (upload and opt-out tokens).
+      fun strip(s: String) = s.replace(Regex("""/(upload|optout)/[A-Za-z0-9_-]+"""), "/$1/TOKEN")
+      assertEquals(strip(declined.textBody), strip(wiped.textBody), language)
     }
   }
 

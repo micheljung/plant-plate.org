@@ -488,15 +488,13 @@ class UploadTest {
   }
 
   @Test
-  fun mailDirectoryUrlOpensTheCatalogue() = testApplication {
+  fun mailOptOutUrlOpensTheOptOutPage() = testApplication {
     install(t)
     val text = mailOfAConfirmedRestaurant()
-    // {{Verzeichnis-URL}} is derived from PUBLIC_BASE_URL and opens the catalogue in the same app.
-    val url = "${t.config.publicBaseUrl}/catalogue"
-    assertTrue(url in text)
-    assertNull(Regex("""https://plant-plate\.test/verzeichnis""").find(text))
-    val catalogue = client.get(url.removePrefix(t.config.publicBaseUrl))
-    assertEquals(HttpStatusCode.OK, catalogue.status)
-    assertTrue("Directory of plant-based options" in catalogue.bodyAsText())
+    // {{Abmelde-URL}} is derived from PUBLIC_BASE_URL and the recipient's token and opens the opt-out page.
+    val url = assertNotNull(Regex("""https://plant-plate\.test/optout/[A-Za-z0-9_-]{22}""").find(text)).value
+    val page = client.get(url.removePrefix(t.config.publicBaseUrl))
+    assertEquals(HttpStatusCode.OK, page.status)
+    assertTrue("No further e-mails" in page.bodyAsText())
   }
 }

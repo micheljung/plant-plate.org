@@ -245,12 +245,14 @@ class LandingPageTest {
     // The UI language's mail first, the other one folded into <details>; labels in the UI language.
     assertEquals(2, Regex("<h2>Preview</h2>").findAll(body).count())
     val details = body.substringAfter("<details", "").substringBefore("</details>")
-    assertTrue("An idea for your menu" in body.substringBefore("<details"))
-    assertTrue("Eine Idee für Ihre Speisekarte" in details && "Show the e-mail in German" in details)
+    assertTrue("A plant-based dish for my visit?" in body.substringBefore("<details"))
+    assertTrue("Ein pflanzliches Gericht für meinen Besuch?" in details && "Show the e-mail in German" in details)
     assertTrue("lang=\"de\"" in details && "lang=\"en\"" in body)
     assertTrue("{{" !in body, "raw token in the preview")
-    assertTrue("plant-plate.org/catalogue" in body && "plant-plate.org/upload/" in body)
-    assertTrue("a guest asked" in body.substringBefore("<details") && "ein Gast" in details)
+    assertTrue("plant-plate.org/upload/" in body && "plant-plate.org/optout/" in body)
+    // The sample count line (3 guests) and the disclosed guest voice, in both languages.
+    assertTrue("not alone: 3 guests have already asked." in body.substringBefore("<details") && "a guest" in body.substringBefore("<details"))
+    assertTrue("Ich bin nicht allein: 3 Gäste haben schon gefragt." in details && "ein Gast" in details)
     for (value in listOfNotNull(t.config.websiteUrl, t.config.senderName)) {
       assertTrue(value !in body, value)
     }

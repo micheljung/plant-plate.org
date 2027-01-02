@@ -1,5 +1,6 @@
 package com.plantplate.outreach
 
+import com.plantplate.support.anotherRequest
 import com.plantplate.support.testRequests
 import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
@@ -12,6 +13,7 @@ import com.plantplate.config.AppConfig
 import com.plantplate.mail.FailureKind
 import com.plantplate.mail.MailerException
 import com.plantplate.outreach.template.OutreachTemplate
+import com.plantplate.outreach.template.Placeholder
 import com.plantplate.outreach.template.RenderedMail
 import com.plantplate.outreach.template.TemplateRenderer
 import com.plantplate.support.FakeMailer
@@ -102,19 +104,23 @@ class OutreachWorkerTest {
 
   @Test
   fun successSendsRenderedMailInChosenLanguageAndMarksSent() = runBlocking<Unit> {
-    queue("info@a.ch")
+    // A guest's request (a named recipient) and an admin request (nameless), each in its language.
+    seed.queued("info@a.ch", business = Business("node/1", "A", "Bern", null))
     queue("info@b.ch", language = "en")
     worker().processDue()
 
     assertEquals(2, mailer.sent.size)
     val de = mailer.sent.single { it.to == "info@a.ch" }
     val en = mailer.sent.single { it.to == "info@b.ch" }
-    assertEquals("Eine Idee für Ihre Speisekarte", de.subject)
-    assertEquals("An idea for your menu", en.subject)
+    assertEquals("Ein pflanzliches Gericht für meinen Besuch?", de.subject)
+    assertEquals("A plant-based dish on your menu?", en.subject)
     for (mail in listOf(de, en)) {
       for (part in listOf(mail.subject, mail.textBody, mail.htmlBody)) assertFalse("{{" in part)
     }
     assertTrue("https://plant-plate.test/upload/${recipient("info@a.ch").upload_token}" in de.textBody)
+    assertTrue("https://plant-plate.test/optout/${recipient("info@a.ch").upload_token}" in de.textBody)
+    assertFalse("/upload/" in en.textBody, "a nameless recipient gets no upload link")
+    assertTrue("https://plant-plate.test/optout/${recipient("info@b.ch").upload_token}" in en.textBody)
     for (a in listOf("info@a.ch", "info@b.ch")) {
       val r = row(a)
       assertEquals("sent", r.status)
@@ -126,6 +132,20 @@ class OutreachWorkerTest {
     assertTrue(registry.find("outreach.sent").counters().all { c -> c.id.tags.map { it.key } == listOf("mail") })
     assertTrue(errors().isEmpty())
     assertNoAddressLogged("info@a.ch", "info@b.ch")
+  }
+
+  /** The count line appears from the second guest on: one mail per confirmed request, each with the count at send time. */
+  @Test
+  fun theSecondGuestsMailSaysTwoGuestsHaveAsked() = runBlocking<Unit> {
+    seed.queued("info@a.ch", business = Business("node/1", "A", "Bern", null))
+    worker().processDue()
+    clock.advance(Duration.ofMinutes(2))
+    checkNotNull(anotherRequest(db, clock, "info@a.ch"))
+    worker().processDue()
+    val (first, second) = mailer.sent.filter { it.to == "info@a.ch" }
+    assertFalse("nicht allein" in first.textBody + first.htmlBody)
+    assertTrue("Ich bin nicht allein: 2 Gäste haben schon gefragt." in second.textBody, second.textBody)
+    assertTrue("Ich bin nicht allein: 2 Gäste haben schon gefragt." in second.htmlBody)
   }
 
   @Test
@@ -341,9 +361,9 @@ class OutreachWorkerTest {
   }
 
   @Test
-  fun unresolvedPlaceholderFromConfigIsARenderFailure() = runBlocking<Unit> {
+  fun anUnresolvedPlaceholderIsARenderFailure() = runBlocking<Unit> {
     queue("info@a.ch")
-    worker(testConfig("SENDER_NAME" to "{{Absendername}}")).processDue()
+    worker(renderer = { template, values -> TemplateRenderer.render(template, values - Placeholder.UNSUBSCRIBE_URL) }).processDue()
     assertEquals("internal", row("info@a.ch").failure_kind)
     assertTrue(mailer.attempts.isEmpty())
   }

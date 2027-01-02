@@ -251,7 +251,7 @@ class UiLanguageTest {
       assertTrue("action=\"/lookup?lang=de\"" in explicit)
       assertTrue("<a href=\"/?lang=de\" class=\"navbar-brand vg-brand\"" in explicit)
       assertTrue("href=\"/impressum?lang=de\"" in explicit && "href=\"/privacy?lang=de\"" in explicit)
-      assertTrue("Die E-Mail auf Englisch anzeigen" in explicit && "Eine Idee für Ihre Speisekarte" in text(explicit))
+      assertTrue("Die E-Mail auf Englisch anzeigen" in explicit && "Ein pflanzliches Gericht für meinen Besuch?" in text(explicit))
 
       t.finds("a@restaurant.ch")
       val explicitMatches = lookup(osm = "N1", path = "/lookup?lang=de").bodyAsText()

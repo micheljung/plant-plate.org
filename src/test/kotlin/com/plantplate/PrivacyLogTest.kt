@@ -664,7 +664,7 @@ class PrivacyLogTest {
         for (secret in secrets) {
           assertTrue(secret !in restaurantMail.textBody + restaurantMail.htmlBody + restaurantMail.subject, "the restaurant mail leaks a secret")
         }
-        assertTrue("inzwischen 1 Anfrage." in restaurantMail.textBody.replace("\n", " "), restaurantMail.textBody)
+        assertTrue("ich würde gern bei Ihnen essen" in restaurantMail.textBody.replace("\n", " "), restaurantMail.textBody)
         metrics.append(client.get("/metrics-micrometer").bodyAsText())
       }
     }
@@ -796,7 +796,7 @@ class PrivacyLogTest {
         val mail = m.mailer.sent.single { it.to == "info@zq9bistro.ch" }
         assertEquals(visitor, mail.replyTo)
         assertTrue("zq9" !in (mail.textBody + mail.htmlBody + mail.subject).replace("zq9bistro", ""), "the address only as Reply-To")
-        assertTrue("directly to the guest" in mail.textBody || "direkt den Gast" in mail.textBody, mail.textBody)
+        assertTrue("/optout/" in mail.textBody, mail.textBody)
       }
     }
     assertNoneLogged(listOf(visitor, "zq9visitor", "zq9sentinel"))

@@ -8,6 +8,7 @@ import com.plantplate.support.intake
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -62,9 +63,12 @@ class MailRedirectTest {
     parameters = 0,
   ).value
 
-  /** The confirm and upload tokens are random per run; everything else in a body must match. */
+  /**
+   * The confirm and upload tokens are random per run, and the opt-out link is a dead one under the
+   * redirect; everything else in a body must match.
+   */
   private fun OutgoingMail.comparable(): OutgoingMail {
-    fun strip(s: String) = s.replace(Regex("""/(request/confirm|upload)/[A-Za-z0-9_-]+"""), "/$1/TOKEN")
+    fun strip(s: String) = s.replace(Regex("""/(request/confirm|upload|optout)/[A-Za-z0-9_-]+"""), "/$1/TOKEN")
     return copy(to = "", subject = subject.removePrefix("[to: $visitor] ").removePrefix("[to: $restaurant] "), textBody = strip(textBody), htmlBody = strip(htmlBody))
   }
 
@@ -98,6 +102,18 @@ class MailRedirectTest {
       val restaurantMail = redirected.mails[1]
       if (reply) assertEquals(visitor, restaurantMail.replyTo) else assertNull(restaurantMail.replyTo)
     }
+  }
+
+  /** A redirected restaurant mail's opt-out link is dead, so a test recipient cannot opt out the real restaurant. */
+  @Test
+  fun theOptOutLinkIsDeadUnderTheRedirect() {
+    val redirected = flow(reply = false, "MAIL_REDIRECT_TO" to redirect).mails[1]
+    for (body in listOf(redirected.textBody, redirected.htmlBody)) {
+      assertTrue("https://plant-plate.test/optout/redirect-test" in body, body)
+      assertFalse(Regex("""/optout/[A-Za-z0-9_-]{22}\b""").containsMatchIn(body), "no real token in the opt-out link")
+    }
+    val plain = flow(reply = false).mails[1]
+    assertTrue(Regex("""https://plant-plate\.test/optout/[A-Za-z0-9_-]{22}""").containsMatchIn(plain.textBody))
   }
 
   @Test

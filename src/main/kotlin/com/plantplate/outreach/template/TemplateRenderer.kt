@@ -26,22 +26,15 @@ class UnresolvedPlaceholderException : IllegalStateException("unresolved {{…}}
 object TemplateRenderer {
   /**
    * Substitutes `{{name}}` with `values[name]` everywhere and renders subject, plain text and HTML
-   * (escaped by kotlinx.html). A [Placeholder.PIXEL_URL] value adds a 1x1 image at the end of the
+   * (escaped by kotlinx.html). A paragraph marked [Paragraph.requiresUpload] is left out when [values]
+   * has no [Placeholder.UPLOAD_URL], and a paragraph whose text is blank after the substitution (an empty
+   * count line) is left out too. A [Placeholder.PIXEL_URL] value adds a 1x1 image at the end of the
    * HTML body; the text part never carries it. Throws [UnresolvedPlaceholderException] if any `{{` remains.
    */
   fun render(template: OutreachTemplate, values: Map<String, String>): RenderedMail {
     fun sub(s: String) = values.entries.fold(s) { acc, (name, value) -> acc.replace("{{$name}}", value) }
     val subject = sub(template.subject)
-    val paragraphs = template.paragraphs.map { p ->
-      p.parts.map { part ->
-        when (part) {
-          is Inline.Text -> part.copy(text = sub(part.text))
-          is Inline.Bold -> part.copy(text = sub(part.text))
-          is Inline.Link -> part.copy(href = sub(part.href), text = sub(part.text))
-          Inline.LineBreak -> part
-        }
-      }
-    }
+    val paragraphs = substituted(template, values, ::sub)
     val text = paragraphs.joinToString("\n\n") { parts ->
       parts.joinToString("") { part ->
         when (part) {
@@ -81,6 +74,7 @@ object TemplateRenderer {
 fun FlowContent.preview(template: OutreachTemplate, ui: Lang) {
   val samples = previewSamples(template.language)
   fun sub(s: String) = samples.entries.fold(s) { acc, (name, value) -> acc.replace("{{$name}}", value) }
+  val paragraphs = substituted(template, samples, ::sub)
   section(classes = "mail-preview card card-body") {
     h2 { +ui.t(de = "Vorschau", en = "Preview") }
     p {
@@ -92,38 +86,48 @@ fun FlowContent.preview(template: OutreachTemplate, ui: Lang) {
     }
     div {
       attributes["lang"] = template.language
-      template.paragraphs.forEach { paragraph ->
-        p {
-          paragraph.parts.forEach { part ->
-            inline(
-              when (part) {
-                is Inline.Text -> part.copy(text = sub(part.text))
-                is Inline.Bold -> part.copy(text = sub(part.text))
-                is Inline.Link -> part.copy(href = sub(part.href), text = sub(part.text))
-                Inline.LineBreak -> part
-              },
-              linkTargets = false,
-            )
-          }
-        }
-      }
+      paragraphs.forEach { parts -> p { parts.forEach { inline(it, linkTargets = false) } } }
     }
   }
 }
 
-private fun previewSamples(language: String): Map<String, String> {
-  val de = language == "de"
-  return mapOf(
-    Placeholder.REASON to RestaurantPhrases.reason(language, guestRequested = true, count = 3),
-    Placeholder.REPLY_NOTE to RestaurantPhrases.replyNote(language, toGuest = false),
-    Placeholder.DAILY_LIMIT to RestaurantPhrases.dailyLimit(language, 10),
-    Placeholder.WEBSITE_URL to "https://plant-plate.org/tips",
-    Placeholder.DIRECTORY_URL to "https://plant-plate.org/catalogue",
-    Placeholder.UPLOAD_URL to "https://plant-plate.org/upload/…",
-    Placeholder.SENDER_NAME to if (de) "Jana Beispiel" else "Jane Example",
-    Placeholder.INITIATIVE_NAME to "plant-plate.org",
-  )
-}
+/** The preview's fixed sample values: a restaurant three guests asked about, with a working upload link. */
+private fun previewSamples(language: String): Map<String, String> = mapOf(
+  Placeholder.COUNT_LINE to RestaurantPhrases.countLine(language, 3),
+  Placeholder.WEBSITE_URL to "https://plant-plate.org/tips",
+  Placeholder.DIRECTORY_URL to "https://plant-plate.org/catalogue",
+  Placeholder.UPLOAD_URL to "https://plant-plate.org/upload/…",
+  Placeholder.UNSUBSCRIBE_URL to "https://plant-plate.org/optout/…",
+  Placeholder.INITIATIVE_NAME to "plant-plate.org",
+)
+
+/**
+ * The template's paragraphs with every placeholder substituted by [sub], without the upload paragraph
+ * when [values] has no upload link and without paragraphs left blank (no link, only blank text).
+ */
+private fun substituted(template: OutreachTemplate, values: Map<String, String>, sub: (String) -> String): List<List<Inline>> =
+  template.paragraphs
+    .filter { !it.requiresUpload || Placeholder.UPLOAD_URL in values }
+    .map { p ->
+      p.parts.map { part ->
+        when (part) {
+          is Inline.Text -> part.copy(text = sub(part.text))
+          is Inline.Bold -> part.copy(text = sub(part.text))
+          is Inline.Link -> part.copy(href = sub(part.href), text = sub(part.text))
+          Inline.LineBreak -> part
+        }
+      }
+    }
+    .filter { parts ->
+      parts.any { part ->
+        when (part) {
+          is Inline.Text -> part.text.isNotBlank()
+          is Inline.Bold -> part.text.isNotBlank()
+          is Inline.Link -> true
+          Inline.LineBreak -> false
+        }
+      }
+    }
 
 private fun FlowOrPhrasingContent.inline(part: Inline, linkTargets: Boolean) {
   when (part) {

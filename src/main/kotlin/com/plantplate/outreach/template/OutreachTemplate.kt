@@ -10,8 +10,12 @@ data class OutreachTemplate(
   val paragraphs: List<Paragraph>,
 )
 
-data class Paragraph(val parts: List<Inline>) {
-  constructor(vararg parts: Inline) : this(parts.toList())
+/**
+ * One paragraph. [requiresUpload]: it carries the upload link, so [TemplateRenderer] drops it when the
+ * values have no [Placeholder.UPLOAD_URL] (a nameless recipient, whose upload link would not work).
+ */
+data class Paragraph(val parts: List<Inline>, val requiresUpload: Boolean = false) {
+  constructor(vararg parts: Inline, requiresUpload: Boolean = false) : this(parts.toList(), requiresUpload)
 }
 
 sealed interface Inline {
@@ -25,21 +29,16 @@ sealed interface Inline {
 object Placeholder {
   const val WEBSITE_URL = "Website-URL"
   const val DIRECTORY_URL = "Verzeichnis-URL"
+
+  /** Restaurant mail: the upload link; passed only for a named recipient (else its paragraph is dropped). */
   const val UPLOAD_URL = "Upload-URL"
-  const val SENDER_NAME = "Absendername"
   const val INITIATIVE_NAME = "Initiativenname"
 
-  /**
-   * Restaurant mail: why we write, as a sentence ([RestaurantPhrases.reason]): a guest's request with the
-   * public request count, or (admin and nameless legacy rows) our own initiative.
-   */
-  const val REASON = "Anlass"
+  /** Restaurant mail: the opt-out link (`/optout/<token>`; a dead link under `MAIL_REDIRECT_TO`). */
+  const val UNSUBSCRIBE_URL = "Abmelde-URL"
 
-  /** Restaurant mail: where a reply goes (the guest with consent (a), else only us). */
-  const val REPLY_NOTE = "Antwort-Hinweis"
-
-  /** Restaurant mail: the per-restaurant daily limit as a phrase, empty with `RESTAURANT_DAILY_CAP=0`. */
-  const val DAILY_LIMIT = "Tageslimit"
+  /** Restaurant mail (guest variant): how many guests have asked ([RestaurantPhrases.countLine]); empty below 2. */
+  const val COUNT_LINE = "Anzahl-Satz"
 
   /** Confirm mail: the visitor's confirmation link. */
   const val CONFIRM_URL = "Bestätigungs-URL"
@@ -54,62 +53,15 @@ object Placeholder {
   const val PIXEL_URL = "Pixel-URL"
 }
 
-/**
- * The code-provided phrases of the restaurant mail, per mail language (`de`, else English): the reason
- * ([Placeholder.REASON]), the reply note ([Placeholder.REPLY_NOTE]) and the daily limit
- * ([Placeholder.DAILY_LIMIT]).
- */
+/** The code-provided phrase of the restaurant mail, per mail language (`de`, else English): the count line. */
 object RestaurantPhrases {
-  /** "1 Anfrage" / "3 Anfragen", "1 request" / "3 requests". */
-  fun requestCount(language: String, count: Long): String = if (language == "de") {
-    if (count == 1L) "1 Anfrage" else "$count Anfragen"
-  } else {
-    if (count == 1L) "1 request" else "$count requests"
-  }
-
   /**
-   * Why we write. [guestRequested] (the mail's own request is a visitor's): a guest asked, with the
-   * public request [count], at least 1 (the mail is itself sent for that request). Otherwise (admin
-   * approval, nameless legacy row): our own initiative, plus the visitor request count only when above 0.
+   * The guest mail's count line ([Placeholder.COUNT_LINE]) for the restaurant's public request [count]
+   * (which includes the mail's own guest): only from 2 on, else empty (the renderer then drops its paragraph).
    */
-  fun reason(language: String, guestRequested: Boolean, count: Long): String = when {
-    guestRequested && language == "de" ->
-      "Wir schreiben Ihnen, weil ein Gast über plant-plate.org nach pflanzlichen Gerichten bei Ihnen " +
-        "gefragt hat – inzwischen ${requestCount(language, count.coerceAtLeast(1))}."
-    guestRequested ->
-      "We are writing to you because a guest asked about plant-based dishes at your place through " +
-        "plant-plate.org – ${requestCount(language, count.coerceAtLeast(1))} so far."
-    language == "de" -> "Wir schreiben Ihnen aus eigener Initiative." + if (count > 0) {
-      " Über plant-plate.org wurde inzwischen auch nach pflanzlichen Gerichten bei Ihnen gefragt: " +
-        "${requestCount(language, count)}."
-    } else {
-      ""
-    }
-    else -> "We are writing to you on our own initiative." + if (count > 0) {
-      " Plant-based dishes at your place have also been asked about through plant-plate.org: " +
-        "${requestCount(language, count)} so far."
-    } else {
-      ""
-    }
-  }
-
-  /**
-   * Where a reply goes: to the guest when the mail carries their address as Reply-To ([toGuest]), else
-   * only to us; [guestRequested] false (no guest behind this mail) says so without mentioning a guest.
-   */
-  fun replyNote(language: String, toGuest: Boolean, guestRequested: Boolean = true): String = when {
-    language == "de" && toGuest -> "Wenn Sie auf diese Mail antworten, erreicht Ihre Antwort direkt den Gast, der gefragt hat."
-    language == "de" && guestRequested -> "Der Gast hat seine Adresse nicht freigegeben; eine Antwort auf diese Mail erreicht nur uns."
-    language == "de" -> "Eine Antwort auf diese Mail erreicht nur uns."
-    toGuest -> "If you reply to this e-mail, your answer goes directly to the guest who asked."
-    guestRequested -> "The guest did not share their address; a reply to this e-mail reaches only us."
-    else -> "A reply to this e-mail reaches only us."
-  }
-
-  /** " (höchstens 10 pro Tag)" / " (at most 10 a day)"; empty for [cap] 0 (no per-restaurant cap). */
-  fun dailyLimit(language: String, cap: Int): String = when {
-    cap <= 0 -> ""
-    language == "de" -> " (höchstens $cap pro Tag)"
-    else -> " (at most $cap a day)"
+  fun countLine(language: String, count: Long): String = when {
+    count < 2 -> ""
+    language == "de" -> "Ich bin nicht allein: $count Gäste haben schon gefragt."
+    else -> "I'm not alone: $count guests have already asked."
   }
 }

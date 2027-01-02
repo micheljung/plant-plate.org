@@ -6,9 +6,11 @@ import com.plantplate.mail.Mailer
 import com.plantplate.mail.MailerException
 import com.plantplate.mail.OutgoingMail
 import com.plantplate.mail.RedirectingMailer
+import com.plantplate.outreach.template.EnglishAdminTemplate
 import com.plantplate.outreach.template.EnglishConfirmTemplate
 import com.plantplate.outreach.template.EnglishNotifyTemplate
 import com.plantplate.outreach.template.EnglishTemplate
+import com.plantplate.outreach.template.GermanAdminTemplate
 import com.plantplate.outreach.template.GermanConfirmTemplate
 import com.plantplate.outreach.template.GermanNotifyTemplate
 import com.plantplate.outreach.template.GermanTemplate
@@ -261,25 +263,22 @@ class OutreachWorker(
   private fun optOutUrl(row: OutboxRow): String =
     if (config.mailRedirectTo != null) "${config.publicBaseUrl}/optout/redirect-test" else "${config.publicBaseUrl}/optout/${checkNotNull(row.uploadToken)}"
 
+  /**
+   * The guest text for a guest's request (with the count line), else the "wir Gäste" text. The upload
+   * link (and so its paragraph) only for a named recipient, whose upload page works.
+   */
   private fun renderRestaurant(row: OutboxRow): OutgoingMail {
-    val template = if (row.language == "en") EnglishTemplate else GermanTemplate
+    val template = when {
+      row.language == "en" -> if (row.guestRequested) EnglishTemplate else EnglishAdminTemplate
+      else -> if (row.guestRequested) GermanTemplate else GermanAdminTemplate
+    }
     val replyTo = replyTo(row)
+    val upload = if (row.recipientNamed) mapOf(Placeholder.UPLOAD_URL to "${config.publicBaseUrl}/upload/${checkNotNull(row.uploadToken)}") else emptyMap()
     val values = mapOf(
-      Placeholder.REASON to RestaurantPhrases.reason(template.language, row.guestRequested, row.requestCount),
-      Placeholder.REPLY_NOTE to RestaurantPhrases.replyNote(
-        template.language,
-        toGuest = replyTo != null,
-        // "Did not share" only when no consent was given; consent without a readable address stays neutral.
-        guestRequested = row.guestRequested && !row.replyConsent,
-      ),
-      Placeholder.DAILY_LIMIT to RestaurantPhrases.dailyLimit(template.language, config.restaurantDailyCap),
+      Placeholder.COUNT_LINE to if (row.guestRequested) RestaurantPhrases.countLine(template.language, row.requestCount) else "",
       Placeholder.WEBSITE_URL to (config.websiteUrl ?: "${config.publicBaseUrl}/tips/${template.language}"),
-      // Both derived: the catalogue is the directory, and the upload page lives on this server.
-      Placeholder.DIRECTORY_URL to "${config.publicBaseUrl}/catalogue",
-      Placeholder.UPLOAD_URL to "${config.publicBaseUrl}/upload/${checkNotNull(row.uploadToken)}",
-      Placeholder.SENDER_NAME to config.senderName,
-      Placeholder.INITIATIVE_NAME to config.initiativeName,
-    )
+      Placeholder.UNSUBSCRIBE_URL to optOutUrl(row),
+    ) + upload
     val pixel = row.pixelToken?.takeIf { config.readReceiptEnabled }
       ?.let { Placeholder.PIXEL_URL to "${config.publicBaseUrl}/o/$it.gif" }
     val rendered = renderer(template, if (pixel == null) values else values + pixel)
