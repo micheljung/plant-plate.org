@@ -196,14 +196,26 @@ class LegalPagesTest {
           val en = client.get("/privacy").bodyAsText()
           assertTrue("we store public OpenStreetMap details of the business: its id, name, city and website" in en, "en business")
           assertTrue("the city you typed" !in en, "en: no typed city")
-          assertTrue("we store the menu link and note it entered" in en && "nothing about the person submitting" in en, "en submission")
+          assertTrue("we store the menu link or the photo of the menu it entered, the note" in en && "nothing about the person submitting" in en, "en submission")
+          // The photo: re-encoded without metadata, for the review only, deleted by the decision or after the retention.
+          assertTrue("We store the photo re-encoded, without metadata such as location or camera, and only for our review" in en, "en photo")
+          assertTrue("we delete it with our decision, at the latest 30 days after the upload." in en, "en photo retention")
+          assertTrue("Backups may contain it until they are overwritten." in en && "The photo is never shown publicly." in en, "en photo")
+          // The opt-out and the old-promise flag.
+          assertTrue("When a business asks for no more e-mails through the link at the end of our message, we store the time" in en, "en opt-out")
+          assertTrue("may have received a message in the earlier wording" in en, "en old promise")
+          assertTrue("without businesses that asked for no more e-mails" in en, "en lists: opted out")
           assertTrue("are always public" in en && "mailed at least 30 days ago at the request of a guest" in en, "en lists")
           assertTrue("E-mail addresses and dates are never shown." in en && "request removal" in en, "en lists")
           val de = client.get("/privacy?lang=de").bodyAsText()
           assertTrue("öffentliche Angaben aus OpenStreetMap: Kennung, Name, Ort und Website" in de, "de business")
           assertTrue("eingegebenen Ort" !in de, "de: no typed city")
-          assertTrue("Speisekarten-Link, die Notiz" in de && "nichts über die einreichende Person" in de, "de submission")
-          assertTrue("vor mindestens 30 Tagen auf Anfrage eines Gastes" in de && "keine Rückmeldung" in de, "de lists")
+          assertTrue("Speisekarten-Link oder das Foto der Karte, die Notiz" in de && "nichts über die einreichende Person" in de, "de submission")
+          assertTrue("Das Foto speichern wir neu kodiert, ohne Metadaten wie Ort oder Kamera" in de, "de photo")
+          assertTrue("Wir löschen es mit unserer Entscheidung, spätestens 30 Tage nach dem Hochladen." in de, "de photo retention")
+          assertTrue("Möchte ein Betrieb über den Link am Ende unserer Nachricht keine Mails mehr, speichern wir den Zeitpunkt" in de, "de opt-out")
+          assertTrue("vor mindestens 30 Tagen auf Anfrage eines Gastes" in de && "bisher kein Gericht gezeigt haben" in de, "de lists")
+          assertTrue("ohne Betriebe, die keine Mails mehr möchten" in de, "de lists: opted out")
           assertTrue("Entfernung" in de, "de removal")
           // The reply-to address waits for the restaurant mail while sending is off, never beyond the retention.
           assertTrue("while sending to businesses is paused, it is kept until then" in en, "en reply-to retention")
@@ -213,6 +225,17 @@ class LegalPagesTest {
         }
       } finally {
         if (module !== t) module.close()
+      }
+    }
+  }
+
+  @Test
+  fun privacyPageStatesThePhotoRetention() {
+    TestModule("PHOTO_RETENTION_DAYS" to "7").use { m ->
+      testApplication {
+        install(m)
+        assertTrue("at the latest 7 days after the upload." in client.get("/privacy").bodyAsText())
+        assertTrue("spätestens 7 Tage nach dem Hochladen." in client.get("/privacy?lang=de").bodyAsText())
       }
     }
   }

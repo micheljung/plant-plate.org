@@ -11,7 +11,8 @@ public request count, enters their own e-mail address (two unchecked consents: R
 once listed) and confirms through a mailed link; each confirmed request queues one templated mail to
 that restaurant asking it to offer a plant-based menu (one mail per confirmed visitor request, at
 most one per `RESTAURANT_MIN_INTERVAL_SECONDS` and `RESTAURANT_DAILY_CAP` a day per restaurant, until
-it answers through its upload link; at-most-once per mail). Two flags, both off by default:
+an admin approves the proof it shows through its upload link or it opts out (`/optout/<token>`, `OptOut.kt`);
+a restaurant mailed under the pre-v7 text stops on any submission; at-most-once per mail). Two flags, both off by default:
 With JavaScript and browser storage the visitor may instead put up to 10 places on a request basket
 (`localStorage` key `vg-basket`, never an address) and send them under one confirm mail and link.
 `VISITOR_MAIL_ENABLED` (the intake `POST /request`, the confirmation link and the confirm and notify
@@ -31,10 +32,10 @@ With Pocket ID OIDC configured, an admin area (`/admin`) discovers restaurants t
 and an admin reviews the candidates before they are queued. DE/EN tips pages live at `/tips/{de,en}`;
 an opt-in first-open pixel exists (`READ_RECEIPT_ENABLED`, off by default).
 A visitor request also stores the business (OSM ref, name, city, website). The mail's `{{Upload-URL}}`
-(`PUBLIC_BASE_URL/upload/<token>`, `Upload.kt`) lets that business confirm plant-based options (checkbox `offer_confirmed`) with an optional
-menu link or note; an admin approves or rejects it. Two public lists are always on (`Listings.kt`):
+(`PUBLIC_BASE_URL/upload/<token>`, `Upload.kt`; only in a mail to a named recipient) lets that business confirm plant-based options (checkbox `offer_confirmed`) with a
+menu link or a menu photo as proof (`MenuPhoto`, JPEG/PNG) and an optional note; a pending proof stops no mail, an admin approves (which stops its mail) or rejects it, and the business may replace a pending or rejected one. Two public lists are always on (`Listings.kt`):
 `/catalogue` (approved; the public directory, `{{Verzeichnis-URL}}` = `PUBLIC_BASE_URL/catalogue`) and
-`/no-reaction` (mailed at least 30 days ago, no submission; each row shows its request count, the only
+`/no-reaction` (mailed at least 30 days ago, no pending or approved submission, not opted out; each row shows its request count, the only
 public place besides the pick result and the confirm pages); `/` shows the sent, catalogue and
 no-reaction counts, and an admin can delist a business (`/admin/listings`). Admin-queued and legacy
 rows have no business data and are listed only after a visitor confirm names them; below the owner list `/catalogue` shows the OSM-imported places (`OsmListingRepository`, `osm_listing`, `osm_delisted`, `import_job`; an admin-started import of `diet:vegan=yes|only` for CH then DE through `DiscoveryWorker`, no address or e-mail read) in their own section with an ODbL note, two groups by neutral label (`only` "purely plant-based", `yes` "offers plant-based options"), paged by `?osm=n` independently of `?page=n`, owner entries winning dedupe, not counted in the landing tiles or bar; an imported place never gets mail (intake guard in `/details`, `/lookup`, `/request`; queued and already confirmed requests still send, and a delisted or stale place is mailable again like any unlisted one); `/no-reaction`
@@ -65,7 +66,8 @@ and returns the lookup id of its request form; `request(lookupId, email, languag
 posts `/request` (a fresh visitor address per call by default); `TestModule.lastConfirmToken()`
 decrypts the newest confirm token from the DB (what the confirm mail carries), `confirmRequest(token)`
 posts the link and `requestAndConfirm(t, lookupId, ...)` does both; `TestModule.seedPick(...)` seeds
-`FakePlaceSource.byId`; `suggest(q, ...)` posts to `/suggest`); `testConfig` turns both flags on; tests pass
+`FakePlaceSource.byId`; `suggest(q, ...)` posts to `/suggest`; `client.submitUpload(url, fields, photo)` posts the
+multipart upload form; `Images` builds JPEG/PNG/GIF test images, EXIF segments and bare PNG headers in memory); `testConfig` turns both flags on; tests pass
 `safeHttp = null` so they never build a real client. `support/` holds the
 shared fixtures (`TestModule`, `TestConfig`, `FakeMailer`, `ScriptedSmtpStub`, `MutableClock`,
 `FailingDriver` (`failAt = k` throws on the k-th call after `arm()`), `Seed` (every test seeds recipients and their restaurant mail here, through the request path: `enqueue` (`createAdmin` without a business, a visitor intake, its delivered confirm mail and the confirm with one), `queued`, `sending`, `sent`, `failed`, `send`, `fail`, `mail`; `testRequests(db, clock, cap, reserve)` builds a `RequestRepository` with the test keys; `anotherRequest` adds a further confirmed request for one restaurant), `FakePlaceSource` (also `findById`), `FakeScraper`, `FakeSuggestionSource`, `FakeOidcClient`, `FakeOidcProvider` (loopback OIDC provider signing ID tokens with
@@ -83,12 +85,19 @@ loop (both only with `startWorker`), and the shutdown hook (cancels the outreach
 maintenance loop and the discovery job and waits up to `SHUTDOWN_WAIT_SECONDS` for all, then closes the DB).
 
 - `config/AppConfig.kt` — all environment variables and defaults (table in `docs/RUNBOOK.md`)
-- `db/Database.kt` + `src/main/sqldelight/.../Recipient.sq`, `Submission.sq`, `Request.sq` and `Outbox.sq` — SQLite via SQLDelight
-  (schema v4: business columns and `delisted_at` appended to `recipient` by ordered ALTERs (v3), the
-  `submission` table (v3), the `request` and `outbox` tables (v4), `request.basket_hash` (v6); `ensureSchema` upgrades v1/v2/v3 files
+- `db/Database.kt` + `src/main/sqldelight/.../Recipient.sq`, `Submission.sq`, `Request.sq`, `Outbox.sq` and `MailStop.sq` — SQLite via SQLDelight
+  (schema v7: business columns and `delisted_at` appended to `recipient` by ordered ALTERs (v3), the
+  `submission` table (v3), the `request` and `outbox` tables (v4), `request.basket_hash` (v6),
+  `recipient.opted_out_at`/`old_promise_at` and `submission.photo`/`revision` (v7); `ensureSchema` upgrades v1 to v6 files
   and, only while `user_version < 4`, backfills one `legacy` request and one `restaurant` outbox row per
   recipient with its send state (B1, B2) and freezes queued/sending recipients as `failed/internal`
-  (B3), each guarded by `NOT EXISTS`, `user_version` set last). Every DDL is `IF NOT EXISTS`. Every
+  (B3), each guarded by `NOT EXISTS`, and only while `user_version < 7` sets `old_promise_at` on every
+  recipient whose restaurant mail may have been delivered (B7, `markOldPromise`), `user_version` set last;
+  v7 is forward-only, rollback in `docs/RUNBOOK.md`). The stop rule is one SQL view, `mail_stopped`
+  (`MailStop.sq`: an approved submission, an opt-out, or any submission of an `old_promise_at` recipient;
+  a column `reason`), used by `enqueueRestaurantMail`, `selectDueRestaurant`, `claim`, `skipStopped`,
+  `selectUnenqueued` and `wipeDone`; `ensureSchema` drops and recreates it on every start (also on a file
+  already at v7), before the ALTERs of an upgrade. `/no-reaction` and the landing counts have their own predicate. Every DDL is `IF NOT EXISTS`. Every
   operation is a single statement; the app uses no transactions (dedupe and daily queue cap are
   one `INSERT ... SELECT ... ON CONFLICT DO NOTHING`; an `INSERT ... SELECT ... ON CONFLICT` needs a
   `WHERE` in its `SELECT`); inserted ids come from `RETURNING`, never `last_insert_rowid()`. `recipient`
@@ -103,12 +112,16 @@ maintenance loop and the discovery job and waits up to `SHUTDOWN_WAIT_SECONDS` f
   identity; every recipient is born from a confirmed request (`RequestRepository.upsertRecipient`);
   `isListed`; also `Business`,
   `LandingCounts` (sent, catalogue, no reaction, `replied`, and `open` = sent − replied − no reaction; the bar segments, definitions in `docs/RUNBOOK.md`), the public list queries, `listable(q)` with the recipient domain only, `delist`),
-  `SubmissionRepository` (`findUploadable`, single-statement `submit`, `listPending`, `approve`/`reject`
-  from `pending` only; uploadable once a restaurant mail is sent or failed `post_data`/`interrupted`),
+  `SubmissionRepository` (`findUploadable` (status and revision of the answer, never an approved one), single-statement `submit`
+  (an upsert: a pending or rejected answer is replaced, `revision` + 1), `listPending` (`has_photo`, never the blob), `pendingPhoto`,
+  `approve`/`reject` from `pending` in a named revision, deleting the photo, `expirePhotos` (`PHOTO_RETENTION_DAYS`);
+  uploadable once a restaurant mail is sent or failed `post_data`/`interrupted`), `MenuPhoto` (magic bytes, 24 MP header cap,
+  subsampled decode to 2000 px, EXIF orientation (`ExifOrientation`), flatten on white, JPEG re-encode without metadata,
+  in-memory ImageIO streams only, at most two decodes at a time, `Busy` after 10 s),
   `OutboxRepository` (the send state machine: `selectDueRestaurant` one row per restaurant, `claim`
   re-checking the per-restaurant throttle `RESTAURANT_MIN_INTERVAL_SECONDS`, `RESTAURANT_DAILY_CAP`,
-  `pre_data_permanent` and the submission in one statement, `revertToQueued` clearing `last_attempt_at`,
-  `skipAnswered`, `countSendCapSince(since, kinds)`; `MailKind`, `TerminalFailure`, `OutboxRow`),
+  `pre_data_permanent` and `mail_stopped` in one statement, `revertToQueued` clearing `last_attempt_at`,
+  `skipStopped`, `countSendCapSince(since, kinds)`; `MailKind`, `TerminalFailure`, `OutboxRow`),
     `RequestRepository` (visitor requests: basket intake (`createBasketMember`; a basket is one
   `MAX_UNCONFIRMED_PER_ADDRESS` slot and counts once for `VISITOR_MAIL_DAILY_CAP`; `confirm` then confirms
   its rows one by one, so `DAILY_QUEUE_CAP` may stop it partway and a repeat finishes), `createUnconfirmed` (one INSERT with the
@@ -126,8 +139,10 @@ maintenance loop and the discovery job and waits up to `SHUTDOWN_WAIT_SECONDS` f
   and notify mails (`VISITOR_MAIL_ENABLED`, `VISITOR_MAIL_DAILY_CAP`), then restaurant mails
   (`SENDING_ENABLED`, `DAILY_SEND_CAP`), each with its own gate, daily cap and transport pause; retry; a
   breaker fed and gating only restaurant mail; Reply-To only with consent, dropped (never the mail) when
-  unreadable; the restaurant mail's `{{Anlass}}`, `{{Antwort-Hinweis}}`, `{{Tageslimit}}` from
-  `RestaurantPhrases`; a confirm mail of an expired request is never selected; metrics `outreach.sent{mail}`,
+  unreadable; the guest or the admin ("wir Gäste") restaurant text by `OutboxRow.guestRequested`, the count
+  line `{{Anzahl-Satz}}` from `RestaurantPhrases.countLine`, `{{Upload-URL}}` only for a named recipient
+  (`OutboxRow.recipientNamed`), `{{Abmelde-URL}}` (a dead `/optout/redirect-test` under `MAIL_REDIRECT_TO`),
+  `OutgoingMail.listUnsubscribe` only with `LIST_UNSUBSCRIBE_ENABLED` and no redirect; a confirm mail of an expired request is never selected; metrics `outreach.sent{mail}`,
   `outreach.failed{kind,mail}`, `outreach.reply_to.dropped`; gauges `outbox.queued{mail}`,
   `outbox.oldest_queued_seconds{mail}` registered in `module()`), `template/`
 - `mail/` — `Mailer` (`JakartaMailer`, `DisabledMailer`), `SmtpFailureClassifier`
@@ -167,7 +182,7 @@ maintenance loop and the discovery job and waits up to `SHUTDOWN_WAIT_SECONDS` f
   `navEnd = { adminNav(session, ui) }`), `Routing.kt` (static assets at `/static`), `Templating.kt`
   (kotlinx.html DSL pages: `GET /` landing page through `page(..., wide = true)`, its sections each in their own `.container`, in this order: `#vg-hero` (eyebrow, headline with `span.vg-accent`, the name-only lookup form (name, hidden `osm`, honeypot), the pick stage `#vg-pick-stage` and, only with `TILES_BASE_URL`, the hero map `div#vg-map` (with tiles the hero text, form and pick stage sit in `div.vg-hero-card`; from 1200px, while the map runs (not hidden, not `.vg-map-off`), the map fills the whole hero card and `.vg-hero-card` floats over it (400px, top left); a pick zooms the map to it through the form events `vg:focus` (suggest.js to map.js, with coordinates) and `vg:clear` (on edit, the retry button back to the search and bfcache restore, never on a failed pick), emphasised by the runtime layers `vg-places-selected` and `vg-pick-point`; from 1200px up it is the background of a rounded card in the hero's content column, text and form in a left column on a paper fade, pure CSS in `app.css`; below that it sits under the form; hidden until `map.js` runs; `data-vg-*` tile base, counts, style, worker and every string; legend, panel `#vg-map-panel`, attribution as plain links)), `#how` (three `li.vg-step` cards), `#numbers` (the dark band: the `sent-count`, `catalogue-count` and `no-reaction-count` tiles and the bar `div.vg-bar` (`aria-hidden`, segments `span.vg-bar-seg.vg-bar-replied|open|none.vg-pct-N`, zero segments omitted, widths from `barPercents` by largest remainder) with its legend `ul.vg-bar-legend` carrying the counts), `#vg-vision`, `#vg-invitation` (the mail preview) and `#businesses` (the mint band, links only to `/catalogue` and `/impressum`), then the script (stage and script always rendered; with the map also `vendor/maplibre-gl.css` before `app.css` (`page(stylesheets = ...)`) and, after `suggest.js`, `vendor/pmtiles.js`, `js/map.js`; MapLibre 6 (ES modules `vendor/maplibre-gl.mjs` and `maplibre-gl-worker.mjs`) is loaded by `map.js` through dynamic `import()` from `data-vg-lib`, its module worker from `data-vg-worker`, same origin, no CSP change); the result pages; no longer holds the shell), `Lookup.kt` (`POST /lookup`, with an `osm` field the resolve of a pick, which answers the intake view: name, place, website link (new tab) and the live count (`requestCountText`), then with the intake off a paused line and no form, else the request form (`email` without an at sign in any placeholder, unchecked `reply` and `notify` (not offered for a listed restaurant), a hidden `language` when `Match.languageHint` is set, else two language buttons, hidden `lookup`, honeypot), whose failures answer 503 "temporarily unavailable" (status page or fragment, the name not echoed); a not-found pick counts one `NotFoundReason` as `lookup_resolve_total{outcome}` (`no_website`, `fetch_failed`, `timeout`, `no_address_on_pages`, `form_only`; of the first place with a website; meanings in `docs/RUNBOOK.md` "Not-found reasons"), the visitor's page the same for all; without an `osm` (missing or empty) or with an unparseable one 400 "please pick a suggestion" (`lookup_total{no_pick}` resp. `lookup_resolve_total{invalid}`), nothing searched or stored; `POST /request` (honeypot, origin, intake flag (503 paused), language and `VisitorEmail.check` (400, lookup not spent; in fragment mode the request form again with an inline `#vg-request-error` and the same lookup id via `pending.peek`), `pending.take`, `createUnconfirmed` + `enqueueConfirmMail`; every accepted outcome answers one neutral "check your inbox" view, the daily visitor cap 503; `request_total{outcome}`; with several `lookup` ids (max 10, else 400 `too_many`) a dead id answers 400 with `data-vg-expired="<positions>"` and spends nothing, else one basket is stored behind the same neutral view), `Basket.kt` (the hidden basket on the landing page below the hero; `suggest.js` sets type and name of its e-mail field and language buttons, so the served page has no e-mail or `language` input); `POST /confirm` and `POST /submit` no longer exist; both also answer an HTML fragment for the request header `X-VG-Fragment: 1` through `Fragment.kt` (`respondView`/`respondStatus`): in fragment mode `Sec-Fetch-Site` must be absent or `same-origin`, the response carries `X-VG-Fragment: 1` and `no-store`, and every response adds `Vary: X-VG-Fragment`), `RequestConfirm.kt` (`GET /request/confirm/{token}`: a page with the restaurant name (every name of a basket), the count and a POST button (no form action, so the token is never echoed), never a write; `POST` (own `ConfirmRequestRateLimit`, same origin) `confirm` then always `completeConfirmed`, thanks page with the count; unknown/expired one neutral 404 page, the daily cap 503, a duplicate of the same visitor a neutral page, the intake off 503 for both; `no-store`, `Referrer-Policy: same-origin`; `request_confirm_total{outcome}`), `Suggest.kt` (`POST /suggest`: JSON suggestions (items `ref`, `name`, optional `street`, `city`, `country` and, from a Photon Point, optional `lat`/`lon` rounded to 5 decimals, only for the map's zoom to the pick), `Cache-Control: no-store`, every refusal except 429 (400, 403, 503) answers `{"fallback":true}`; 503 `paused` when `SUGGEST_GLOBAL_PER_HOUR` or `LOOKUP_GLOBAL_PER_HOUR` is 0; 429 is the shared HTML page), `Health.kt` (`/health`), `Legal.kt` (`/impressum`,
   `/privacy` placeholders), `Admin.kt` (`/admin` search form, job and candidate review, approve into the queue (`createAdmin`; `room()` counts requests confirmed today); with `READ_RECEIPT_ENABLED` the dashboard shows the opened-mail count, an aggregate only; it always shows queued mails per kind, unconfirmed requests and the oldest queued restaurant mail's age; the pending-submissions card with CSRF approve/reject (409 when not pending; an approval runs `enqueueNotifications`); `POST /admin/osm-import` (CSRF; `enqueueImport` + nudge) and a dashboard card with the last import run (status, counts, failure kind, times; no refs or names); `/admin/listings` with a `?q=` name filter (max 100 chars) over owner and imported rows, name, city, status, request count and recipient domain (imported rows: an "OSM" tag, no domain), and a CSRF delist form per row (owner: `/admin/listings/{id}/delist`, imported: `/admin/listings/osm/delist` with the ref, writing `osm_delisted`; an owner delist of a recipient with an OSM ref marks it there too); a delist runs `skipNotifyDelisted` at once), `Tips.kt` (`/tips/en` article, `/tips/de` placeholder, the default
-  `{{Website-URL}}` target; fixed language, the switcher links to the other tips page), `ReadReceipt.kt` (`/o/<token>.gif` pixel), `Upload.kt` (`GET`/`POST /upload/{token}`: form only for a named, possibly delivered, unused token, else one neutral page; a new submission skips the restaurant's queued mails (`skipAnswered`); `no-store`, `Referrer-Policy: same-origin`), `MapCounts.kt` (`GET /map/counts.json`, only with `TILES_BASE_URL`: `{"node/123": {"n", "listed"}}` for named, not delisted businesses with a request count or a catalogue entry, one key per linked ref (the recipient's own ref and the ref of each confirmed request) each carrying the recipient's summed count (a ref shared by two recipients sums both), unrequested locations of a chain get no pin, an in-memory snapshot of at most 1 h, `public, max-age=3600`; it also lists imported OSM places (not stale, not delisted) with `listed: true` and their request count by ref, and `configureMapCounts` returns the `invalidate` function the `DiscoveryWorker` calls after a successful import), `Listings.kt` (`/catalogue` (owner list `?page=n`, then the OSM section `?osm=n`, each pager keeping the other parameter) and `/no-reaction`, always on, 50 rows per page, name, city and website host only (plus the request count on `/no-reaction`), a removal line to `/impressum`), `RateLimiting.kt` (per-IP request, confirm-link and upload limits, per-IP and per-network lookup and suggest limits, forwarded headers, error
+  `{{Website-URL}}` target; fixed language, the switcher links to the other tips page), `ReadReceipt.kt` (`/o/<token>.gif` pixel), `Upload.kt` (`GET`/`POST /upload/{token}`: form only for a named, possibly delivered token whose answer is not approved (a pending or rejected state line), else one neutral page; `multipart/form-data`; the POST checks the token before it reads any of the body, caps the whole body at `UPLOAD_MAX_BYTES` with or without `Content-Length` (413) and parses it from memory with `CIOMultipartDataBase` in its own coroutine scope (Ktor's `formFieldLimit` is per part, and its parser failure would fail the call); proof = link or photo; `upload_total{outcome}`; a submission runs `skipStopped` (it stops only an old-promise restaurant); `no-store`, `Referrer-Policy: same-origin`), `OptOut.kt` (`GET /optout/{token}`: a page with one POST button, never a write; `POST` (own `OptOutRateLimit`, same origin, or the RFC 8058 one-click body with `LIST_UNSUBSCRIBE_ENABLED`) sets `opted_out_at` and runs `skipStopped`, the same page for every well-formed token; `optout_total{outcome}`), `MapCounts.kt` (`GET /map/counts.json`, only with `TILES_BASE_URL`: `{"node/123": {"n", "listed"}}` for named, not delisted businesses with a request count or a catalogue entry, one key per linked ref (the recipient's own ref and the ref of each confirmed request) each carrying the recipient's summed count (a ref shared by two recipients sums both), unrequested locations of a chain get no pin, an in-memory snapshot of at most 1 h, `public, max-age=3600`; it also lists imported OSM places (not stale, not delisted) with `listed: true` and their request count by ref, and `configureMapCounts` returns the `invalidate` function the `DiscoveryWorker` calls after a successful import), `Listings.kt` (`/catalogue` (owner list `?page=n`, then the OSM section `?osm=n`, each pager keeping the other parameter) and `/no-reaction`, always on, 50 rows per page, name, city and website host only (plus the request count on `/no-reaction`), a removal line to `/impressum`), `RateLimiting.kt` (per-IP request, confirm-link, upload and opt-out limits, per-IP and per-network lookup and suggest limits, forwarded headers, error
   pages), `Monitoring.kt` (Micrometer + Prometheus at `/metrics-micrometer`)
 - `src/main/resources/static/` — `css/bootstrap.min.css` (vendored, byte-identical, SHA-384 pinned in
   `StaticAssetsTest`, exempt from `.editorconfig`), `css/app.css` (the design tokens `--vg-*` (paper `#F5F3EC`, ink, greens: `#1E6B3E` for buttons, links and small text, `#2F8A52` only for the logo, large text and decoration) mapped onto Bootstrap variables, shell, landing sections, the bar widths `.vg-pct-0` … `.vg-pct-100`, status, prose and suggestion-list styles),
@@ -218,8 +233,9 @@ two consents, the UI language, expiry and confirm time; unconfirmed requests are
 `CONFIRM_TTL_HOURS`), `pixel_token`
 and `opened_at` (only with `READ_RECEIPT_ENABLED`), the business of a visitor confirm (OSM ref, name,
 city (OSM `addr:city`, else none), website by rule W; admin-queued rows store none), and for imported OSM places (`osm_listing`) their OSM ref, name, city, website (rule W) and label `yes`/`only`, public OSM data with no address or e-mail (`/privacy` says so and names ODbL)
-and `delisted_at`, submissions (menu URL, note, status, created and decided times; nothing about the
-submitter), and discovered candidates (OSM id, name,
+and `delisted_at`, `opted_out_at` and `old_promise_at`, submissions (menu URL, the menu photo re-encoded without metadata until the
+decision or `PHOTO_RETENTION_DAYS` (backups keep its pages until they rotate; never public), note, status, revision, created and decided
+times; nothing about the submitter), and discovered candidates (OSM id, name,
 website, found address, language, looks-safe flag, status) kept only for admin approval. With `TILES_BASE_URL` set, the OSM refs of confirmed businesses (every ref linked to a recipient, so each location of a chain) and the recipient's summed request count (and catalogue status) are published in `/map/counts.json` (hourly snapshot, nothing else; imported OSM places are published there too, with their refs); they are still never logged or put in metrics (`PrivacyLogTest`). Both public
 lists (`/catalogue`, `/no-reaction`) are always shown and carry only name, city, website (and the
 approved menu URL in the catalogue); never an address, token, pixel data or date (`/privacy` says so). The pick stores nothing on the server; the request basket stores OSM ref, name, lookup id, language hint
@@ -232,7 +248,7 @@ an address asked before (one neutral page); no lookup response echoes the
 posted name (`PrivacyLogTest` posts a sentinel name); suggestions store nothing (`/privacy` always discloses Photon, and with `TILES_BASE_URL` the tile host, its sight of visitor IPs and `/map/counts.json`). Never
 logged or put in metrics: client IPs, full addresses, the `MAIL_REDIRECT_TO` address, upload tokens, pixel tokens, OIDC codes, state, nonces,
 verifiers, ID tokens, lookup ids, the lookup's posted name, typed suggestion fragments, suggestion rows (including their optional coordinates) and OSM refs, found candidate data, scraped page text, address hits and their contexts, bare hosts of lookup scrapes, admin subjects, session or CSRF values and candidate names, addresses and URLs, business names,
-cities, websites and OSM refs of confirmed businesses, menu URLs and notes, visitor addresses, their
+cities, websites and OSM refs of confirmed businesses, menu URLs, notes, menu photos and their file names, opt-out tokens (the upload token), visitor addresses, their
 local parts and their domains, confirm tokens, `visitor_hash`/`rate_hash` values, ciphertexts and
 per-person consent state (the worker logs a confirm or notify mail by row id and kind only; a decrypt
 failure by row id; `PrivacyLogTest` runs the whole visitor flow with the sentinel
@@ -246,20 +262,20 @@ and records nothing. The `/privacy` page states which mode is active.
 
 ## Outreach e-mail template
 
-The outreach e-mail is data in `outreach/template/`: `GermanTemplate` (authoritative) and
-`EnglishTemplate` (faithful translation, same paragraph/part structure, checked by
+The outreach e-mail is data in `outreach/template/`: `GermanTemplate` (the approved guest baseline, verbatim,
+authoritative), `GermanAdminTemplate` (the approved "wir Gäste" variant for a mail without a guest: admin approval,
+nameless legacy request) and `EnglishTemplate`/`EnglishAdminTemplate` (faithful translations, same paragraph/part structure, checked by
 `TemplateParityTest`, which also checks the visitor mails: `GermanConfirmTemplate`/`EnglishConfirmTemplate`
 (`{{Bestätigungs-URL}}`, `{{Gültigkeit}}`; no restaurant name) and `GermanNotifyTemplate`/`EnglishNotifyTemplate`
 (`{{Restaurantname}}` as plain text, at most 80 characters, control characters and braces stripped)). `TemplateRenderer.render(template, values)` substitutes the
-`{{Placeholder}}` tokens (`{{Website-URL}}`, `{{Verzeichnis-URL}}`, `{{Upload-URL}}`,
-`{{Absendername}}`, `{{Initiativenname}}`, and the code-provided phrases `{{Anlass}}` (why we write: for a `visitor` or named
-`legacy` request "a guest asked" with the public request count, at least 1; for an admin or nameless legacy
-request our own initiative, plus the count only when above 0; `OutboxRow.guestRequested`), `{{Antwort-Hinweis}}`
-(reply goes to the guest with consent (a), else only to us; without a guest no mention of one) and `{{Tageslimit}}` (" (höchstens N pro Tag)", empty with `RESTAURANT_DAILY_CAP=0`) from
-`RestaurantPhrases`; names in `Placeholder`) and throws if any `{{` remains;
-`FlowContent.preview(template)` shows the raw tokens on the landing page. The copy is name-free
-(no `{{Restaurantname}}`; only the notify mail names the restaurant). It states that the mail is a
-non-commercial request that follows guest requests (an admin approval says we write on our own initiative), that the restaurant gets one such message per
-further request (within the daily limit) until it replies through its link, and that we stop after a
-reply; keep the sending logic consistent with that (one mail per confirmed request, the throttle and
-caps, `skipAnswered` and the claim's submission check).
+`{{Placeholder}}` tokens (restaurant mail: `{{Website-URL}}`, `{{Upload-URL}}`, `{{Abmelde-URL}}` and, in the guest
+text only, `{{Anzahl-Satz}}` from `RestaurantPhrases.countLine` ("Ich bin nicht allein: N Gäste haben schon gefragt.",
+only from a count of 2, else empty); the visitor mails use `{{Initiativenname}}` and `{{Verzeichnis-URL}}`; names in
+`Placeholder`), drops a `Paragraph(requiresUpload = true)` when the values lack `{{Upload-URL}}` and every paragraph left
+blank, and throws if any `{{` remains; `FlowContent.preview(template)` shows the guest text on the landing page with
+sample values (count 3). The copy is name-free (no `{{Restaurantname}}`; only the notify mail names the restaurant). The
+guest text speaks as "ein Gast" (disclosed in the `--` footer as sent through plant-plate.org on behalf of a guest); the
+admin variant must never claim a guest (`TemplateCopyTest` bans `ein gast`, `im auftrag`, `ich würde`, … and the
+English equivalents). The copy promises no stop after a reply and no daily limit; it asks for a link or photo, says
+we then recommend the business in the directory, and ends with the opt-out link. Keep the sending logic consistent
+(one mail per confirmed request, the throttle and caps, `mail_stopped` in every enqueue, select, claim, skip and wipe).

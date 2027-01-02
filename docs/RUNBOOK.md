@@ -10,10 +10,10 @@ be >= 1 (except `LOOKUP_GLOBAL_PER_HOUR` and `SUGGEST_GLOBAL_PER_HOUR`, which ma
 
 | Variable | Default | Required | Meaning |
 |---|---|---|---|
-| `PUBLIC_BASE_URL` | none | yes | Public `https://` origin of the site (`http://` only for localhost). Used by the `Origin`/`Referer` check on `POST /lookup`, `POST /request`, `POST /request/confirm/<token>` and `POST /upload/<token>`, and as the base of the mail links `{{Upload-URL}}`, the confirmation link (`$PUBLIC_BASE_URL/upload/<token>`) and `{{Verzeichnis-URL}}` (`$PUBLIC_BASE_URL/catalogue`). |
+| `PUBLIC_BASE_URL` | none | yes | Public `https://` origin of the site (`http://` only for localhost). Used by the `Origin`/`Referer` check on `POST /lookup`, `POST /request`, `POST /request/confirm/<token>`, `POST /upload/<token>` and `POST /optout/<token>`, and as the base of the mail links: `{{Upload-URL}}` (`$PUBLIC_BASE_URL/upload/<token>`) and `{{Abmelde-URL}}` (`$PUBLIC_BASE_URL/optout/<token>`) in the restaurant mail, the confirmation link in the confirm mail, and `{{Verzeichnis-URL}}` (`$PUBLIC_BASE_URL/catalogue`) in the notify mail. |
 | `WEBSITE_URL` | `$PUBLIC_BASE_URL/tips/<lang>` | no | `{{Website-URL}}` in the e-mail. `https://` URL, used verbatim when set. Unset, each mail links the built-in tips page in its own language (`/tips/de`, `/tips/en`). |
-| `SENDER_NAME` | none | yes | `{{Absendername}}` in the e-mail. |
-| `INITIATIVE_NAME` | none | yes | `{{Initiativenname}}` in the e-mail. |
+| `SENDER_NAME` | none | yes | The display name in the `From` header of every mail (the restaurant mail's text signs as "ein Gast" or "das Team von plant-plate.org"). |
+| `INITIATIVE_NAME` | none | yes | `{{Initiativenname}}` in the confirm and notify mails. |
 | `PORT` | `8080` | no | HTTP port. |
 | `DB_PATH` | `./data/plant-plate.db` | no | SQLite file. The image sets `/data/plant-plate.db`. |
 | `SENDING_ENABLED` | `false` | no | `true` turns on restaurant mails. While `false`, confirmed requests are counted and their restaurant mails stay queued. **Pass the [legal gate](#legal-gate-before-sending_enabledtrue) first.** |
@@ -24,14 +24,17 @@ be >= 1 (except `LOOKUP_GLOBAL_PER_HOUR` and `SUGGEST_GLOBAL_PER_HOUR`, which ma
 | `VISITOR_MAIL_DAILY_CAP` | `200` | no | Confirmation and notification mails per UTC day, and new visitor requests per UTC day (each costs one confirmation mail; a basket of several places counts once). |
 | `MAX_UNCONFIRMED_PER_ADDRESS` | `3` | no | Unexpired unconfirmed requests per visitor address (canonical form: plus tags and Gmail dots do not multiply it). |
 | `NOTIFY_RETENTION_DAYS` | `365` | no | The longest a visitor address kept for a notification waits for the restaurant to be listed; then it is deleted. |
+| `PHOTO_RETENTION_DAYS` | `30` | no | The longest a menu photo of a still pending submission is kept (maintenance action `expire_photos`); a decision deletes it at once. |
+| `UPLOAD_MAX_BYTES` | `5308416` (5 MiB + 64 KiB) | no | The largest upload request body, photo and fields together, with or without `Content-Length`; larger answers 413. |
+| `LIST_UNSUBSCRIBE_ENABLED` | `false` | no | `true` adds `List-Unsubscribe: <$PUBLIC_BASE_URL/optout/<token>>` and the RFC 8058 `List-Unsubscribe-Post: List-Unsubscribe=One-Click` header to restaurant mails, and lets `POST /optout/<token>` accept that one-click body from another origin. **Enable only after DKIM signing of the `SMTP_FROM` domain is verified** (without it mail clients ignore the one-click header). Never set under `MAIL_REDIRECT_TO`. |
 | `SMTP_HOST` | empty | if either flag | SMTP server. |
 | `SMTP_PORT` | `587` | no | SMTP port. |
 | `SMTP_USER` | unset | no | SMTP login. |
 | `SMTP_PASSWORD` | unset | no | SMTP password (masked in logs). |
 | `SMTP_FROM` | empty | if either flag | Envelope and header sender. Bounces go here and are never processed. |
-| `MAIL_REDIRECT_TO` | unset | no | End-to-end test only: every outgoing mail (confirm, restaurant, notify) goes to this one address instead of its recipient; the original recipient is prefixed to the subject (`[to: info@example.ch] …`), bodies and Reply-To are unchanged, neither address is logged. Not a gate: confirm and notify mails still need `VISITOR_MAIL_ENABLED`, restaurant mails `SENDING_ENABLED` and the legal gate. Plus tags are allowed; a reserved or junk domain (`EXTRA_JUNK_DOMAINS` included) fails at startup. A redirected mail is recorded as plain `sent`: the restaurant counts as mailed (and appears on `/no-reaction` after 30 days without a submission), its throttle and the daily caps are consumed, and while it is set real visitors' requests never reach the restaurant. A 5xx on the redirect address marks the restaurant mail `failed/pre_data_permanent`; one mailbox receiving everything may rate-limit (a 4xx is retried with backoff and the rows wait). Keep it on briefly, and test the address with one confirm mail first. |
+| `MAIL_REDIRECT_TO` | unset | no | End-to-end test only: every outgoing mail (confirm, restaurant, notify) goes to this one address instead of its recipient; the original recipient is prefixed to the subject (`[to: info@example.ch] …`), bodies and Reply-To are unchanged, neither address is logged. A redirected restaurant mail never carries `List-Unsubscribe`, and its opt-out link is a dead one (`$PUBLIC_BASE_URL/optout/redirect-test`, which answers the neutral page); its upload link still carries the restaurant's real token, which also works on `/optout/<token>`, so a test recipient who edits that URL could opt out the real restaurant. Not a gate: confirm and notify mails still need `VISITOR_MAIL_ENABLED`, restaurant mails `SENDING_ENABLED` and the legal gate. Plus tags are allowed; a reserved or junk domain (`EXTRA_JUNK_DOMAINS` included) fails at startup. A redirected mail is recorded as plain `sent`: the restaurant counts as mailed (and appears on `/no-reaction` after 30 days without a submission), its throttle and the daily caps are consumed, and while it is set real visitors' requests never reach the restaurant. A 5xx on the redirect address marks the restaurant mail `failed/pre_data_permanent`; one mailbox receiving everything may rate-limit (a 4xx is retried with backoff and the rows wait). Keep it on briefly, and test the address with one confirm mail first. |
 | `SMTP_SECURITY` | `starttls` | no | `starttls`, `ssl` or `none`. `none` is accepted only for a localhost `SMTP_HOST`. |
-| `RATE_LIMIT_PER_HOUR` | `5` | no | Requests (`POST /request`) per client IP per hour; the confirmation link's POST and the upload POST each have their own bucket of the same size. |
+| `RATE_LIMIT_PER_HOUR` | `5` | no | Requests (`POST /request`) per client IP per hour; the confirmation link's POST, the upload POST and the opt-out POST each have their own bucket of the same size. |
 | `LOOKUP_RATE_LIMIT_PER_HOUR` | `10` | no | Lookups (`POST /lookup`) per client IP per hour. |
 | `LOOKUP_NET_RATE_LIMIT_PER_HOUR` | `30` | no | Lookups per IPv4 /24 or IPv6 /48 per hour. |
 | `DETAILS_RATE_LIMIT_PER_HOUR` | `30` | no | Pick details (`POST /details`) per client IP per hour. Integer > 0. |
@@ -83,7 +86,15 @@ docker run -d --name plant-plate -p 8080:8080 -v plant-plate-data:/data \
 ```
 
 The SQLite file (WAL mode, so also `-wal` and `-shm` files) lives in the `/data` volume, owned by
-uid 10001. Losing it loses the "already contacted" memory, so back it up. Stop the app first, then
+uid 10001. Losing it loses the "already contacted" memory, so back it up. Backups (and the WAL until
+its next checkpoint) also keep the pages of menu photos the app has already deleted, until the backup
+is overwritten or rotated: keep backup rotation at or below `PHOTO_RETENTION_DAYS` where you can.
+
+**Memory.** The start script runs the JVM headless with `-XX:MaxRAMPercentage=50` (`build.gradle.kts`),
+so half the container RAM is heap and half is left for native memory. Give the container at least
+**768 MiB**: two concurrent 24-megapixel photo decodes (the most the app runs) needed 48 to 64 MiB of
+heap in a measurement, and a progressive JPEG keeps its coefficients in native memory (about 70 MB per
+decode). Stop the app first, then
 copy with a throwaway container that has the `sqlite3` CLI (the app image does not):
 
 ```bash
@@ -97,19 +108,27 @@ docker run --rm -v plant-plate-data:/data -v "$PWD":/backup alpine \
 Sending is off until `SENDING_ENABLED=true` with `SMTP_HOST`, `SMTP_FROM` and both visitor keys set (see [Visitor requests](#visitor-requests)). Use
 `SMTP_SECURITY=starttls` (port 587) or `ssl` (port 465). Before enabling, set up SPF, DKIM and
 DMARC for the `SMTP_FROM` domain. A restaurant gets one mail per confirmed visitor request (at most
-one per `RESTAURANT_MIN_INTERVAL_SECONDS` and `RESTAURANT_DAILY_CAP` a day) until it answers through
-its upload link. Start with the default caps and watch the first sends.
+one per `RESTAURANT_MIN_INTERVAL_SECONDS` and `RESTAURANT_DAILY_CAP` a day) until an admin approves the
+proof it shows through its upload link, or it opts out through the link at the end of every mail (a
+restaurant mailed under the pre-v7 text: until any submission, see [Schema v7](#schema-v7-upgrade-grandfathering-and-rollback)).
+Start with the default caps and watch the first sends.
 
 ### Legal gate before `SENDING_ENABLED=true`
 
 Do not set `SENDING_ENABLED=true` (and do not open the intake with `VISITOR_MAIL_ENABLED=true`)
 before this check is signed off here (date, who, scope):
 
-1. **Repeated business mail without an opt-out.** Each confirmed visitor request sends the
-   restaurant one more mail (bounded by the throttle and `RESTAURANT_DAILY_CAP`) until it answers.
+1. **Repeated business mail with an opt-out, in a guest's voice.** Each confirmed visitor request sends
+   the restaurant one more mail (bounded by the throttle and `RESTAURANT_DAILY_CAP`) until an admin
+   approves its proof (a menu link or photo) or it opts out through the link at the end of every mail.
+   The text (`outreach/template/`, re-check it: the schema v7 release replaced it) is a short note
+   signed "ein Gast", disclosed in the footer as sent through plant-plate.org on behalf of a guest,
+   with "N Gäste haben schon gefragt" from two requests on; it no longer mentions the daily limit or a
+   stop after a reply. A mail without a guest (admin approval) speaks as "wir Gäste" and signs as the
+   team. The guest's diet is asserted ("esse aber pflanzlich") and the `From` name is `SENDER_NAME`.
    Have a lawyer check this against CH (UWG Art. 3 Abs. 1 lit. o) and DE (UWG §7, GDPR for sole
-   traders) for the mail wording in `outreach/template/` (it states that the mail follows guest
-   requests, the daily limit and that we stop after a reply).
+   traders), including the opt-out (`/optout/<token>`, one POST, no login) and, before enabling it,
+   `LIST_UNSUBSCRIBE_ENABLED`.
 2. **Visitor data.** The visitor's address stored encrypted until no mail needs it, the two hashes
    (one kept as long as the confirmed request exists), the consents, the confirmation expiry, and the
    `/privacy` text that describes them.
@@ -122,13 +141,43 @@ Signed off: _(date, name, scope)_
 
 ## Upload page
 
-`{{Upload-URL}}` in each mail is `$PUBLIC_BASE_URL/upload/<token>`. There the business confirms
-that it offers clearly labelled plant-based dishes (checkbox `offer_confirmed`), optionally with a menu link and a short note (no
-files); the submission waits as `pending` for an admin. Only a named recipient (confirmed by a
-visitor) whose mail may have been delivered (`sent`, or `failed` with `post_data`/`interrupted`)
-and that has not submitted yet gets the form; every other link shows one neutral page. One
-submission per address. `POST` is limited per client like `POST /request` (`RATE_LIMIT_PER_HOUR`).
-Metric: `upload_total{outcome}` (`form`, `neutral`, `submitted`, `duplicate`, `invalid`, `forbidden`).
+`{{Upload-URL}}` in a restaurant mail is `$PUBLIC_BASE_URL/upload/<token>`; only a mail to a named
+recipient carries it (the mail then drops the whole paragraph). There the business confirms that it
+offers clearly labelled plant-based dishes (checkbox `offer_confirmed`) and shows it with a menu link
+or a photo of the menu (JPEG or PNG, `multipart/form-data`, at most `UPLOAD_MAX_BYTES` for the whole
+body and 24 megapixels), plus an optional short note; the checkbox or a note alone is refused (400).
+The submission waits as `pending` for an admin and stops no mail: only an approval (or an opt-out)
+does. Only a named recipient (confirmed by a visitor) whose mail may have been delivered (`sent`, or
+`failed` with `post_data`/`interrupted`) and whose answer is not approved gets the form; every other
+link shows one neutral page. A pending answer is replaced by the next upload ("a new upload replaces
+the one under review", `revision` + 1), a rejected one may be sent again ("not accepted yet"); an
+approved one is final. The token is checked before any byte of the body is read; the body is read
+into memory up to `UPLOAD_MAX_BYTES` (413 beyond, also without `Content-Length`).
+
+A photo is recognised by its magic bytes (never the file name or declared type), refused above 24
+megapixels from its header, decoded subsampled to at most 2000 px on the longest edge, turned upright
+by its EXIF orientation, flattened on white and re-encoded as JPEG without any metadata, in memory
+only. At most two photos are decoded at a time; a request that gets no slot within 10 s answers 503
+and stores nothing. ImageIO refuses some files (CMYK, unusual encodings); the error page suggests a
+link instead. The photo is shown only to admins (`/admin/submissions/<id>/photo`) and deleted by the
+decision or after `PHOTO_RETENTION_DAYS`.
+
+`POST` is limited per client like `POST /request` (`RATE_LIMIT_PER_HOUR`).
+Metric: `upload_total{outcome}` (`form`, `neutral`, `submitted`, `resubmitted`, `invalid`,
+`photo_invalid`, `too_large`, `busy`, `forbidden`). Watch `too_large`, `photo_invalid` and `busy`.
+
+## Opt-out
+
+Every restaurant mail ends with `{{Abmelde-URL}}` = `$PUBLIC_BASE_URL/optout/<token>` (the recipient's
+upload token). `GET` shows one button and never writes (an unknown token gets the neutral page);
+`POST` (same origin, rate limited like the upload) sets `recipient.opted_out_at`, skips the queued
+restaurant mails and answers the same "no further mails" page for every well-formed token. An opted-out
+restaurant is never mailed again, is not listed (unless an earlier approval listed it) and is left off
+`/no-reaction`; its requests still count, and its upload link still works. There is no undo in the UI
+(clear `opted_out_at` by hand only on the restaurant's own request). With `LIST_UNSUBSCRIBE_ENABLED` the
+mail also carries the RFC 8058 headers and the POST accepts `List-Unsubscribe=One-Click` (urlencoded
+or multipart) from another origin. Metric: `optout_total{outcome}` (`page`, `neutral`, `done`,
+`forbidden`).
 
 ### Upgrade note: `UPLOAD_BASE_URL` and `DIRECTORY_URL` retired
 
@@ -150,10 +199,12 @@ never listed, and their upload link shows the neutral page.
 
 - `GET /catalogue`: businesses whose submission an admin approved (name, city, website host, optional
   menu link). This is the public directory behind `{{Verzeichnis-URL}}`.
-- `GET /no-reaction`: businesses whose first restaurant mail was sent at least 30 days ago and that
-  have no submission (pending, approved or rejected), under the neutral heading "Keine Rückmeldung
-  erhalten" / "No reply received". A business with failed mails only never appears; a rejected
-  business is in neither list.
+- `GET /no-reaction`: businesses whose first restaurant mail was sent at least 30 days ago, that have
+  no pending or approved submission and have not opted out, under the neutral heading "Keine
+  Rückmeldung erhalten" / "No reply received". A business with failed mails only never appears; a
+  rejected business is back on it (a rejected proof is no answer). This list has its own predicate and
+  does not use the `mail_stopped` view: a pending proof keeps a business off it although it stops no
+  mail, and a rejected one puts it back even where the old promise stops mail.
 - Below the owner list `/catalogue` shows, when there are any, a separate section "From OpenStreetMap" with
   an ODbL source note: places imported from OSM (see "OSM import" below) in two groups, "Purely plant-based"
   (`diet:vegan=only`) and "Offers plant-based options" (`yes`), paged independently by `?osm=n` (the owner
@@ -168,16 +219,19 @@ never listed, and their upload link shows the neutral page.
   - *im Verzeichnis / in the directory* (`replied`): a sent mail, approved submission, named, not
     delisted;
   - *keine Reaktion (30+ Tage) / no reaction (30+ days)*: the rows of `/no-reaction` (first mail sent
-    at least 30 days ago, named, not delisted, no submission);
+    at least 30 days ago, named, not delisted, not opted out, no pending or approved submission);
   - *noch offen / still open* (`open`): every other mailed business, i.e. first mailed less than 30
-    days ago, a pending or rejected submission, delisted, or unnamed admin-queued and legacy rows of
+    days ago, a pending submission, opted out, delisted, or unnamed admin-queued and legacy rows of
     any age.
 
   `replied + open + no reaction = sent`. The catalogue tile can exceed `replied`: an approved upload
   after a `failed` `post_data` mail is listed but was never `sent`. Widths are whole percent by largest
   remainder; a non-zero segment is at least 1 %.
-- **Review**: `/admin` lists pending submissions (name, city, website, menu URL, note, sent date) with
-  Approve and Reject. Without OIDC nothing can be approved, so the catalogue stays empty.
+- **Review**: `/admin` lists pending submissions (name, city, website, menu URL, a link to the photo,
+  note, sent date) with Approve and Reject. Each form names the revision it showed; if the business
+  uploaded again in between, the decision answers 409 and the dashboard shows the new proof. An
+  approval lists the business, skips its queued mails and queues the notify mails; both decisions delete
+  the photo. Without OIDC nothing can be approved, so the catalogue stays empty.
 - **Delisting**: `/admin/listings` shows named, not delisted businesses (name, city, status of the latest restaurant mail, recipient
   domain; at most 50; `?q=` filters by name). "Delist" sets `delisted_at`: the business leaves both
   lists and their counts for good; the sent count is unchanged and nothing is mailed. Use it for
@@ -295,16 +349,20 @@ and pixel tokens, business, listing); its send columns are frozen (new rows carr
 as an inert filler). A restaurant gets at most one mail per `RESTAURANT_MIN_INTERVAL_SECONDS` and at
 most `RESTAURANT_DAILY_CAP` per UTC day; `DAILY_SEND_CAP` bounds all restaurant mails together. A mail
 over any cap, the throttle or a transport pause waits, oldest first, and is never dropped. Queued
-mails of a restaurant that has submitted the upload form become `skipped`, and no new mail is queued
-for a restaurant after a `pre_data_permanent` failure.
+mails of a restaurant whose mail is stopped become `skipped`, and no new mail is queued for it, nor
+for a restaurant after a `pre_data_permanent` failure. "Stopped" is defined once, by the SQL view
+`mail_stopped` (`MailStop.sq`, recreated at every start): an approved submission, an opt-out, or any
+submission of a restaurant with `old_promise_at` (mailed under the pre-v7 text). A pending or rejected
+submission stops nothing. Gauge `recipients_stopped{reason}` (`approved`, `opt_out`, `old_promise`; a
+restaurant may count under two).
 
 Every write is one statement; a flow stopped between two (a crash, a deploy) is finished by the
 maintenance run: at every start (right after `sending` mails become `failed/interrupted`) and every
 `MAINTENANCE_INTERVAL_SECONDS` while the app runs. It links and enqueues confirmed requests and skips
-mails of restaurants that have answered; then it
+mails of restaurants whose mail is stopped; then it
 purges expired unconfirmed requests, adds missing confirmation mails, queues notifications of listed
-restaurants, skips those of delisted ones and deletes confirmation tokens and visitor addresses that no
-mail needs any more. A failed
+restaurants, skips those of delisted ones, deletes confirmation tokens and visitor addresses that no
+mail needs any more, and deletes menu photos pending longer than `PHOTO_RETENTION_DAYS`. A failed
 start-up run is logged (`startup maintenance failed`) and the app still starts. `maintenance_rows_total{action}`
 counts what it repaired; a steady non-zero `reconcile_confirmed` means writes are being interrupted.
 (Adopting recipients without a request runs only inside the v4 migration: since then every
@@ -326,6 +384,43 @@ completed by the next start.
 - **Rollback** means restoring the backup and keeping `SENDING_ENABLED=false` until the mails sent
   since the upgrade have been reviewed (they would be sent again from the restored file). Prefer a
   forward fix.
+
+### Schema v7 upgrade, grandfathering and rollback
+
+The first start of the release with the new restaurant mail migrates the file to `user_version` 7:
+`recipient` gains `opted_out_at` and `old_promise_at`, `submission` gains `photo` and `revision`, and
+the `mail_stopped` view is created (and recreated at every later start). Only while below v7, every
+restaurant whose mail may already have been delivered (a restaurant mail `sent`, `sending`, or
+`failed` with `post_data`/`interrupted`) gets `old_promise_at`: it may have read the old text, which
+promised "we stop after your reply", so **any** submission stops its mail for good, even a rejected one
+and even one sent after the upgrade. Old `skipped` rows stay skipped. Without this, the start-up
+reconcile would queue a mail for every request an old submission had blocked.
+
+v7 is **forward-only**. A v6 binary on a v7 file skips the migration, ignores `opted_out_at`,
+`old_promise_at` and the view, and treats any submission as a stop: it would mail opted-out
+restaurants that never submitted.
+
+1. **Before deploying**: stop the app and copy the DB file (and `-wal`) as the rollback point (see
+   [backup](#image-volume-backup)). On the copy run `./gradlew inspectDb --args=<copy>` and record the
+   queued restaurant mails, and record how many restaurants will get `old_promise_at`:
+   `sqlite3 <copy> "SELECT count(DISTINCT recipient_id) FROM outbox WHERE kind = 'restaurant' AND (status IN ('sent','sending') OR (status = 'failed' AND failure_kind IN ('post_data','interrupted')))"`.
+   (`sending` rows become `failed/interrupted` at the start anyway.)
+2. **First start of v7 with `SENDING_ENABLED=false`.** Check `/admin` (queued mails per kind),
+   `recipients_stopped{reason="old_promise"}` and `SELECT count(*) FROM recipient WHERE old_promise_at
+   IS NOT NULL` (equal to the number from step 1), and that no new restaurant mail was queued for an
+   old-promise restaurant with a submission. Re-sign the [legal gate](#legal-gate-before-sending_enabledtrue)
+   for the new text, then enable sending.
+3. **Rollback**: set `SENDING_ENABLED=false` **before** starting a v6 binary and keep it off until a
+   fixed v7 binary runs again. Restoring the step-1 copy loses every opt-out since the deploy: first
+   export the opted-out tokens (`SELECT upload_token FROM recipient WHERE opted_out_at IS NOT NULL`) and
+   re-apply them to the restored file before sending is enabled again; if that is impossible, keep
+   sending off. v6 never expires photos and its decisions do not delete them: clear `submission.photo`
+   by hand (`UPDATE submission SET photo = NULL`) if v6 stays.
+
+The metric `maintenance_rows_total{action="skip_answered"}` is now `skip_stopped`; update dashboards
+and alerts. New: `expire_photos`, `upload_total` outcomes `resubmitted`, `photo_invalid`, `too_large`,
+`busy` (`duplicate` is gone), `optout_total`, and the gauges `submission_oldest_pending_seconds` and
+`recipients_stopped{reason}`.
 
 ### Upgrade note: the visitor intake
 
@@ -630,8 +725,12 @@ At `/metrics-micrometer` (Prometheus format):
 - `outreach_transport_unavailable_total`: connect/TLS/auth failures.
 - `outreach_worker_paused{reason="transport"|"breaker"}`: 1 while the worker is paused.
 - `maintenance_rows_total{action}`: rows the maintenance run repaired or cleaned (`reconcile_confirmed`,
-  `skip_answered`, `purge_expired`, `reconcile_unconfirmed`, `enqueue_notifications`,
-  `skip_notify_delisted`, `wipe_confirm_tokens`, `wipe_done`, `wipe_expired_consent`).
+  `skip_stopped` (renamed in schema v7, see its upgrade note), `purge_expired`, `reconcile_unconfirmed`,
+  `enqueue_notifications`, `skip_notify_delisted`, `wipe_confirm_tokens`, `wipe_done`,
+  `wipe_expired_consent`, `expire_photos`).
+- `upload_total{outcome}` and `optout_total{outcome}`: see [Upload page](#upload-page) and [Opt-out](#opt-out).
+- `submission_oldest_pending_seconds`: the age of the oldest pending submission (the review backlog).
+- `recipients_stopped{reason}`: restaurants whose mail is stopped (`approved`, `opt_out`, `old_promise`).
 - `lookup_total{outcome}`: `POST /lookup` without a pick (`no_pick` only: no JavaScript, or a submit
   that ignored the suggestion list).
 - `request_total{outcome}`: `POST /request` (`created`, `refused` for an address that already asked or
@@ -731,7 +830,9 @@ policy, including the visitor data of a request (encrypted address and its delet
 two hashes and their retention, the consents, the confirmation expiry, what the restaurant sees),
 the request basket kept in the visitor's browser storage,
 that restaurant addresses, an upload token and the business data (OSM ref, name, city,
-website) are stored, that submissions (menu URL, note) are stored, that `/catalogue` and
+website) are stored, that submissions (menu URL or photo, note, revision; the photo re-encoded without
+metadata, deleted by the decision or after `PHOTO_RETENTION_DAYS`, kept in backups until they rotate)
+are stored, that an opt-out and whether a restaurant may have read the old mail text are stored, that `/catalogue` and
 `/no-reaction` are public lists, that typed names go to Photon and a picked place's OSM id to Overpass and the business's website is read (a found match is kept in memory for at most 15 minutes), and, depending on
 configuration, the first-open time (`READ_RECEIPT_ENABLED`) and discovered candidate data (admin).
 

@@ -14,7 +14,8 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
  * [readReceiptEnabled] and [adminEnabled] (discovered candidates and the admin login cookie): the
  * visitor's encrypted address and its deletion triggers, the two hashes, the consents, the confirm
  * expiry ([confirmHours]) and the notify retention ([notifyRetentionDays]), what the restaurant sees,
- * and the Photon name suggestions and the Overpass resolve of a pick.
+ * a business's proof (menu link or photo, the photo kept at most [photoRetentionDays] while pending) and
+ * its opt-out, and the Photon name suggestions and the Overpass resolve of a pick.
  */
 fun Application.configureLegal(
   readReceiptEnabled: Boolean,
@@ -22,6 +23,7 @@ fun Application.configureLegal(
   confirmHours: Long = 24,
   notifyRetentionDays: Long = 365,
   tilesBaseUrl: String? = null,
+  photoRetentionDays: Long = 30,
 ) {
   val tileHost = tilesBaseUrl?.let { requireNotNull(it.toHttpUrlOrNull()) { "TILES_BASE_URL has no parsable host" }.host }
   routing {
@@ -31,7 +33,7 @@ fun Application.configureLegal(
     }
     get("/privacy") {
       val ui = call.uiLang()
-      call.respondHtml { legalPage(ui, ui.t(de = "Datenschutz", en = "Privacy")) { storedData(ui, readReceiptEnabled, adminEnabled, confirmHours, notifyRetentionDays, tileHost) } }
+      call.respondHtml { legalPage(ui, ui.t(de = "Datenschutz", en = "Privacy")) { storedData(ui, readReceiptEnabled, adminEnabled, confirmHours, notifyRetentionDays, tileHost, photoRetentionDays) } }
     }
   }
 }
@@ -54,6 +56,7 @@ private fun FlowContent.storedData(
   confirmHours: Long,
   notifyRetentionDays: Long,
   tileHost: String?,
+  photoRetentionDays: Long,
 ) {
   h2 { +ui.t(de = "Gespeicherte Daten", en = "Stored data") }
   ul {
@@ -107,33 +110,53 @@ private fun FlowContent.storedData(
     }
     li {
       +ui.t(
-        de = "Der Betrieb erhält für jede bestätigte Anfrage eine Nachricht von unserer Adresse mit der Zahl der Anfragen; " +
-          "Ihre Adresse steht nie im Text. Nur wenn Sie es erlauben, steht sie als Antwortadresse (Reply-To) in der " +
-          "Nachricht, damit der Betrieb Ihnen direkt antworten kann.",
-        en = "For each confirmed request the business receives a message from our address with the number of requests; " +
-          "your address is never in the text. Only if you allow it is your address the reply-to address of the message, " +
-          "so the business can answer you directly.",
+        de = "Der Betrieb erhält für jede bestätigte Anfrage eine Nachricht von unserer Adresse, ab der zweiten Anfrage mit " +
+          "deren Zahl; Ihre Adresse steht nie im Text. Nur wenn Sie es erlauben, steht sie als Antwortadresse (Reply-To) " +
+          "in der Nachricht, damit der Betrieb Ihnen direkt antworten kann.",
+        en = "For each confirmed request the business receives a message from our address, from the second request on with " +
+          "their number; your address is never in the text. Only if you allow it is your address the reply-to address of " +
+          "the message, so the business can answer you directly.",
       )
     }
     li {
       +ui.t(
-        de = "Bestätigt ein Betrieb über seinen persönlichen Link pflanzliche Angebote, speichern wir den angegebenen " +
-          "Speisekarten-Link, die Notiz, den Prüfstatus und die Zeitpunkte; nichts über die einreichende Person.",
-        en = "When a business confirms plant-based options through its personal link, we store the menu link and note it " +
-          "entered, the review status and the times; nothing about the person submitting.",
+        de = "Zeigt ein Betrieb über seinen persönlichen Link ein pflanzliches Gericht, speichern wir den angegebenen " +
+          "Speisekarten-Link oder das Foto der Karte, die Notiz, den Prüfstatus, die Nummer der Einreichung und die " +
+          "Zeitpunkte; nichts über die einreichende Person. Das Foto speichern wir neu kodiert, ohne Metadaten wie Ort oder " +
+          "Kamera, und nur für unsere Prüfung: Wir löschen es mit unserer Entscheidung, spätestens $photoRetentionDays Tage " +
+          "nach dem Hochladen. Sicherungskopien können es bis zu ihrer Überschreibung enthalten. Das Foto wird nie " +
+          "öffentlich gezeigt. Eine neue Einreichung ersetzt eine noch offene oder abgelehnte.",
+        en = "When a business shows a plant-based dish through its personal link, we store the menu link or the photo of " +
+          "the menu it entered, the note, the review status, the number of the submission and the times; nothing about " +
+          "the person submitting. We store the photo re-encoded, without metadata such as location or camera, and only " +
+          "for our review: we delete it with our decision, at the latest $photoRetentionDays days after the upload. " +
+          "Backups may contain it until they are overwritten. The photo is never shown publicly. A new submission " +
+          "replaces one that is still pending or was rejected.",
+      )
+    }
+    li {
+      +ui.t(
+        de = "Möchte ein Betrieb über den Link am Ende unserer Nachricht keine Mails mehr, speichern wir den Zeitpunkt und " +
+          "schreiben ihm nicht mehr; seine Anfragen zählen weiter. Ausserdem speichern wir, ob ein Betrieb eine Nachricht " +
+          "im früheren Wortlaut erhalten haben kann: Ihm schreiben wir nach jeder Einreichung nicht mehr.",
+        en = "When a business asks for no more e-mails through the link at the end of our message, we store the time " +
+          "and write to it no more; its requests still count. We also store whether a business may have received a " +
+          "message in the earlier wording: we write to it no more after any submission.",
       )
     }
     li {
       +ui.t(
         de = "Öffentlich gezeigt werden zwei Listen mit Name, Ort und Website von Betrieben: das Verzeichnis der " +
-          "geprüften pflanzlichen Angebote (mit Speisekarten-Link) und die Liste der Betriebe, die vor mindestens 30 Tagen " +
-          "auf Anfrage eines Gastes angeschrieben wurden und keine Rückmeldung gegeben haben (gezählt ab der ersten so " +
-          "angefragten Nachricht, mit der Zahl der Anfragen). Die Zahl der Anfragen sehen Sie auch nach der Auswahl " +
+          "geprüften pflanzlichen Angebote (mit Speisekarten-Link, nie mit Foto) und die Liste der Betriebe, die vor " +
+          "mindestens 30 Tagen auf Anfrage eines Gastes angeschrieben wurden und bisher kein Gericht gezeigt haben, das " +
+          "wir prüfen oder angenommen haben (gezählt ab der ersten so angefragten Nachricht, mit der Zahl der Anfragen; " +
+          "ohne Betriebe, die keine Mails mehr möchten). Die Zahl der Anfragen sehen Sie auch nach der Auswahl " +
           "eines Betriebs. Nie gezeigt werden E-Mail-Adressen und Datumsangaben. " +
           "Betriebe können die Entfernung über das Impressum verlangen.",
         en = "Two lists with the name, city and website of businesses are always public: the directory of reviewed " +
-          "plant-based options (with the menu link) and the list of businesses mailed at least 30 days ago at the " +
-          "request of a guest that have not replied (counted from the first such message, with the number of requests). " +
+          "plant-based options (with the menu link, never with a photo) and the list of businesses mailed at least 30 " +
+          "days ago at the request of a guest that have not shown a dish we are reviewing or have accepted (counted from " +
+          "the first such message, with the number of requests; without businesses that asked for no more e-mails). " +
           "The number of requests is also shown after you pick a business. E-mail addresses and dates are never " +
           "shown. Businesses can request removal via the legal notice.",
       )

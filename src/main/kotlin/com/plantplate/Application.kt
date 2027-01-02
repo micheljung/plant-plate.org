@@ -188,6 +188,7 @@ fun Application.module(
     confirmHours = config.confirmTtl.toHours(),
     notifyRetentionDays = config.notifyRetention.toDays(),
     tilesBaseUrl = config.tilesBaseUrl,
+    photoRetentionDays = config.photoRetention.toDays(),
   )
   configureTips()
   configureReadReceipt(config, repo)

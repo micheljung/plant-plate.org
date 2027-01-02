@@ -170,8 +170,8 @@ internal fun HTML.landingPage(
             en = "You confirm each request by e-mail; we find the contact address without showing it and pass your request on.",
           ),
           ui.t(de = "Der Betrieb antwortet", en = "The business replies") to ui.t(
-            de = "Über den Link in der E-Mail bestätigt er sein Angebot; nach unserer Prüfung erscheint er im Verzeichnis.",
-            en = "Through the link in the e-mail it confirms its offer; once we've checked it, it appears in the directory.",
+            de = "Über den Link in der E-Mail zeigt er sein Gericht mit einem Link oder Foto der Karte; nach unserer Prüfung erscheint er im Verzeichnis.",
+            en = "Through the link in the e-mail it shows its dish with a link or a photo of the menu; once we've checked it, it appears in the directory.",
           ),
         ).withIndex()) {
           li(classes = "vg-step") {
@@ -240,8 +240,8 @@ internal fun HTML.landingPage(
           h2 { +ui.t(de = "Sie haben unsere Nachricht erhalten?", en = "Received our message?") }
           p {
             +ui.t(
-              de = "Über den persönlichen Link in der E-Mail bestätigen Sie Ihr pflanzliches Angebot, auf Wunsch mit Link zur Speisekarte. Nach unserer Prüfung erscheinen Sie im Verzeichnis. Ohne Anmeldung, ohne Konto.",
-              en = "Use the personal link in the e-mail to confirm your plant-based offer, optionally with a link to your menu. Once we've checked it, you appear in the directory. No sign-up, no account.",
+              de = "Über den persönlichen Link in der E-Mail zeigen Sie Ihr pflanzliches Gericht mit einem Link oder Foto der Karte. Nach unserer Prüfung erscheinen Sie im Verzeichnis. Ohne Anmeldung, ohne Konto. Keine weiteren Mails möchten? Der Link dazu steht am Ende jeder Nachricht.",
+              en = "Use the personal link in the e-mail to show your plant-based dish with a link or a photo of the menu. Once we've checked it, you appear in the directory. No sign-up, no account. Want no more e-mails? The link is at the end of every message.",
             )
           }
         }
@@ -374,7 +374,10 @@ private fun FlowContent.lookupForm(ui: UiLang) {
     }
     honeypot(ui)
     p(classes = "vg-note text-center mt-3 mb-0") {
-      +ui.t(de = "Jede bestätigte Anfrage zählt, bis der Betrieb antwortet.", en = "Every confirmed request counts until the business replies.")
+      +ui.t(
+        de = "Jede bestätigte Anfrage zählt und erreicht den Betrieb, bis er im Verzeichnis steht oder keine Mails mehr möchte.",
+        en = "Every confirmed request counts and reaches the business until it is in the directory or asks for no more e-mails.",
+      )
     }
   }
 }
