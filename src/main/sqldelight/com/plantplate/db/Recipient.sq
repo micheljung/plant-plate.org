@@ -64,6 +64,10 @@ WHERE old_promise_at IS NULL
       AND (o.status IN ('sent','sending') OR (o.status = 'failed' AND o.failure_kind IN ('post_data','interrupted')))
   );
 
+-- Read-only check for the opt-out page (GET /optout): whether a restaurant has this upload token.
+hasUploadToken:
+SELECT EXISTS (SELECT 1 FROM recipient WHERE upload_token = :token);
+
 -- The restaurant behind an upload token asks for no further mail (POST /optout); 0 rows for an unknown
 -- token or a repeat.
 optOut:

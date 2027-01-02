@@ -559,6 +559,17 @@ class PrivacyLogTest {
         assertEquals(HttpStatusCode.OK, upload(true).status) // replaces the pending one
         secrets += "zq8photo"
 
+        // The opt-out link: the page, a foreign origin, the opt-out, and an unknown well-formed token.
+        val sentinelToken = "Zq8OptOutSentinelTok00"
+        secrets += sentinelToken
+        assertEquals(HttpStatusCode.OK, client.get("/optout/$token").status)
+        assertEquals(HttpStatusCode.Forbidden, client.submitForm("/optout/$token", parameters { }) { header(HttpHeaders.Origin, "null") }.status)
+        assertEquals(HttpStatusCode.OK, client.submitForm("/optout/$token", parameters { }).status)
+        assertEquals(HttpStatusCode.OK, client.get("/optout/$sentinelToken").status)
+        val unknown = client.submitForm("/optout/$sentinelToken", parameters { })
+        assertEquals(HttpStatusCode.OK, unknown.status)
+        assertTrue(sentinelToken !in unknown.bodyAsText(), "the done page does not echo the token")
+
         // A second business that never replies, then both public lists after 30 days.
         secrets += m.sentBusiness("zq9info@zq9.ch", "Zq9Silent", city = "Zq9stadt", website = "https://zq9.ch/").upload_token
         m.clock.advance(Duration.ofDays(30))
@@ -596,6 +607,8 @@ class PrivacyLogTest {
     val outcomes = Regex("upload_total\\{[^}]*outcome=\"([^\"]+)\"").findAll(metrics).map { it.groupValues[1] }.toSet()
     val allowed = setOf("form", "neutral", "forbidden", "invalid", "photo_invalid", "too_large", "busy", "submitted", "resubmitted")
     assertTrue(outcomes.isNotEmpty() && allowed.containsAll(outcomes), outcomes.toString())
+    val optOutOutcomes = Regex("optout_total\\{[^}]*outcome=\"([^\"]+)\"").findAll(metrics).map { it.groupValues[1] }.toSet()
+    assertEquals(setOf("page", "neutral", "done", "forbidden"), optOutOutcomes)
     assertTrue("submission_oldest_pending_seconds" in metrics && "recipients_stopped" in metrics, "the new gauges exist")
     for (secret in secrets) assertTrue(secret !in metrics, "metrics leak a secret")
     assertTrue(logs.list.any { "admin logged in" in it.formattedMessage }, "login logged")

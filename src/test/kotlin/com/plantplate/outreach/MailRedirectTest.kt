@@ -107,6 +107,19 @@ class MailRedirectTest {
     assertEquals(plain.mails.map { "[to: ${it.to}] ${it.subject}" }, redirected.mails.map { it.subject })
   }
 
+  /** `LIST_UNSUBSCRIBE_ENABLED`: the restaurant mail carries its opt-out URL as header, but never under the redirect. */
+  @Test
+  fun theListUnsubscribeHeaderIsNeverSetUnderTheRedirect() {
+    val plain = flow(reply = false, "LIST_UNSUBSCRIBE_ENABLED" to "true")
+    val restaurantMail = plain.mails[1]
+    assertTrue(assertNotNull(restaurantMail.listUnsubscribe).matches(Regex("""https://plant-plate\.test/optout/[A-Za-z0-9_-]{22}""")))
+    assertNull(plain.mails[0].listUnsubscribe, "never on a visitor mail")
+    assertNull(plain.mails[2].listUnsubscribe)
+    val redirected = flow(reply = false, "LIST_UNSUBSCRIBE_ENABLED" to "true", "MAIL_REDIRECT_TO" to redirect)
+    assertTrue(redirected.mails.all { it.listUnsubscribe == null })
+    assertNull(flow(reply = false).mails[1].listUnsubscribe, "off by default")
+  }
+
   @Test
   fun sendingDisabledStillBlocksRestaurantMail() = TestModule("MAIL_REDIRECT_TO" to redirect, "SENDING_ENABLED" to "false").use { t ->
     runBlocking {

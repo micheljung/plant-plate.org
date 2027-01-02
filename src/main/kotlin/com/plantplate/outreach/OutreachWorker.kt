@@ -253,6 +253,14 @@ class OutreachWorker(
     }
   }
 
+  /**
+   * The restaurant's opt-out link (its upload token). Under `MAIL_REDIRECT_TO` a dead link instead
+   * (`redirect-test` fails the token format, so it answers the neutral page): a redirected test mail
+   * never carries a working opt-out for the real restaurant.
+   */
+  private fun optOutUrl(row: OutboxRow): String =
+    if (config.mailRedirectTo != null) "${config.publicBaseUrl}/optout/redirect-test" else "${config.publicBaseUrl}/optout/${checkNotNull(row.uploadToken)}"
+
   private fun renderRestaurant(row: OutboxRow): OutgoingMail {
     val template = if (row.language == "en") EnglishTemplate else GermanTemplate
     val replyTo = replyTo(row)
@@ -281,6 +289,8 @@ class OutreachWorker(
       textBody = rendered.text,
       htmlBody = rendered.html,
       replyTo = replyTo,
+      // Never under MAIL_REDIRECT_TO: a test recipient's client could opt out the real restaurant.
+      listUnsubscribe = optOutUrl(row).takeIf { config.listUnsubscribeEnabled && config.mailRedirectTo == null },
     )
   }
 

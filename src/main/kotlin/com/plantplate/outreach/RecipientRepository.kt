@@ -97,6 +97,9 @@ class RecipientRepository(
     return io { queries.markOpened(now = clock.millis(), token = token).value == 1L }
   }
 
+  /** Read-only: whether a restaurant has the upload token [token] (the opt-out page). */
+  suspend fun hasUploadToken(token: String): Boolean = io { queries.hasUploadToken(token).executeAsOne() }
+
   /**
    * The restaurant behind [token] asks for no further mail (`mail_stopped`); false for an unknown token
    * or a repeat. The caller skips its queued mails ([OutboxRepository.skipStopped]).

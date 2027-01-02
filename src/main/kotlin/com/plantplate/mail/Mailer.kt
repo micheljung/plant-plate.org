@@ -2,7 +2,10 @@ package com.plantplate.mail
 
 /**
  * One message to send. [replyTo] (a visitor's address, only with their consent) sets the Reply-To
- * header when not null. [toString] prints neither [to] nor [replyTo]: addresses are never logged.
+ * header when not null. [listUnsubscribe] (a restaurant mail's opt-out URL, only with
+ * `LIST_UNSUBSCRIBE_ENABLED` and never under `MAIL_REDIRECT_TO`) sets `List-Unsubscribe` and the RFC 8058
+ * `List-Unsubscribe-Post` header. [toString] prints neither [to], [replyTo] nor [listUnsubscribe]:
+ * addresses and tokens are never logged.
  */
 data class OutgoingMail(
   val to: String,
@@ -10,8 +13,10 @@ data class OutgoingMail(
   val textBody: String,
   val htmlBody: String,
   val replyTo: String? = null,
+  val listUnsubscribe: String? = null,
 ) {
-  override fun toString(): String = "OutgoingMail(replyTo=${if (replyTo == null) "none" else "set"})"
+  override fun toString(): String =
+    "OutgoingMail(replyTo=${if (replyTo == null) "none" else "set"}, listUnsubscribe=${if (listUnsubscribe == null) "none" else "set"})"
 }
 
 interface Mailer {

@@ -118,6 +118,11 @@ class VisitorCookieTest {
         responses += uploadPost(token)
         responses += uploadPost(token)
         responses += uploadPost("bogus")
+        // Every opt-out outcome: page, neutral, forbidden, done.
+        responses += client.get("/optout/$token")
+        responses += client.get("/optout/bogus")
+        responses += client.submitForm("/optout/$token", parameters { }) { header(HttpHeaders.Origin, "null") }
+        responses += client.submitForm("/optout/$token", parameters { })
         responses += client.post("/upload/$token") {
           contentType(ContentType.MultiPart.FormData.withParameter("boundary", "zq7"))
           setBody(ByteArray(6_000_000))

@@ -72,6 +72,10 @@ class JakartaMailer(private val smtp: SmtpConfig, private val senderName: String
     setFrom(InternetAddress(smtp.from, senderName, "UTF-8"))
     setRecipients(Message.RecipientType.TO, InternetAddress.parse(mail.to, true))
     mail.replyTo?.let { replyTo = InternetAddress.parse(it, true) }
+    mail.listUnsubscribe?.let {
+      setHeader("List-Unsubscribe", "<$it>")
+      setHeader("List-Unsubscribe-Post", "List-Unsubscribe=One-Click")
+    }
     setSubject(mail.subject, "UTF-8")
     setContent(
       MimeMultipart("alternative").apply {

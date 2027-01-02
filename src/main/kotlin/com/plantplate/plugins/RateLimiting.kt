@@ -21,14 +21,15 @@ val SuggestRateLimit = RateLimitName("suggest")
 val SuggestNetRateLimit = RateLimitName("suggest-net")
 val UploadRateLimit = RateLimitName("upload")
 val ConfirmRequestRateLimit = RateLimitName("confirm-request")
+val OptOutRateLimit = RateLimitName("optout")
 
 /**
  * Per-client rate limits: [SubmitRateLimit] for `POST /request`, and for `POST /lookup`
  * [LookupRateLimit] per client ([clientKey]) outside [LookupNetRateLimit] per network ([networkKey]);
  * `POST /details` likewise with [DetailsRateLimit] and [DetailsNetRateLimit];
  * `POST /suggest` likewise with [SuggestRateLimit] outside [SuggestNetRateLimit]; [UploadRateLimit] for
- * `POST /upload/{token}` and [ConfirmRequestRateLimit] for `POST /request/confirm/{token}`, both per
- * client with `RATE_LIMIT_PER_HOUR`.
+ * `POST /upload/{token}`, [ConfirmRequestRateLimit] for `POST /request/confirm/{token}` and
+ * [OptOutRateLimit] for `POST /optout/{token}`, each per client with `RATE_LIMIT_PER_HOUR`.
  * The client's address lives only in the limiters' in-memory buckets: never in the DB, logs or
  * metrics. Forwarded headers are trusted only with `TRUST_FORWARDED_HEADERS=true`, and then only
  * the entry added by the outermost of `TRUSTED_PROXY_COUNT` proxies is used.
@@ -71,6 +72,10 @@ fun Application.configureRateLimiting(config: AppConfig) {
       requestKey { call -> clientKey(call.request.origin.remoteAddress) }
     }
     register(ConfirmRequestRateLimit) {
+      rateLimiter(limit = config.rateLimitPerHour, refillPeriod = 1.hours)
+      requestKey { call -> clientKey(call.request.origin.remoteAddress) }
+    }
+    register(OptOutRateLimit) {
       rateLimiter(limit = config.rateLimitPerHour, refillPeriod = 1.hours)
       requestKey { call -> clientKey(call.request.origin.remoteAddress) }
     }

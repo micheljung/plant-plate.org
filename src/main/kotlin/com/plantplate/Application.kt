@@ -40,6 +40,7 @@ import com.plantplate.plugins.configureListings
 import com.plantplate.plugins.configureMapCounts
 import com.plantplate.plugins.configureLookup
 import com.plantplate.plugins.configureMonitoring
+import com.plantplate.plugins.configureOptOut
 import com.plantplate.plugins.configureRateLimiting
 import com.plantplate.plugins.configureReadReceipt
 import com.plantplate.plugins.configureRequestConfirm
@@ -175,6 +176,7 @@ fun Application.module(
   configureLookup(config, repo, requests, nameLookup, pendingLookups, registry, OsmListingRepository(database, clock))
   configureRequestConfirm(config, requests, registry)
   configureUpload(config, submissions, outbox, registry)
+  configureOptOut(config, repo, outbox, registry)
   val osmListings = OsmListingRepository(database, clock)
   configureListings(repo, osmListings)
   val invalidateMapCounts = configureMapCounts(config, repo, osmListings, clock)

@@ -83,6 +83,9 @@ class SecurityHeadersTest {
       client.get("/upload/bogus") to HttpStatusCode.OK,
       post("Origin" to "null") to HttpStatusCode.Forbidden,
       post() to HttpStatusCode.OK,
+      client.get("/optout/${row.upload_token}") to HttpStatusCode.OK,
+      client.submitForm("/optout/${row.upload_token}", parameters { }) { header(HttpHeaders.Origin, "null") } to HttpStatusCode.Forbidden,
+      client.submitForm("/optout/${row.upload_token}", parameters { }) to HttpStatusCode.OK,
     )
     for ((response, status) in responses) {
       assertEquals(status, response.status)

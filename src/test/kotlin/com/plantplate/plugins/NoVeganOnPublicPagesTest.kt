@@ -84,6 +84,9 @@ class NoVeganOnPublicPagesTest {
       assertTrue(client.submitUpload(upload, listOf("offer_confirmed" to "yes", "menu_url" to "https://linde.example/menu")).status == HttpStatusCode.OK)
       assertTrue(t.submissions.approve(t.submissions.listPending(10).single { it.name == "Linde $lang" }.id))
       bodies["upload-neutral $lang"] = client.get(upload)
+      // The opt-out pages: the button and the done page.
+      bodies["optout $lang"] = client.get("/optout/${row.upload_token}$q")
+      bodies["optout-done $lang"] = client.submitForm("/optout/${row.upload_token}$q", parameters { })
     }
     bodies["/tips/de"] = client.get("/tips/de")
     bodies["/tips/en"] = client.get("/tips/en")

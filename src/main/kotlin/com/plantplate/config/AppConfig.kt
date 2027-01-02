@@ -101,6 +101,12 @@ data class AppConfig(
   val trustedProxyCount: Int,
   /** `READ_RECEIPT_ENABLED`: the HTML part carries a first-open pixel and `/o/<token>.gif` records it. */
   val readReceiptEnabled: Boolean,
+  /**
+   * `LIST_UNSUBSCRIBE_ENABLED`: restaurant mails carry `List-Unsubscribe` (the opt-out URL) and the RFC 8058
+   * one-click header, and `POST /optout/{token}` accepts the one-click body from another origin. Off by
+   * default; turn it on only once DKIM signing of the `SMTP_FROM` domain is verified.
+   */
+  val listUnsubscribeEnabled: Boolean,
   /** Null unless all four OIDC variables are set; admin routes and admin discovery exist only then. */
   val admin: AdminConfig?,
   /** `ADMIN_QUEUE_RESERVE`: admin approvals stop at `dailyQueueCap - adminQueueReserve` rows a day. */
@@ -364,6 +370,7 @@ data class AppConfig(
         trustForwardedHeaders = bool("TRUST_FORWARDED_HEADERS", false),
         trustedProxyCount = int("TRUSTED_PROXY_COUNT", 1),
         readReceiptEnabled = bool("READ_RECEIPT_ENABLED", false),
+        listUnsubscribeEnabled = bool("LIST_UNSUBSCRIBE_ENABLED", false),
         admin = admin,
         adminQueueReserve = adminQueueReserve,
         overpassUrl = publicEndpoint("OVERPASS_URL", "Overpass", value("OVERPASS_URL") ?: "https://api.overpass.ch/v1/interpreter"),

@@ -165,7 +165,7 @@ fun Application.configureUpload(
 }
 
 /** The text fields (first value per name) and the `photo` file of an upload. [toString] holds no value. */
-private class UploadFields(val values: Map<String, String>, val photo: ByteArray?) {
+internal class UploadFields(val values: Map<String, String>, val photo: ByteArray?) {
   override fun toString(): String = "UploadFields"
 }
 
@@ -176,7 +176,7 @@ private class UploadFields(val values: Map<String, String>, val photo: ByteArray
  * runs it as a child of the call).
  */
 @OptIn(InternalAPI::class)
-private suspend fun parseUpload(body: ByteArray, contentType: String?, maxBytes: Long): UploadFields? {
+internal suspend fun parseUpload(body: ByteArray, contentType: String?, maxBytes: Long): UploadFields? {
   if (contentType == null || runCatching { ContentType.parse(contentType) }.getOrNull()?.match(ContentType.MultiPart.FormData) != true) return null
   return try {
     coroutineScope {

@@ -153,6 +153,18 @@ class SmtpStubIntegrationTest {
   }
 
   @Test
+  fun listUnsubscribeIsOnTheWireOnlyWhenSet() {
+    fun headers(message: OutgoingMail): List<String> = ScriptedSmtpStub().use { stub ->
+      runBlocking { withTimeout(30_000) { mailer(stub.port).send(message) } }
+      stub.data.takeWhile { it.isNotEmpty() }
+    }
+    val set = headers(mail.copy(listUnsubscribe = "https://plant-plate.test/optout/AAAAAAAAAAAAAAAAAAAAAA"))
+    assertEquals(listOf("List-Unsubscribe: <https://plant-plate.test/optout/AAAAAAAAAAAAAAAAAAAAAA>"), set.filter { it.startsWith("List-Unsubscribe:", ignoreCase = true) })
+    assertEquals(listOf("List-Unsubscribe-Post: List-Unsubscribe=One-Click"), set.filter { it.startsWith("List-Unsubscribe-Post:", ignoreCase = true) })
+    assertTrue(headers(mail).none { it.startsWith("List-Unsubscribe", ignoreCase = true) })
+  }
+
+  @Test
   fun plainSuccess() {
     val (failure, received) = run { null }
     assertNull(failure)
