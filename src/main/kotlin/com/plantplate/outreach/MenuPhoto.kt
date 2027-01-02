@@ -22,8 +22,11 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * A business's menu photo as proof (Upload). Only JPEG and PNG, recognised by their magic bytes (never
- * by file name or declared type). The dimensions come from the header alone; above [MAX_PIXELS] the
- * photo is refused before any pixel is decoded. The decode is subsampled so the longest edge lands at
+ * by file name or declared type). The dimensions come from the header alone; above [MAX_PIXELS], or
+ * with an edge above [MAX_SOURCE_EDGE] (a decoder buffers whole rows), the photo is refused before any
+ * pixel is decoded. A JPEG is first checked in one linear pass over its markers ([JpegCheck]): more than
+ * [JpegCheck.MAX_SCANS] scans, or a progressive file whose width x height x components exceeds
+ * [JpegCheck.MAX_PROGRESSIVE_SAMPLES] (the decoder keeps all of its coefficients), is refused. The decode is subsampled so the longest edge lands at
  * most at [MAX_EDGE], the JPEG EXIF orientation is applied, transparency is flattened on white and the
  * result is re-encoded as a JPEG (quality 0.85) without any metadata, so nothing the camera or the
  * sender put into the file (location, names, comments) is stored. ImageIO works on in-memory streams
@@ -34,6 +37,7 @@ import kotlin.time.Duration.Companion.seconds
  */
 object MenuPhoto {
   const val MAX_PIXELS = 24_000_000L
+  const val MAX_SOURCE_EDGE = 12_000L
   const val MAX_EDGE = 2000
   private const val PARALLELISM = 2
   private const val QUALITY = 0.85f
@@ -77,6 +81,7 @@ object MenuPhoto {
   /** The re-encoded JPEG, or null for anything that is not an acceptable JPEG or PNG. */
   internal fun reencode(bytes: ByteArray): ByteArray? {
     val format = formatOf(bytes) ?: return null
+    if (format == Format.Jpeg && !JpegCheck.acceptable(bytes)) return null
     val reader = ImageIO.getImageReadersByFormatName(format.reader).asSequence().firstOrNull() ?: return null
     return try {
       val decoded = decode(reader, bytes) ?: return null
@@ -95,7 +100,7 @@ object MenuPhoto {
       reader.setInput(input, true, true)
       val width = reader.getWidth(0).toLong()
       val height = reader.getHeight(0).toLong()
-      if (width <= 0 || height <= 0 || width * height > MAX_PIXELS) return null
+      if (width <= 0 || height <= 0 || width > MAX_SOURCE_EDGE || height > MAX_SOURCE_EDGE || width * height > MAX_PIXELS) return null
       // CMYK (and YCCK, read as CMYK) is refused: the JDK has no colour conversion for it.
       val type = reader.getRawImageType(0) ?: reader.getImageTypes(0).asSequence().firstOrNull() ?: return null
       if (type.colorModel.colorSpace.type == ColorSpace.TYPE_CMYK) return null
@@ -155,6 +160,65 @@ object MenuPhoto {
       writer.dispose()
     }
     return out.toByteArray()
+  }
+}
+
+/**
+ * A JPEG's structure before decoding, in one linear pass: walks the marker segments; after each start of
+ * scan (SOS) skips the entropy-coded data to the next marker (a 0xFF not followed by 0x00, a restart
+ * marker or fill). Refuses more than [MAX_SCANS] scans and a progressive frame (SOF2, SOF6, SOF10,
+ * SOF14) whose width x height x components exceeds [MAX_PROGRESSIVE_SAMPLES]; a malformed segment
+ * length is refused too. A truncated file passes here and is left to the decoder. Never throws.
+ */
+internal object JpegCheck {
+  const val MAX_SCANS = 64
+  const val MAX_PROGRESSIVE_SAMPLES = 36_000_000L
+
+  private fun u8(b: ByteArray, i: Int): Int = b[i].toInt() and 0xFF
+
+  fun acceptable(b: ByteArray): Boolean {
+    val n = b.size
+    if (n < 2 || u8(b, 0) != 0xFF || u8(b, 1) != 0xD8) return false
+    var i = 2
+    var scans = 0
+    while (i + 1 < n) {
+      if (u8(b, i) != 0xFF) return false
+      val marker = u8(b, i + 1)
+      when {
+        marker == 0xFF -> { i++; continue }
+        marker == 0xD9 -> return true
+        marker == 0xD8 || marker == 0x01 || marker in 0xD0..0xD7 -> { i += 2; continue }
+      }
+      if (i + 3 >= n) return true
+      val length = (u8(b, i + 2) shl 8) or u8(b, i + 3)
+      if (length < 2) return false
+      val end = i + 2 + length
+      if (marker in 0xC0..0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC) {
+        if (i + 9 >= n) return true
+        val height = ((u8(b, i + 5) shl 8) or u8(b, i + 6)).toLong()
+        val width = ((u8(b, i + 7) shl 8) or u8(b, i + 8)).toLong()
+        val components = u8(b, i + 9).toLong()
+        val progressive = marker == 0xC2 || marker == 0xC6 || marker == 0xCA || marker == 0xCE
+        if (progressive && width * height * components > MAX_PROGRESSIVE_SAMPLES) return false
+      }
+      if (end > n) return true
+      if (marker != 0xDA) {
+        i = end
+        continue
+      }
+      if (++scans > MAX_SCANS) return false
+      // Entropy-coded data: up to the next real marker.
+      var j = end
+      while (j + 1 < n) {
+        if (u8(b, j) == 0xFF) {
+          val next = u8(b, j + 1)
+          if (next != 0x00 && next != 0xFF && next !in 0xD0..0xD7) break
+        }
+        j++
+      }
+      i = j
+    }
+    return true
   }
 }
 

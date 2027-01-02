@@ -46,6 +46,48 @@ class MenuPhotoTest {
     assertNull(MenuPhoto.reencode(Images.pngHeader(0, 10)))
   }
 
+  /** A 24000000 x 1 16-bit RGBA PNG of a few bytes is within the pixel cap but its one row would fill the heap. */
+  @Test
+  fun anEdgeAboveTheSourceLimitIsRefusedFromItsHeader() {
+    val bomb = Images.pngHeader(24_000_000, 1, bitDepth = 16, colorType = 6, idat = true)
+    assertTrue(bomb.size < 100, "${bomb.size} bytes")
+    assertNull(MenuPhoto.reencode(bomb))
+    assertNull(MenuPhoto.reencode(Images.pngHeader(1, 24_000_000, bitDepth = 16, colorType = 6, idat = true)))
+    assertNull(MenuPhoto.reencode(Images.pngHeader(12_001, 10)))
+  }
+
+  @Test
+  fun aJpegWithTooManyScansIsRefusedBeforeDecoding() {
+    assertTrue(JpegCheck.acceptable(Images.jpegStructure(0xC2, 100, 100, scans = JpegCheck.MAX_SCANS)))
+    assertFalse(JpegCheck.acceptable(Images.jpegStructure(0xC2, 100, 100, scans = JpegCheck.MAX_SCANS + 1)))
+    assertNull(MenuPhoto.reencode(Images.jpegStructure(0xC2, 100, 100, scans = 10_000)))
+  }
+
+  @Test
+  fun aProgressiveJpegAboveTheSampleBudgetIsRefusedBeforeDecoding() {
+    // 6000 x 4000 x 3 = 72 M samples: refused when progressive, the structure check passes a baseline one.
+    assertFalse(JpegCheck.acceptable(Images.jpegStructure(0xC2, 6000, 4000)))
+    assertNull(MenuPhoto.reencode(Images.jpegStructure(0xC2, 6000, 4000)))
+    assertTrue(JpegCheck.acceptable(Images.jpegStructure(0xC0, 6000, 4000)))
+    // 4000 x 3000 x 3 = 36 M: at the budget, accepted; one grey component needs a third.
+    assertTrue(JpegCheck.acceptable(Images.jpegStructure(0xC2, 4000, 3000)))
+    assertTrue(JpegCheck.acceptable(Images.jpegStructure(0xC2, 6000, 4000, components = 1)))
+    // A malformed segment length.
+    assertFalse(JpegCheck.acceptable(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0, 1)))
+  }
+
+  /** A real progressive 4:2:0 photo of a 12-megapixel phone (4000 x 3000) is within the budget and re-encoded. */
+  @Test
+  fun aProgressivePhoneSizedPhotoPasses() {
+    val photo = Images.progressiveJpeg(Images.halves(4000, 3000))
+    assertTrue(JpegCheck.acceptable(photo))
+    val out = reencoded(photo)
+    assertEquals(2000 to 1500, out.width to out.height)
+    assertTrue(Images.isRed(out, 10, 10) && !Images.isRed(out, out.width - 10, 10))
+    // The JDK writer's own progressive files stay well below the scan limit, as do its baseline ones.
+    assertTrue(JpegCheck.acceptable(Images.jpeg()) && JpegCheck.acceptable(Images.withExif(Images.jpeg(), 6)))
+  }
+
   @Test
   fun aLargePhotoIsSubsampledBelowTheMaximumEdge() {
     val out = reencoded(Images.png(Images.halves(4100, 60)))
