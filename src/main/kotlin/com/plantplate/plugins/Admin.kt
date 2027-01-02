@@ -58,7 +58,10 @@ private val whenFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm 'UTC'").w
  * - `GET /admin/jobs/{id}`: progress (meta refresh while queued or running) and the candidates,
  *   split into "looks safe" and "needs review" by [ReviewHeuristic];
  * - `POST /admin/candidates/{id}/approve|ignore|edit` and `POST /admin/jobs/{id}/approve-safe`;
- * - `POST /admin/submissions/{id}/approve|reject`: one conditional statement each, 409 unless pending;
+ * - `POST /admin/submissions/{id}/approve|reject`: one conditional statement each, 409 unless pending in
+ *   the revision the form showed (field `revision`; a replacement in between changes it);
+ * - `GET /admin/submissions/{id}/photo?rev=`: the stored menu photo of a pending submission (`image/jpeg`,
+ *   inline, never cached), 404 once decided, expired or replaced;
  * - `POST /admin/osm-import`: queues an OSM import (one at a time) and nudges the worker; the dashboard shows
  *   the last run (status, counts, failure kind, times; no ref or name);
  * - `GET /admin/listings?q=`: named, not delisted businesses (recipient domain only, never the full
@@ -119,13 +122,24 @@ fun Route.configureAdminReview(
   }
 
   route("/submissions/{id}") {
-    for ((action, decide) in listOf<Pair<String, suspend (Long) -> Boolean>>("approve" to { submissions.approve(it) }, "reject" to { submissions.reject(it) })) {
+    get("/photo") {
+      val ui = call.uiLang()
+      val id = call.parameters["id"]?.toLongOrNull()
+      val revision = call.request.queryParameters["rev"]?.let { it.toLongOrNull() ?: -1L }
+      val photo = id?.let { submissions.pendingPhoto(it, revision) }
+        ?: return@get call.respondHtml(HttpStatusCode.NotFound) { notFoundPage(ui, call.adminSession) }
+      call.response.headers.append(HttpHeaders.ContentDisposition, "inline")
+      call.respondBytes(photo, ContentType.Image.JPEG)
+    }
+    for ((action, decide) in listOf<Pair<String, suspend (Long, Long) -> Boolean>>("approve" to submissions::approve, "reject" to submissions::reject)) {
       post("/$action") {
         val ui = call.uiLang()
         val id = call.parameters["id"]?.toLongOrNull()
           ?: return@post call.respondHtml(HttpStatusCode.NotFound) { notFoundPage(ui, call.adminSession) }
-        // One conditional UPDATE: false for an unknown or already decided submission.
-        if (!decide(id)) {
+        // One conditional UPDATE in the revision the admin saw: false for an unknown, already decided or
+        // meanwhile replaced submission (a missing revision matches none).
+        val revision = call.adminForm["revision"]?.toLongOrNull() ?: -1L
+        if (!decide(id, revision)) {
           return@post call.respondHtml(HttpStatusCode.Conflict) { submissionNotPendingPage(ui, call.adminSession) }
         }
         // An approval lists the restaurant and stops its mail: skip its queued restaurant mails and queue
@@ -598,6 +612,7 @@ private fun FlowContent.submissionsCard(ui: UiLang, session: AdminSession, pendi
               th { +ui.t(de = "Ort", en = "City") }
               th { +"Website" }
               th { +ui.t(de = "Speisekarte", en = "Menu") }
+              th { +ui.t(de = "Foto", en = "Photo") }
               th { +ui.t(de = "Notiz", en = "Note") }
               th(classes = "text-nowrap") { +ui.t(de = "Versendet", en = "Sent") }
               th { +ui.t(de = "Aktionen", en = "Actions") }
@@ -611,6 +626,17 @@ private fun FlowContent.submissionsCard(ui: UiLang, session: AdminSession, pendi
                 td { +(s.city ?: "–") }
                 td(classes = "text-break") { websiteLink(s.website) }
                 td(classes = "text-break") { websiteLink(s.menuUrl) }
+                td {
+                  if (s.hasPhoto) {
+                    a(href = ui.href("/admin/submissions/${s.id}/photo?rev=${s.revision}")) {
+                      target = "_blank"
+                      rel = "noopener noreferrer"
+                      +ui.t(de = "Foto ansehen", en = "View photo")
+                    }
+                  } else {
+                    +"–"
+                  }
+                }
                 td(classes = "text-break") {
                   val lines = s.note?.lines().orEmpty()
                   if (lines.isEmpty()) +"–"
@@ -626,9 +652,11 @@ private fun FlowContent.submissionsCard(ui: UiLang, session: AdminSession, pendi
                 td(classes = "vg-actions") {
                   div(classes = "d-flex flex-wrap gap-1") {
                     adminPostForm(ui.href("/admin/submissions/${s.id}/approve"), session) {
+                      hiddenInput(name = "revision") { value = s.revision.toString() }
                       button(type = ButtonType.submit, classes = "btn btn-sm btn-success") { +ui.t(de = "Freigeben", en = "Approve") }
                     }
                     adminPostForm(ui.href("/admin/submissions/${s.id}/reject"), session) {
+                      hiddenInput(name = "revision") { value = s.revision.toString() }
                       button(type = ButtonType.submit, classes = "btn btn-sm btn-outline-danger") { +ui.t(de = "Ablehnen", en = "Reject") }
                     }
                   }

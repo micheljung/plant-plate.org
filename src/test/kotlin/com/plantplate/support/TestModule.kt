@@ -125,6 +125,29 @@ fun ApplicationTestBuilder.install(t: TestModule) {
 }
 
 /**
+ * Posts the upload form to [url] as a browser does (`multipart/form-data`): the text [fields] and, when
+ * given, [photo] as the `photo` file part.
+ */
+suspend fun io.ktor.client.HttpClient.submitUpload(
+  url: String,
+  fields: List<Pair<String, String>>,
+  photo: ByteArray? = null,
+  block: HttpRequestBuilder.() -> Unit = {},
+): HttpResponse = submitFormWithBinaryData(
+  url = url,
+  formData = formData {
+    fields.forEach { (name, value) -> append(name, value) }
+    photo?.let {
+      append("photo", it, Headers.build {
+        append(HttpHeaders.ContentDisposition, "filename=\"menu.jpg\"")
+        append(HttpHeaders.ContentType, "image/jpeg")
+      })
+    }
+  },
+  block = block,
+)
+
+/**
  * Posts the landing form to `/lookup` (or [path], e.g. `/lookup?lang=de`); null leaves a field out.
  * [osm] is a picked suggestion's ref (`N123`), sent as the `osm` field; null or empty is a submit
  * without a pick.

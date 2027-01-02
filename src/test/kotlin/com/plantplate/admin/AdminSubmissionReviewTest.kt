@@ -34,7 +34,8 @@ class AdminSubmissionReviewTest {
   private class Admin(val t: TestModule, val client: HttpClient, val jar: CookieJar, val csrf: String) {
     suspend fun get(path: String): HttpResponse = client.getWith(jar, path)
 
-    suspend fun post(path: String, csrf: String? = this.csrf): HttpResponse = client.postWith(jar, path, csrf)
+    suspend fun post(path: String, csrf: String? = this.csrf, revision: String? = "0"): HttpResponse =
+      client.postWith(jar, path, csrf, fields = listOfNotNull(revision?.let { "revision" to it }))
   }
 
   /** [setup] runs before the login, so it may move the clock without expiring the session. */
@@ -122,6 +123,77 @@ class AdminSubmissionReviewTest {
     assertEquals(emptyList(), names(client.get("/catalogue").bodyAsText()))
     // A rejected proof is no answer: the business returns to /no-reaction.
     assertEquals(listOf("Second Place"), names(client.get("/no-reaction").bodyAsText()))
+  }
+
+  /** The form names the revision it showed: a replacement in between makes the decision a 409. */
+  @Test
+  fun aDecisionOnAReplacedSubmissionIsRefused() = withAdmin {
+    val row = t.sentBusiness("zq8@replaced.ch", "Replaced Place")
+    assertTrue(t.submissions.submit(row.upload_token, "https://replaced.example/old", null))
+    val dashboard = get("/admin").bodyAsText()
+    assertTrue("name=\"revision\" value=\"0\"" in dashboard)
+    val approve = formAction(dashboard, "/admin/submissions/\\d+/approve")
+    // The owner uploads again while the admin looks at the old proof.
+    assertTrue(t.submissions.submit(row.upload_token, "https://replaced.example/new", null))
+    val stale = post(approve, revision = "0")
+    assertEquals(HttpStatusCode.Conflict, stale.status)
+    assertEquals(HttpStatusCode.Conflict, post(approve, revision = null).status, "a missing revision matches none")
+    assertEquals(HttpStatusCode.Conflict, post(approve, revision = "x").status)
+    assertEquals(listOf(1L), t.submissions.listPending(10).map { it.revision }, "still pending")
+    assertTrue("name=\"revision\" value=\"1\"" in get("/admin").bodyAsText())
+    assertEquals(HttpStatusCode.SeeOther, post(approve, revision = "1").status)
+    assertEquals(listOf("Replaced Place"), names(client.get("/catalogue").bodyAsText()))
+  }
+
+  @Test
+  fun thePhotoIsShownToTheAdminOnlyWhilePendingAndDeletedByEveryDecision() = withAdmin {
+    val photo = com.plantplate.support.Images.jpeg()
+    for ((address, name) in listOf("zq8@approve.ch" to "Approve Place", "zq8@reject.ch" to "Reject Place")) {
+      val row = t.sentBusiness(address, name)
+      assertTrue(t.submissions.submit(row.upload_token, null, null, photo = photo))
+    }
+    val pending = t.submissions.listPending(10)
+    val dashboard = get("/admin").bodyAsText()
+    for (s in pending) {
+      val link = "/admin/submissions/${s.id}/photo?rev=0"
+      assertTrue("href=\"$link\"" in dashboard, link)
+      val response = get(link)
+      assertEquals(HttpStatusCode.OK, response.status)
+      assertEquals(ContentType.Image.JPEG, response.contentType()?.withoutParameters())
+      assertEquals("no-store", response.headers[HttpHeaders.CacheControl])
+      assertEquals("nosniff", response.headers["X-Content-Type-Options"])
+      assertEquals("inline", response.headers[HttpHeaders.ContentDisposition])
+      assertTrue(response.readRawBytes().contentEquals(photo))
+      assertEquals(HttpStatusCode.NotFound, get("/admin/submissions/${s.id}/photo?rev=1").status, "another revision")
+    }
+    // The photo route is admin-only.
+    assertEquals(HttpStatusCode.Found, client.get("/admin/submissions/${pending[0].id}/photo").status)
+
+    assertEquals(HttpStatusCode.SeeOther, post("/admin/submissions/${pending[0].id}/approve").status)
+    assertEquals(HttpStatusCode.SeeOther, post("/admin/submissions/${pending[1].id}/reject").status)
+    for (s in pending) {
+      assertNull(t.submissions.pendingPhoto(s.id))
+      assertEquals(HttpStatusCode.NotFound, get("/admin/submissions/${s.id}/photo").status)
+    }
+    val stored = t.db.driver.executeQuery(null, "SELECT count(*) FROM submission WHERE photo IS NOT NULL", { c ->
+      app.cash.sqldelight.db.QueryResult.Value(if (c.next().value) c.getLong(0) else null)
+    }, 0).value
+    assertEquals(0L, stored, "no photo left after the decisions")
+  }
+
+  @Test
+  fun thePhotoRouteAnswers404OnceThePhotoExpired() = withAdmin(setup = {
+    // Before the login: moving the clock later would end the admin session.
+    val row = sentBusiness("zq8@expired.ch", "Expired Place")
+    assertTrue(submissions.submit(row.upload_token, null, null, photo = com.plantplate.support.Images.jpeg()))
+    clock.advance(config.photoRetention.plusMillis(1))
+  }) {
+    // The startup maintenance already deleted the photo (expire_photos); a repeat finds nothing.
+    val id = t.submissions.listPending(1).single().id
+    assertEquals(0L, t.submissions.expirePhotos())
+    assertNull(t.submissions.pendingPhoto(id))
+    assertEquals(HttpStatusCode.NotFound, get("/admin/submissions/$id/photo").status)
+    assertFalse("/admin/submissions/$id/photo" in get("/admin").bodyAsText(), "no photo link once expired")
   }
 
   @Test

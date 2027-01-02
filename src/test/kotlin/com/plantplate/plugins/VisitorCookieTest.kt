@@ -5,6 +5,7 @@ import com.plantplate.discovery.Country
 import com.plantplate.discovery.OsmPlace
 import com.plantplate.discovery.OsmRef
 import com.plantplate.discovery.Suggestion
+import com.plantplate.support.submitUpload
 import com.plantplate.support.TestModule
 import com.plantplate.support.install
 import com.plantplate.support.confirmRequest
@@ -104,7 +105,7 @@ class VisitorCookieTest {
         val pixel = t.repo.findByAddress("zq7tag@hiltl.ch")!!.pixel_token!!
         responses += client.get("/o/$pixel.gif")
         responses += client.get("/o/${"0".repeat(32)}.gif")
-        // Every upload outcome: form, neutral, invalid, forbidden, honeypot, submitted, resubmit.
+        // Every upload outcome: form, neutral, invalid, forbidden, honeypot, submitted, resubmit, too large.
         val upload = t.repo.findByAddress("zq7tag@hiltl.ch")!!
         t.seed.send("zq7tag@hiltl.ch")
         val token = upload.upload_token
@@ -117,6 +118,10 @@ class VisitorCookieTest {
         responses += uploadPost(token)
         responses += uploadPost(token)
         responses += uploadPost("bogus")
+        responses += client.post("/upload/$token") {
+          contentType(ContentType.MultiPart.FormData.withParameter("boundary", "zq7"))
+          setBody(ByteArray(6_000_000))
+        }
         // The public lists, empty and with rows.
         responses += client.get("/catalogue")
         responses += client.get("/no-reaction?page=2")
@@ -138,12 +143,10 @@ class VisitorCookieTest {
     confirmed: Boolean = true,
     website: String? = null,
     headers: Map<String, String> = emptyMap(),
-  ): HttpResponse = client.submitForm(
-    url = "/upload/$token",
-    formParameters = parameters {
-      if (confirmed) append("offer_confirmed", "yes")
-      website?.let { append("website", it) }
-    },
+  ): HttpResponse = client.submitUpload(
+    "/upload/$token",
+    listOfNotNull("offer_confirmed" to "yes", "menu_url" to "https://hiltl.example/menu", website?.let { "website" to it })
+      .filter { confirmed || it.first != "offer_confirmed" },
   ) {
     headers.forEach { (name, value) -> header(name, value) }
   }

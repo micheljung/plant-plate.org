@@ -33,7 +33,7 @@ class NotificationTest {
   )
 
   private class Admin(val t: TestModule, val client: HttpClient, val jar: CookieJar, val csrf: String) {
-    suspend fun post(path: String): HttpResponse = client.postWith(jar, path, csrf)
+    suspend fun post(path: String, vararg fields: Pair<String, String>): HttpResponse = client.postWith(jar, path, csrf, fields = fields.toList())
   }
 
   private fun withAdmin(block: suspend Admin.() -> Unit) {
@@ -84,9 +84,9 @@ class NotificationTest {
     val (recipientId, ids) = listedSoon("info@a.ch", "First Place", "v@mailbox.ch", "w@mailbox.ch")
     t.mailer.sent.clear()
     val submission = t.submissions.listPending(10).single().id
-    assertEquals(HttpStatusCode.SeeOther, post("/admin/submissions/$submission/approve").status)
+    assertEquals(HttpStatusCode.SeeOther, post("/admin/submissions/$submission/approve", "revision" to "0").status)
     assertEquals(listOf("queued", "queued"), notifyStatuses(recipientId), "one per consenting request")
-    assertEquals(HttpStatusCode.Conflict, post("/admin/submissions/$submission/approve").status)
+    assertEquals(HttpStatusCode.Conflict, post("/admin/submissions/$submission/approve", "revision" to "0").status)
     assertEquals(0, t.requests.enqueueNotifications(), "idempotent across approvals and reconciles")
 
     worker().processDue()
@@ -101,7 +101,7 @@ class NotificationTest {
   fun delistingSkipsAQueuedNotifyMailAtOnce() = withAdmin {
     val (recipientId, ids) = listedSoon("info@b.ch", "Second Place", "v@mailbox.ch")
     t.mailer.sent.clear()
-    assertEquals(HttpStatusCode.SeeOther, post("/admin/submissions/${t.submissions.listPending(10).single().id}/approve").status)
+    assertEquals(HttpStatusCode.SeeOther, post("/admin/submissions/${t.submissions.listPending(10).single().id}/approve", "revision" to "0").status)
     assertEquals(listOf("queued"), notifyStatuses(recipientId))
 
     assertEquals(HttpStatusCode.SeeOther, post("/admin/listings/$recipientId/delist").status)

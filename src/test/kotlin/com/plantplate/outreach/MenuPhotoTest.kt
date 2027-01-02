@@ -1,0 +1,147 @@
+package com.plantplate.outreach
+
+import com.plantplate.support.Images
+import java.awt.image.BufferedImage
+import java.awt.image.DataBuffer
+import java.awt.image.Raster
+import java.io.ByteArrayOutputStream
+import java.nio.file.Files
+import javax.imageio.IIOImage
+import javax.imageio.ImageIO
+import javax.imageio.stream.MemoryCacheImageOutputStream
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** [MenuPhoto.reencode] and [ExifOrientation]: accepted formats, the pixel cap, orientation, metadata. */
+class MenuPhotoTest {
+  private fun reencoded(bytes: ByteArray): BufferedImage {
+    val out = assertNotNull(MenuPhoto.reencode(bytes))
+    assertEquals(0xFF.toByte(), out[0])
+    assertEquals(0xD8.toByte(), out[1])
+    return Images.read(out)
+  }
+
+  @Test
+  fun jpegAndPngAreAcceptedByTheirMagicBytesOnly() {
+    reencoded(Images.jpeg())
+    reencoded(Images.png())
+    assertNull(MenuPhoto.reencode(Images.gif()), "GIF")
+    assertNull(MenuPhoto.reencode("<svg xmlns=\"http://www.w3.org/2000/svg\"/>".toByteArray()), "SVG")
+    assertNull(MenuPhoto.reencode(ByteArray(0)))
+    assertNull(MenuPhoto.reencode(byteArrayOf(0xFF.toByte(), 0xD8.toByte())))
+    // Right magic bytes, broken content.
+    assertNull(MenuPhoto.reencode(Images.jpeg().copyOf(200)), "truncated JPEG")
+    assertNull(MenuPhoto.reencode(Images.png().copyOf(40)), "truncated PNG")
+  }
+
+  @Test
+  fun aPhotoAboveTwentyFourMegapixelsIsRefusedFromItsHeader() {
+    // 6000 x 5000 = 30 MP: refused before any pixel data (the file has none).
+    assertNull(MenuPhoto.reencode(Images.pngHeader(6000, 5000)))
+    assertNull(MenuPhoto.reencode(Images.pngHeader(0, 10)))
+  }
+
+  @Test
+  fun aLargePhotoIsSubsampledBelowTheMaximumEdge() {
+    val out = reencoded(Images.png(Images.halves(4100, 60)))
+    assertTrue(out.width <= MenuPhoto.MAX_EDGE, "width ${out.width}")
+    assertEquals(1367, out.width)
+    assertTrue(Images.isRed(out, 10, 10) && !Images.isRed(out, out.width - 10, 10))
+  }
+
+  @Test
+  fun theExifOrientationIsApplied() {
+    val source = Images.jpeg(Images.halves(40, 20))
+    // Upright: left red, right blue.
+    reencoded(Images.withExif(source, 1)).let { assertEquals(40 to 20, it.width to it.height); assertTrue(Images.isRed(it, 5, 10) && !Images.isRed(it, 35, 10)) }
+    // 180 degrees: left blue, right red.
+    reencoded(Images.withExif(source, 3)).let { assertEquals(40 to 20, it.width to it.height); assertTrue(!Images.isRed(it, 5, 10) && Images.isRed(it, 35, 10)) }
+    // 90 degrees clockwise: the left half is now on top.
+    reencoded(Images.withExif(source, 6)).let { assertEquals(20 to 40, it.width to it.height); assertTrue(Images.isRed(it, 10, 5) && !Images.isRed(it, 10, 35)) }
+    // 90 degrees counter-clockwise: the left half is now at the bottom.
+    reencoded(Images.withExif(source, 8)).let { assertEquals(20 to 40, it.width to it.height); assertTrue(!Images.isRed(it, 10, 5) && Images.isRed(it, 10, 35)) }
+  }
+
+  @Test
+  fun noMetadataSurvives() {
+    val out = assertNotNull(MenuPhoto.reencode(Images.withExif(Images.jpeg(), 6, description = "zq9sentinel GPS Jana")))
+    val text = String(out, Charsets.ISO_8859_1)
+    assertFalse("zq9sentinel" in text)
+    assertFalse("Exif" in text)
+    assertEquals(1, ExifOrientation.read(out), "no orientation tag left")
+  }
+
+  @Test
+  fun transparencyIsFlattenedOnWhite() {
+    val clear = BufferedImage(10, 10, BufferedImage.TYPE_INT_ARGB)
+    val out = reencoded(Images.png(clear))
+    val rgb = out.getRGB(5, 5)
+    for (shift in listOf(16, 8, 0)) assertTrue(((rgb shr shift) and 0xFF) > 240, Integer.toHexString(rgb))
+  }
+
+  @Test
+  fun aCmykJpegIsInvalid() {
+    val raster = Raster.createInterleavedRaster(DataBuffer.TYPE_BYTE, 16, 16, 4, null)
+    val writer = ImageIO.getImageWritersByFormatName("jpeg").next()
+    val out = ByteArrayOutputStream()
+    MemoryCacheImageOutputStream(out).use { stream ->
+      writer.output = stream
+      writer.write(null, IIOImage(raster, null, null), writer.defaultWriteParam)
+    }
+    writer.dispose()
+    assertNull(MenuPhoto.reencode(out.toByteArray()))
+  }
+
+  /** ImageIO's disk cache stays unused even where it is switched on: nothing is written to the cache directory. */
+  @Test
+  fun nothingIsWrittenToDisk() {
+    val dir = Files.createTempDirectory("plant-plate-imageio").toFile()
+    val useCache = ImageIO.getUseCache()
+    val cacheDir = ImageIO.getCacheDirectory()
+    try {
+      ImageIO.setUseCache(true)
+      ImageIO.setCacheDirectory(dir)
+      reencoded(Images.withExif(Images.jpeg(), 6))
+      reencoded(Images.png())
+      assertEquals(emptyList(), dir.listFiles()?.map { it.name }.orEmpty())
+    } finally {
+      ImageIO.setUseCache(useCache)
+      ImageIO.setCacheDirectory(cacheDir)
+      dir.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun theExifParserReadsOnlyWellFormedOrientationTags() {
+    val jpeg = Images.jpeg()
+    for (o in 1..8) assertEquals(o, ExifOrientation.read(Images.withExif(jpeg, o)))
+    assertEquals(1, ExifOrientation.read(jpeg), "no APP1")
+    assertEquals(1, ExifOrientation.read(Images.withExif(jpeg, 9)), "out of range")
+    assertEquals(1, ExifOrientation.read(Images.withExif(jpeg, 0)))
+    assertEquals(1, ExifOrientation.read(Images.png()))
+    assertEquals(1, ExifOrientation.read(ByteArray(0)))
+  }
+
+  /** Truncated and mutated EXIF segments never throw and never yield a value outside 1..8. */
+  @Test
+  fun theExifParserSurvivesFuzzing() {
+    val valid = Images.withExif(Images.jpeg(), 6, description = "zq9")
+    for (n in 0..valid.size) assertTrue(ExifOrientation.read(valid.copyOf(n)) in 1..8, "truncated at $n")
+    val random = Random(7)
+    repeat(20_000) {
+      val bytes = valid.copyOf()
+      repeat(1 + random.nextInt(8)) {
+        // Mutate mostly inside the APP1 segment (the first ~80 bytes).
+        val at = if (random.nextInt(4) == 0) random.nextInt(bytes.size) else random.nextInt(minOf(80, bytes.size))
+        bytes[at] = random.nextInt(256).toByte()
+      }
+      assertTrue(ExifOrientation.read(bytes) in 1..8)
+    }
+    repeat(2_000) { assertTrue(ExifOrientation.read(Random(it).nextBytes(random.nextInt(0, 200))) in 1..8) }
+  }
+}

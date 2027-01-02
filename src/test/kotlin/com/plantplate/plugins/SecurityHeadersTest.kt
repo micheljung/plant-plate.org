@@ -1,5 +1,6 @@
 package com.plantplate.plugins
 
+import com.plantplate.support.submitUpload
 import com.plantplate.support.CONFIRMED_TEXT
 import com.plantplate.support.PUBLIC_CSP
 import com.plantplate.support.TestModule
@@ -73,9 +74,9 @@ class SecurityHeadersTest {
     requestAndConfirm(t, assertNotNull(lookupIdIn(lookup(osm = "N1").bodyAsText())))
     val row = assertNotNull(t.repo.findByAddress("info@restaurant.ch"))
     t.seed.send("info@restaurant.ch")
-    suspend fun post(vararg headers: Pair<String, String>) = client.submitForm(
+    suspend fun post(vararg headers: Pair<String, String>) = client.submitUpload(
       "/upload/${row.upload_token}",
-      parameters { append("offer_confirmed", "yes") },
+      listOf("offer_confirmed" to "yes", "menu_url" to "https://restaurant.example/menu"),
     ) { headers.forEach { (name, value) -> header(name, value) } }
     val responses = listOf(
       client.get("/upload/${row.upload_token}") to HttpStatusCode.OK,

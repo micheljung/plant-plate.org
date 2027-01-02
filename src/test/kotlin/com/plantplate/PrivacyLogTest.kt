@@ -47,6 +47,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -535,18 +536,28 @@ class PrivacyLogTest {
         // The upload page.
         assertEquals(HttpStatusCode.OK, client.get("/upload/$token").status)
         assertEquals(HttpStatusCode.OK, client.get("/upload/AAAAAAAAAAAAAAAAAAAAAA").status)
-        suspend fun upload(confirmed: Boolean, origin: String? = null) = client.submitForm(
+        // The photo carries the sentinel in its EXIF data and file name; neither may surface anywhere.
+        val photo = com.plantplate.support.Images.withExif(com.plantplate.support.Images.jpeg(), 6, description = "zq8photo")
+        suspend fun upload(confirmed: Boolean, origin: String? = null, image: ByteArray? = photo) = client.submitFormWithBinaryData(
           "/upload/$token",
-          parameters {
+          formData {
             if (confirmed) append("offer_confirmed", "yes")
             append("menu_url", "https://zq8.ch/menu")
             append("note", "Zq8note")
+            image?.let {
+              append("photo", it, Headers.build {
+                append(HttpHeaders.ContentDisposition, "filename=\"zq8photo.jpg\"")
+                append(HttpHeaders.ContentType, "image/jpeg")
+              })
+            }
           },
         ) { origin?.let { header(HttpHeaders.Origin, it) } }
         assertEquals(HttpStatusCode.Forbidden, upload(true, origin = "null").status)
         assertEquals(HttpStatusCode.BadRequest, upload(false).status)
+        assertEquals(HttpStatusCode.BadRequest, upload(true, image = byteArrayOf(1, 2, 3)).status) // unreadable photo
         assertEquals(HttpStatusCode.OK, upload(true).status)
-        assertEquals(HttpStatusCode.OK, upload(true).status) // duplicate
+        assertEquals(HttpStatusCode.OK, upload(true).status) // replaces the pending one
+        secrets += "zq8photo"
 
         // A second business that never replies, then both public lists after 30 days.
         secrets += m.sentBusiness("zq9info@zq9.ch", "Zq9Silent", city = "Zq9stadt", website = "https://zq9.ch/").upload_token
@@ -562,7 +573,13 @@ class PrivacyLogTest {
         val csrf = csrfOf(dashboard)
         secrets += csrf
         val approve = assertNotNull(Regex("<form action=\"(/admin/submissions/\\d+/approve)\"").find(dashboard)).groupValues[1]
-        assertEquals(HttpStatusCode.SeeOther, client.postWith(jar, approve, csrf).status)
+        val revision = assertNotNull(Regex("name=\"revision\" value=\"(\\d+)\"").find(dashboard)).groupValues[1]
+        assertEquals("1", revision, "the resubmit replaced the first upload")
+        // The admin sees the re-encoded photo: no trace of the sentinel from its metadata or file name.
+        val photoLink = assertNotNull(Regex("href=\"(/admin/submissions/\\d+/photo\\?rev=1)\"").find(dashboard)).groupValues[1]
+        val stored = client.getWith(jar, photoLink).readRawBytes()
+        assertFalse("zq8photo" in String(stored, Charsets.ISO_8859_1))
+        assertEquals(HttpStatusCode.SeeOther, client.postWith(jar, approve, csrf, fields = listOf("revision" to revision)).status)
         assertTrue("Zq8Name" in client.get("/catalogue").bodyAsText())
         for (name in listOf("Zq8Name", "Zq9Silent")) {
           val listings = client.getWith(jar, "/admin/listings?q=$name").bodyAsText()
@@ -576,6 +593,10 @@ class PrivacyLogTest {
       }
     }
     assertTrue("upload_total" in metrics, "outcome counters exist")
+    val outcomes = Regex("upload_total\\{[^}]*outcome=\"([^\"]+)\"").findAll(metrics).map { it.groupValues[1] }.toSet()
+    val allowed = setOf("form", "neutral", "forbidden", "invalid", "photo_invalid", "too_large", "busy", "submitted", "resubmitted")
+    assertTrue(outcomes.isNotEmpty() && allowed.containsAll(outcomes), outcomes.toString())
+    assertTrue("submission_oldest_pending_seconds" in metrics && "recipients_stopped" in metrics, "the new gauges exist")
     for (secret in secrets) assertTrue(secret !in metrics, "metrics leak a secret")
     assertTrue(logs.list.any { "admin logged in" in it.formattedMessage }, "login logged")
     assertNoneLogged(secrets)

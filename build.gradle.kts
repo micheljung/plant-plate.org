@@ -21,7 +21,9 @@ application {
   mainClass.set("com.plantplate.ApplicationKt")
 
   val isDevelopment: Boolean = project.ext.has("development")
-  applicationDefaultJvmArgs = listOf("-Dio.ktor.development=$isDevelopment")
+  // Headless AWT for the menu photo re-encode (no display in the container); half the container RAM as
+  // heap leaves the other half for native memory (libjpeg keeps a progressive JPEG's coefficients natively).
+  applicationDefaultJvmArgs = listOf("-Dio.ktor.development=$isDevelopment", "-Djava.awt.headless=true", "-XX:MaxRAMPercentage=50")
 }
 
 kotlin {
@@ -62,6 +64,10 @@ dependencies {
   testImplementation("io.ktor:ktor-server-test-host-jvm:$ktorVersion")
   testImplementation("org.jetbrains.kotlin:kotlin-test-junit:$kotlinVersion")
   testImplementation("com.squareup.okhttp3:mockwebserver3:$okhttpVersion")
+}
+
+tasks.test {
+  systemProperty("java.awt.headless", "true")
 }
 
 tasks.register<JavaExec>("inspectDb") {

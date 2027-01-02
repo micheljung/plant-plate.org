@@ -16,7 +16,11 @@ import io.ktor.client.request.forms.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
 import io.ktor.server.testing.*
+import com.plantplate.support.Images
+import io.ktor.http.content.*
+import io.ktor.utils.io.*
 import kotlinx.coroutines.runBlocking
+import java.util.concurrent.atomic.AtomicLong
 import java.io.File
 import java.sql.DriverManager
 import kotlin.test.AfterTest
@@ -28,7 +32,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** `GET`/`POST /upload/{token}` (plan AC3, AC4, AC4b): the page behind a mail's `{{Upload-URL}}`. */
+/** `GET`/`POST /upload/{token}`: the page behind a mail's `{{Upload-URL}}`, proof by menu link or photo. */
 class UploadTest {
   private val t = TestModule("RATE_LIMIT_PER_HOUR" to "100", "LOOKUP_RATE_LIMIT_PER_HOUR" to "100", "LOOKUP_NET_RATE_LIMIT_PER_HOUR" to "100")
 
@@ -55,25 +59,68 @@ class UploadTest {
     }
   }
 
+  /** The stored photo of the single submission, or null. */
+  private fun storedPhoto(): ByteArray? = DriverManager.getConnection("jdbc:sqlite:${t.path}").use { c ->
+    c.createStatement().use { s -> s.executeQuery("SELECT photo FROM submission").use { rs -> if (rs.next()) rs.getBytes(1) else null } }
+  }
+
+  private fun revision(): Long = DriverManager.getConnection("jdbc:sqlite:${t.path}").use { c ->
+    c.createStatement().use { s -> s.executeQuery("SELECT revision FROM submission").use { rs -> rs.getLong(1) } }
+  }
+
+  /** The multipart upload form; by default ticked with a menu link as proof. */
   private suspend fun ApplicationTestBuilder.post(
     token: String,
     confirmed: Boolean = true,
-    menuUrl: String? = null,
+    menuUrl: String? = "https://zq8.ch/menu",
     note: String? = null,
     website: String? = null,
+    photo: ByteArray? = null,
+    fileName: String = "menu.jpg",
     headers: Map<String, String> = emptyMap(),
     query: String = "",
-  ): HttpResponse = client.submitForm(
+  ): HttpResponse = client.submitFormWithBinaryData(
     url = "/upload/$token$query",
-    formParameters = parameters {
+    formData = formData {
       if (confirmed) append("offer_confirmed", "yes")
       menuUrl?.let { append("menu_url", it) }
       note?.let { append("note", it) }
       website?.let { append("website", it) }
+      photo?.let {
+        append(
+          "photo", it,
+          Headers.build {
+            append(HttpHeaders.ContentDisposition, "filename=\"$fileName\"")
+            append(HttpHeaders.ContentType, "image/jpeg")
+          },
+        )
+      }
     },
   ) {
     headers.forEach { (name, value) -> header(name, value) }
   }
+
+  /** A chunked body (no Content-Length) of [bytes]; [written] counts what the server let the client write. */
+  private fun chunked(bytes: ByteArray, written: AtomicLong) = object : OutgoingContent.WriteChannelContent() {
+    override val contentType = ContentType.MultiPart.FormData.withParameter("boundary", "zq8")
+    override val contentLength: Long? = null
+    override suspend fun writeTo(channel: ByteWriteChannel) {
+      var i = 0
+      while (i < bytes.size) {
+        val n = minOf(8192, bytes.size - i)
+        channel.writeFully(bytes, i, i + n)
+        channel.flush()
+        written.addAndGet(n.toLong())
+        i += n
+      }
+    }
+  }
+
+  /** A multipart body with the box ticked and a [size]-byte photo part. */
+  private fun bigBody(size: Int): ByteArray =
+    ("--zq8\r\nContent-Disposition: form-data; name=\"offer_confirmed\"\r\n\r\nyes\r\n" +
+      "--zq8\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"a.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n")
+      .toByteArray() + ByteArray(size) { 'x'.code.toByte() } + "\r\n--zq8--\r\n".toByteArray()
 
   private fun assertUploadHeaders(response: HttpResponse) {
     val what = "${response.request.method.value} ${response.status}"
@@ -92,6 +139,8 @@ class UploadTest {
     assertTrue("Zq8 Gasthaus" in body)
     assertTrue(checkbox in body && "required" in body)
     assertTrue("name=\"menu_url\"" in body && "name=\"note\"" in body)
+    assertTrue("type=\"file\" name=\"photo\"" in body && "accept=\"image/jpeg,image/png\"" in body)
+    assertTrue("enctype=\"multipart/form-data\"" in body)
     assertTrue("action=\"/upload/$token\"" in body)
     assertTrue("We offer clearly labelled plant-based dishes." in body)
     assertFalse("info@zq8.ch" in body || "@" in body)
@@ -193,9 +242,9 @@ class UploadTest {
     // While it is pending, the form stays.
     assertTrue(checkbox in client.get("/upload/$token").bodyAsText())
 
-    // Menu URL and note are optional.
+    // The note is optional; a photo alone is proof.
     val bare = sent("bare@zq8.ch")
-    assertEquals(HttpStatusCode.OK, post(bare, menuUrl = " ", note = " \u0007 ").status)
+    assertEquals(HttpStatusCode.OK, post(bare, menuUrl = " ", note = " \u0007 ", photo = Images.jpeg()).status)
     assertEquals(listOf("pending", null, null), submissions().last())
   }
 
@@ -226,15 +275,16 @@ class UploadTest {
     val real = sent("real@zq8.ch")
     val thanks = post(real).bodyAsBytes()
     assertEquals(1, submissions().size)
-    // Checked first among the form checks: even an invalid form or an unknown token gets the thanks page.
+    // Checked first among the form checks: even an invalid form gets the thanks page.
     for (response in listOf(
       post(token, website = "bot"),
       post(token, confirmed = false, menuUrl = "javascript:alert(1)", website = "bot"),
-      post("AAAAAAAAAAAAAAAAAAAAAA", website = "bot"),
     )) {
       assertEquals(HttpStatusCode.OK, response.status)
       assertContentEquals(thanks, response.bodyAsBytes())
     }
+    // The token comes before the body: an unknown one gets the neutral page.
+    assertTrue("No confirmation is possible through this link." in post("AAAAAAAAAAAAAAAAAAAAAA", website = "bot").bodyAsText())
     assertEquals(1, submissions().size)
     assertTrue(checkbox in client.get("/upload/$token").bodyAsText(), "the honeypot did not use the token")
   }
@@ -250,6 +300,8 @@ class UploadTest {
       Triple(true, "not a url", null),
       Triple(true, "https://zq8.ch/" + "m".repeat(486), null), // 501 characters
       Triple(true, null, "n".repeat(501)),
+      // The box and a note alone are no proof.
+      Triple(true, null, "we have plant-based dishes"),
     )
     for ((confirmed, menuUrl, note) in invalid) {
       val response = post(token, confirmed = confirmed, menuUrl = menuUrl, note = note)
@@ -284,6 +336,118 @@ class UploadTest {
       assertContentEquals(neutral, response.bodyAsBytes(), token)
     }
     assertTrue(submissions().isEmpty())
+  }
+
+  @Test
+  fun aLinkAPhotoOrBothAreProofNeitherIsNot() = testApplication {
+    install(t)
+    val link = sent("link@zq8.ch")
+    val photo = sent("photo@zq8.ch")
+    val both = sent("both@zq8.ch")
+    val neither = sent("neither@zq8.ch")
+    assertEquals(HttpStatusCode.OK, post(link, menuUrl = "https://zq8.ch/menu").status)
+    assertEquals(HttpStatusCode.OK, post(photo, menuUrl = null, photo = Images.png()).status)
+    assertEquals(HttpStatusCode.OK, post(both, menuUrl = "https://zq8.ch/menu", photo = Images.jpeg()).status)
+    assertEquals(HttpStatusCode.BadRequest, post(neither, menuUrl = null).status)
+    // An empty file part (no file chosen) is no photo.
+    assertEquals(HttpStatusCode.BadRequest, post(neither, menuUrl = null, photo = ByteArray(0)).status)
+    assertEquals(3, submissions().size)
+    // A form that is not multipart is not accepted either.
+    val urlencoded = client.submitForm("/upload/$neither", parameters { append("offer_confirmed", "yes"); append("menu_url", "https://zq8.ch/") })
+    assertEquals(HttpStatusCode.BadRequest, urlencoded.status)
+    assertEquals(3, submissions().size)
+  }
+
+  @Test
+  fun anUnreadablePhotoGets400AndStoresNothing() = testApplication {
+    install(t)
+    val token = sent("info@zq8.ch")
+    for (bad in listOf(Images.gif(), Images.pngHeader(6000, 5000), Images.jpeg().copyOf(100))) {
+      val response = post(token, menuUrl = null, photo = bad)
+      assertEquals(HttpStatusCode.BadRequest, response.status)
+      assertUploadHeaders(response)
+      val body = response.bodyAsText()
+      assertTrue("We could not read the photo." in body && checkbox in body, body)
+    }
+    // A valid link does not excuse an unreadable photo.
+    assertEquals(HttpStatusCode.BadRequest, post(token, photo = Images.gif()).status)
+    assertTrue(submissions().isEmpty())
+  }
+
+  @Test
+  fun aPhotoIsStoredUprightAndWithoutMetadata() = testApplication {
+    install(t)
+    val token = sent("info@zq8.ch")
+    val photo = Images.withExif(Images.jpeg(Images.halves(40, 20)), 6, description = "zq9sentinel")
+    assertEquals(HttpStatusCode.OK, post(token, menuUrl = null, photo = photo, fileName = "zq9sentinel.jpg").status)
+    val stored = assertNotNull(storedPhoto())
+    assertFalse("zq9sentinel" in String(stored, Charsets.ISO_8859_1))
+    val image = Images.read(stored)
+    assertEquals(20 to 40, image.width to image.height)
+    assertTrue(Images.isRed(image, 10, 5) && !Images.isRed(image, 10, 35), "rotated: the left half is on top")
+  }
+
+  /** The token is checked before the body: an unknown token's 6 MB body is never read. */
+  @Test
+  fun anUnknownTokensLargeBodyIsNotRead() = testApplication {
+    install(t)
+    val written = AtomicLong()
+    val response = client.post("/upload/AAAAAAAAAAAAAAAAAAAAAA") { setBody(chunked(bigBody(6_000_000), written)) }
+    assertEquals(HttpStatusCode.OK, response.status)
+    assertTrue("No confirmation is possible through this link." in response.bodyAsText())
+    // Only what the test engine buffers, far below the cap a read would consume.
+    assertTrue(written.get() < 3_000_000, "written ${written.get()}")
+  }
+
+  @Test
+  fun aBodyAboveTheLimitGets413WithOrWithoutContentLength() = testApplication {
+    install(t)
+    val token = sent("info@zq8.ch")
+    val declared = client.post("/upload/$token") {
+      contentType(ContentType.MultiPart.FormData.withParameter("boundary", "zq8"))
+      setBody(bigBody(6_000_000))
+    }
+    assertEquals(HttpStatusCode.PayloadTooLarge, declared.status)
+    assertUploadHeaders(declared)
+    assertTrue("The photo may be at most 5 MB." in declared.bodyAsText())
+    val written = AtomicLong()
+    val chunkedResponse = client.post("/upload/$token") { setBody(chunked(bigBody(6_000_000), written)) }
+    assertEquals(HttpStatusCode.PayloadTooLarge, chunkedResponse.status)
+    assertTrue(submissions().isEmpty())
+    // Just under the limit is read (and here refused as an unreadable photo, not as too large).
+    val under = client.post("/upload/$token") {
+      contentType(ContentType.MultiPart.FormData.withParameter("boundary", "zq8"))
+      setBody(bigBody(5 * 1024 * 1024))
+    }
+    assertEquals(HttpStatusCode.BadRequest, under.status)
+  }
+
+  @Test
+  fun aPendingAnswerIsReplacedARejectedOneMayBeResentAnApprovedOneIsFinal() = testApplication {
+    install(t)
+    val token = sent("info@zq8.ch")
+    assertEquals(HttpStatusCode.OK, post(token, menuUrl = null, photo = Images.jpeg()).status)
+    assertEquals(0L, revision())
+    val pendingPage = client.get("/upload/$token").bodyAsText()
+    assertTrue("A new upload replaces it." in pendingPage && checkbox in pendingPage)
+
+    assertEquals(HttpStatusCode.OK, post(token, menuUrl = "https://zq8.ch/new").status)
+    assertEquals(1L, revision())
+    assertEquals(listOf(listOf("pending", "https://zq8.ch/new", null)), submissions())
+    assertNull(storedPhoto(), "the replaced photo is gone")
+
+    assertTrue(t.submissions.reject(t.submissions.listPending(1).single().id))
+    val rejectedPage = client.get("/upload/$token").bodyAsText()
+    assertTrue("We could not accept your last submission yet." in rejectedPage && checkbox in rejectedPage)
+    assertEquals(HttpStatusCode.OK, post(token, menuUrl = "https://zq8.ch/third").status)
+    assertEquals(2L, revision())
+    assertEquals("pending", submissions().single()[0])
+
+    assertTrue(t.submissions.approve(t.submissions.listPending(1).single().id))
+    val approved = client.get("/upload/$token").bodyAsText()
+    assertTrue("No confirmation is possible through this link." in approved && checkbox !in approved)
+    assertTrue("No confirmation is possible through this link." in post(token).bodyAsText())
+    assertEquals("approved", submissions().single()[0])
   }
 
   @Test

@@ -103,6 +103,9 @@ class RecipientRepository(
    */
   suspend fun optOut(token: String): Boolean = io { queries.optOut(now = clock.millis(), token = token).value == 1L }
 
+  /** Recipients whose mail is stopped for [reason] (`approved`, `opt_out`, `old_promise`), on the calling thread, for a gauge. */
+  fun stoppedNow(reason: String): Long = db.mailStopQueries.countStopped(reason).executeAsOne()
+
   /** Sent, catalogue, non-responder and replied counts in one statement. */
   suspend fun landingCounts(): LandingCounts = io {
     queries.landingCounts(noReactionCutoff()).executeAsOne().let { LandingCounts(it.sent, it.catalogue, it.noReaction, it.replied) }

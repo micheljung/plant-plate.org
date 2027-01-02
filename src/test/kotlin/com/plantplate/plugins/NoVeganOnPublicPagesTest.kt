@@ -1,5 +1,6 @@
 package com.plantplate.plugins
 
+import com.plantplate.support.submitUpload
 import com.plantplate.support.TestModule
 import com.plantplate.support.confirmRequest
 import com.plantplate.support.request
@@ -69,12 +70,19 @@ class NoVeganOnPublicPagesTest {
       t.placeSource.lockHeld = true
       bodies["resolve-failed $lang"] = lookup(osm = "N1", path = "/lookup$q")
       t.placeSource.lockHeld = false
-      // The upload pages: form, invalid re-render, thanks, then the neutral page for the used token.
+      // The upload pages: form, invalid re-render, unreadable photo, thanks, the pending and the rejected
+      // form, then the neutral page for the approved token.
       val row = t.sentBusiness("owner-$lang@linde.ch", "Linde $lang", website = "https://linde.example/")
       val upload = "/upload/${row.upload_token}$q"
       bodies["upload-form $lang"] = client.get(upload)
-      bodies["upload-invalid $lang"] = client.submitForm(upload, parameters { append("menu_url", "javascript:x") })
-      bodies["upload-thanks $lang"] = client.submitForm(upload, parameters { append("offer_confirmed", "yes") })
+      bodies["upload-invalid $lang"] = client.submitUpload(upload, listOf("menu_url" to "javascript:x"))
+      bodies["upload-photo-invalid $lang"] = client.submitUpload(upload, listOf("offer_confirmed" to "yes"), photo = byteArrayOf(1, 2, 3))
+      bodies["upload-thanks $lang"] = client.submitUpload(upload, listOf("offer_confirmed" to "yes", "menu_url" to "https://linde.example/menu"))
+      bodies["upload-pending $lang"] = client.get(upload)
+      assertTrue(t.submissions.reject(t.submissions.listPending(10).single { it.name == "Linde $lang" }.id))
+      bodies["upload-rejected $lang"] = client.get(upload)
+      assertTrue(client.submitUpload(upload, listOf("offer_confirmed" to "yes", "menu_url" to "https://linde.example/menu")).status == HttpStatusCode.OK)
+      assertTrue(t.submissions.approve(t.submissions.listPending(10).single { it.name == "Linde $lang" }.id))
       bodies["upload-neutral $lang"] = client.get(upload)
     }
     bodies["/tips/de"] = client.get("/tips/de")

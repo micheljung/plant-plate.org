@@ -3,6 +3,7 @@ package com.plantplate.plugins
 import com.plantplate.discovery.Country
 import com.plantplate.discovery.OsmPlace
 import com.plantplate.discovery.OsmRef
+import com.plantplate.support.submitUpload
 import com.plantplate.support.CookieJar
 import com.plantplate.support.MAP_SCRIPT_TAGS
 import com.plantplate.support.SUGGEST_SCRIPT_TAG
@@ -167,9 +168,10 @@ class NoThirdPartyAssetsTest {
     val row = assertNotNull(t.repo.findByAddress("zq7tag@hiltl.ch"))
     t.seed.send("zq7tag@hiltl.ch")
     bodies["upload-form"] = client.get("/upload/${row.upload_token}").bodyAsText()
-    bodies["upload-invalid"] = client.submitForm("/upload/${row.upload_token}", parameters { append("menu_url", "javascript:x") }).bodyAsText()
+    bodies["upload-invalid"] = client.submitUpload("/upload/${row.upload_token}", listOf("menu_url" to "javascript:x")).bodyAsText()
     bodies["upload-neutral"] = client.get("/upload/bogus").bodyAsText()
-    bodies["upload-thanks"] = client.submitForm("/upload/${row.upload_token}", parameters { append("offer_confirmed", "yes") }).bodyAsText()
+    bodies["upload-thanks"] = client.submitUpload("/upload/${row.upload_token}", listOf("offer_confirmed" to "yes", "menu_url" to "https://hiltl.example/menu")).bodyAsText()
+    bodies["upload-pending"] = client.get("/upload/${row.upload_token}").bodyAsText()
     assertTrue("name=\"offer_confirmed\"" in bodies.getValue("upload-form"))
     assertTrue("alert-danger" in bodies.getValue("upload-invalid"))
     // The public lists, with outgoing website and menu links.

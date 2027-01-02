@@ -71,6 +71,8 @@ data class AppConfig(
   val notifyRetention: Duration,
   /** `PHOTO_RETENTION_DAYS`: the longest a menu photo of a still pending submission is kept. */
   val photoRetention: Duration,
+  /** `UPLOAD_MAX_BYTES`: the largest upload request body (the whole multipart body, photo and fields). */
+  val uploadMaxBytes: Long,
   val smtp: SmtpConfig,
   val rateLimitPerHour: Int,
   val dailyQueueCap: Int,
@@ -331,6 +333,7 @@ data class AppConfig(
         maxUnconfirmedPerAddress = int("MAX_UNCONFIRMED_PER_ADDRESS", 3),
         notifyRetention = Duration.ofDays(int("NOTIFY_RETENTION_DAYS", 365).toLong()),
         photoRetention = Duration.ofDays(int("PHOTO_RETENTION_DAYS", 30).toLong()),
+        uploadMaxBytes = int("UPLOAD_MAX_BYTES", 5 * 1024 * 1024 + 64 * 1024).toLong(),
         smtp = SmtpConfig(
           host = smtpHost,
           port = int("SMTP_PORT", 587),

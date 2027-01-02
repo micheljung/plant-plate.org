@@ -2,6 +2,7 @@ package com.plantplate.plugins
 
 import com.plantplate.discovery.Country
 import com.plantplate.discovery.OsmPlace
+import com.plantplate.support.submitUpload
 import com.plantplate.support.CookieJar
 import com.plantplate.support.TestModule
 import com.plantplate.support.csrfOf
@@ -162,15 +163,14 @@ class LayoutTest {
       val firstMail = t.outbox.restaurantMails(row.id).first().id
       assertTrue(t.outbox.claim(firstMail) && t.outbox.markSent(firstMail))
       val upload = "/upload/${row.upload_token}"
-      suspend fun uploadPost(vararg fields: Pair<String, String>, origin: String? = null) = client.submitForm(
-        upload,
-        parameters { fields.forEach { (name, value) -> append(name, value) } },
-      ) { origin?.let { header(HttpHeaders.Origin, it) } }
+      suspend fun uploadPost(vararg fields: Pair<String, String>, origin: String? = null) =
+        client.submitUpload(upload, fields.toList()) { origin?.let { header(HttpHeaders.Origin, it) } }
       check("upload-form", client.get(upload), HttpStatusCode.OK, Nav.Public)
       check("upload-invalid", uploadPost("menu_url" to "javascript:x"), HttpStatusCode.BadRequest, Nav.Public)
       check("upload-forbidden", uploadPost("offer_confirmed" to "yes", origin = "null"), HttpStatusCode.Forbidden, Nav.Public)
-      check("upload-thanks", uploadPost("offer_confirmed" to "yes"), HttpStatusCode.OK, Nav.Public)
-      check("upload-neutral", client.get(upload), HttpStatusCode.OK, Nav.Public)
+      check("upload-thanks", uploadPost("offer_confirmed" to "yes", "menu_url" to "https://a.example/menu"), HttpStatusCode.OK, Nav.Public)
+      check("upload-pending", client.get(upload), HttpStatusCode.OK, Nav.Public)
+      check("upload-neutral", client.get("/upload/bogus"), HttpStatusCode.OK, Nav.Public)
       // The public lists, each with a row: the submission approved, the second row mailed 30 days ago.
       assertTrue(t.submissions.approve(t.submissions.listPending(1).single().id))
       t.seed.send("b@restaurant.ch")
@@ -253,8 +253,8 @@ class LayoutTest {
 
       check("dashboard", client.getWith(jar, "/admin"), HttpStatusCode.OK, Nav.AdminWithNav)
       check("listings", client.getWith(jar, "/admin/listings?q=Bus"), HttpStatusCode.OK, Nav.AdminWithNav)
-      post("/admin/submissions/$submission/approve")
-      check("submission-not-pending", post("/admin/submissions/$submission/reject"), HttpStatusCode.Conflict, Nav.AdminWithNav)
+      post("/admin/submissions/$submission/approve", "revision" to "0")
+      check("submission-not-pending", post("/admin/submissions/$submission/reject", "revision" to "0"), HttpStatusCode.Conflict, Nav.AdminWithNav)
       check("job", client.getWith(jar, "/admin/jobs/$jobId"), HttpStatusCode.OK, Nav.AdminWithNav)
       check("invalid-search", post("/admin/jobs", "country" to "FR", "city" to "Bern"), HttpStatusCode.BadRequest, Nav.AdminWithNav)
       check("not-found", client.getWith(jar, "/admin/jobs/999"), HttpStatusCode.NotFound, Nav.AdminWithNav)

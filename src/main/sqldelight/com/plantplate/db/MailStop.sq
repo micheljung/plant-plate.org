@@ -12,3 +12,7 @@ SELECT s.recipient_id, 'old_promise' AS reason FROM submission s JOIN recipient 
 WHERE r.old_promise_at IS NOT NULL
 UNION ALL
 SELECT id AS recipient_id, 'opt_out' AS reason FROM recipient WHERE opted_out_at IS NOT NULL;
+
+-- Gauge recipients.stopped{reason}: stopped recipients per reason (one recipient may count under two).
+countStopped:
+SELECT count(DISTINCT recipient_id) FROM mail_stopped WHERE reason = :reason;

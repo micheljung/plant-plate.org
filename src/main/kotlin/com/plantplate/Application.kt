@@ -149,6 +149,13 @@ fun Application.module(
     Gauge.builder("outbox.oldest_queued_seconds") { runCatching { outbox.oldestQueuedSecondsNow(kind).toDouble() }.getOrDefault(Double.NaN) }
       .tag("mail", kind.dbValue).register(registry)
   }
+  // The review backlog and the stopped restaurants per reason (from mail_stopped), read at scrape time.
+  Gauge.builder("submission.oldest_pending_seconds") { runCatching { submissions.oldestPendingSecondsNow().toDouble() }.getOrDefault(Double.NaN) }
+    .register(registry)
+  for (reason in listOf("approved", "opt_out", "old_promise")) {
+    Gauge.builder("recipients.stopped") { runCatching { repo.stoppedNow(reason).toDouble() }.getOrDefault(Double.NaN) }
+      .tag("reason", reason).register(registry)
+  }
   try {
     runBlocking { maintenance.runOnce(startup = true) }
   } catch (e: Exception) {

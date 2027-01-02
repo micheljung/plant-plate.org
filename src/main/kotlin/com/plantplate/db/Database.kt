@@ -25,6 +25,7 @@ class Database internal constructor(val driver: SqlDriver) {
   val outboxQueries: OutboxQueries = db.outboxQueries
   val osmListingQueries: OsmListingQueries = db.osmListingQueries
   val importJobQueries: ImportJobQueries = db.importJobQueries
+  val mailStopQueries: MailStopQueries = db.mailStopQueries
 
   private val closed = AtomicBoolean(false)
 

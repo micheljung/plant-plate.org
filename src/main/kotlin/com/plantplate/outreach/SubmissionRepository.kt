@@ -82,6 +82,12 @@ class SubmissionRepository(
   suspend fun expirePhotos(): Long =
     db.io { queries.expirePhotos(cutoff = clock.millis() - photoRetention.toMillis()).value }
 
+  /** Age in seconds of the oldest pending submission, 0 when none, on the calling thread; `submission.oldest_pending_seconds`. */
+  fun oldestPendingSecondsNow(): Long {
+    val oldest = queries.oldestPendingCreatedAt().executeAsOne().oldest ?: return 0
+    return ((clock.millis() - oldest) / 1000).coerceAtLeast(0)
+  }
+
   private suspend fun decide(id: Long, status: String, revision: Long?): Boolean =
     db.io { queries.decide(status = status, now = clock.millis(), id = id, revision = revision).value == 1L }
 }
