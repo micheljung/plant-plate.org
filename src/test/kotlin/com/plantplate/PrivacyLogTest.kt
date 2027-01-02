@@ -19,6 +19,7 @@ import com.plantplate.outreach.OutreachWorker
 import com.plantplate.outreach.template.Placeholder
 import com.plantplate.outreach.template.TemplateRenderer
 import com.plantplate.support.CookieJar
+import com.plantplate.support.submitUpload
 import com.plantplate.support.FakeOidcProvider
 import com.plantplate.support.confirmRequest
 import com.plantplate.support.request
@@ -800,6 +801,43 @@ class PrivacyLogTest {
       }
     }
     assertNoneLogged(listOf(visitor, "zq9visitor", "zq9sentinel"))
+  }
+
+  /**
+   * An unhandled throwable on a route whose path carries a token (here a broken table): the response is
+   * the "temporarily unavailable" page, and the only log line names the exception class and the route
+   * template, never the path, the token or the exception message.
+   */
+  @Test
+  fun anUnhandledErrorOnATokenRouteLogsNeitherPathNorToken() {
+    var token = ""
+    TestModule("RATE_LIMIT_PER_HOUR" to "100").use { m ->
+      testApplication {
+        install(m)
+        token = m.sentBusiness("zq8info@zq8.ch", "Zq8Name").upload_token
+        client.get("/")
+        m.db.driver.execute(null, "DROP VIEW mail_stopped", 0)
+        m.db.driver.execute(null, "ALTER TABLE submission RENAME TO submission_gone", 0)
+        m.db.driver.execute(null, "ALTER TABLE recipient RENAME TO recipient_gone", 0)
+        logs.list.clear()
+        val responses = listOf(
+          client.get("/upload/$token"),
+          client.submitUpload("/upload/$token", listOf("offer_confirmed" to "yes", "menu_url" to "https://zq8.ch/menu")),
+          client.get("/optout/$token"),
+          client.submitForm("/optout/$token", parameters { }),
+        )
+        for (response in responses) {
+          assertEquals(HttpStatusCode.InternalServerError, response.status)
+          assertTrue("Temporarily unavailable" in response.bodyAsText())
+          assertTrue(token !in response.bodyAsText())
+        }
+        val lines = logs.list.filter { it.level == ch.qos.logback.classic.Level.ERROR }.map { it.formattedMessage }
+        assertEquals(4, lines.size, lines.toString())
+        assertTrue(lines.all { Regex("""unhandled [\w.$]+ on /(upload|optout)/\{token}""").matches(it) }, lines.toString())
+        assertTrue(logs.list.none { it.throwableProxy != null }, "no stack trace with a message")
+      }
+    }
+    assertNoneLogged(listOf(token, "zq8info", "Zq8Name", "submission_gone", "recipient_gone"))
   }
 
   private fun assertNoneLogged(secrets: List<String>) {

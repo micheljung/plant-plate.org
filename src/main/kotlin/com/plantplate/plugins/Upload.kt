@@ -12,7 +12,11 @@ import com.plantplate.outreach.Uploadable
 import io.ktor.http.*
 import io.ktor.http.cio.CIOMultipartDataBase
 import io.ktor.http.content.*
+import com.plantplate.db.DatabaseClosedException
+import com.plantplate.outreach.DatabaseBusyException
 import io.ktor.server.application.*
+import io.ktor.server.application.hooks.*
+import org.slf4j.LoggerFactory
 import io.ktor.server.html.*
 import io.ktor.server.plugins.ratelimit.*
 import io.ktor.server.request.*
@@ -52,6 +56,31 @@ internal val UploadHeaders = createRouteScopedPlugin("UploadHeaders") {
   }
 }
 
+private val tokenRouteLog = LoggerFactory.getLogger("com.plantplate.plugins.TokenRoutes")
+
+/** [TokenRouteErrors]: the route template that is logged instead of the request path. */
+internal class TokenRouteErrorsConfig {
+  var template: String = ""
+}
+
+/**
+ * For the routes whose path carries a token (`/upload/{token}`, `/optout/{token}`): an unhandled throwable
+ * is answered here (503 for a closed or busy database, else 500, the "temporarily unavailable" page) and
+ * logged with its class name and the route template only. Without it Ktor would log the request path,
+ * token included, and the exception message.
+ */
+internal val TokenRouteErrors = createRouteScopedPlugin("TokenRouteErrors", ::TokenRouteErrorsConfig) {
+  val template = pluginConfig.template
+  on(CallFailed) { call, cause ->
+    if (cause is CancellationException) return@on
+    tokenRouteLog.error("unhandled {} on {}", cause.javaClass.name, template)
+    if (call.response.isSent) return@on
+    val status = if (cause is DatabaseClosedException || cause is DatabaseBusyException) HttpStatusCode.ServiceUnavailable else HttpStatusCode.InternalServerError
+    val ui = call.uiLang()
+    call.respondHtml(status) { statusPage(ui, unavailableView(ui)) }
+  }
+}
+
 /**
  * The page behind a mail's `{{Upload-URL}}` (`/upload/<token>`): the business confirms that it
  * offers clearly labelled plant-based dishes and shows it with a menu link (rule W) or a photo of the
@@ -88,6 +117,7 @@ fun Application.configureUpload(
 
   routing {
     route("/upload/{token}") {
+      install(TokenRouteErrors) { template = "/upload/{token}" }
       install(UploadHeaders)
       get {
         val ui = call.uiLang()

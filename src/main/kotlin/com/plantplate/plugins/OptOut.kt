@@ -45,6 +45,7 @@ fun Application.configureOptOut(
 
   routing {
     route("/optout/{token}") {
+      install(TokenRouteErrors) { template = "/optout/{token}" }
       install(UploadHeaders)
       get {
         val ui = call.uiLang()
