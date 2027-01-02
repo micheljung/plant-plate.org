@@ -115,7 +115,7 @@ maintenance loop and the discovery job and waits up to `SHUTDOWN_WAIT_SECONDS` f
   `SubmissionRepository` (`findUploadable` (status and revision of the answer, never an approved one), single-statement `submit`
   (an upsert: a pending or rejected answer is replaced, `revision` + 1), `listPending` (`has_photo`, never the blob), `pendingPhoto`,
   `approve`/`reject` from `pending` in a required revision, deleting the photo (an approval also needs a proof left: a menu URL or an unexpired photo; the admin card then shows no Approve), `expirePhotos` (`PHOTO_RETENTION_DAYS`);
-  uploadable once a restaurant mail is sent or failed `post_data`/`interrupted`), `MenuPhoto` (magic bytes, 24 MP and 12000 px edge header caps, a linear JPEG marker pass (`JpegCheck`: at most 64 scans, progressive at most 36 M samples),
+  uploadable once a restaurant mail is sent or failed `post_data`/`interrupted`), `MenuPhoto` (magic bytes, 24 MP and 12000 px edge header caps, a strict linear JPEG marker pass (`JpegCheck`: allowlisted segments only, one SOI and one SOF0/1/2, SOF and SOS before EOI, at most 64 scans, progressive or multi-scan sequential at most 36 M samples, the decoder must report the checked frame size),
   subsampled decode to 2000 px, EXIF orientation (`ExifOrientation`), flatten on white, JPEG re-encode without metadata,
   in-memory ImageIO streams only, at most two decodes at a time, `Busy` after 10 s),
   `OutboxRepository` (the send state machine: `selectDueRestaurant` one row per restaurant, `claim`

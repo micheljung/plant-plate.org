@@ -24,9 +24,10 @@ import kotlin.time.Duration.Companion.seconds
  * A business's menu photo as proof (Upload). Only JPEG and PNG, recognised by their magic bytes (never
  * by file name or declared type). The dimensions come from the header alone; above [MAX_PIXELS], or
  * with an edge above [MAX_SOURCE_EDGE] (a decoder buffers whole rows), the photo is refused before any
- * pixel is decoded. A JPEG is first checked in one linear pass over its markers ([JpegCheck]): more than
- * [JpegCheck.MAX_SCANS] scans, or a progressive file whose width x height x components exceeds
- * [JpegCheck.MAX_PROGRESSIVE_SAMPLES] (the decoder keeps all of its coefficients), is refused. The decode is subsampled so the longest edge lands at
+ * pixel is decoded. A JPEG is first checked in one strict linear pass over its markers ([JpegCheck]):
+ * an unexpected structure, more than [JpegCheck.MAX_SCANS] scans, or a file whose coefficients the
+ * decoder must all keep (progressive, or sequential in several scans) above
+ * [JpegCheck.MAX_BUFFERED_SAMPLES] samples is refused, and the decoder must report the checked frame size. The decode is subsampled so the longest edge lands at
  * most at [MAX_EDGE], the JPEG EXIF orientation is applied, transparency is flattened on white and the
  * result is re-encoded as a JPEG (quality 0.85) without any metadata, so nothing the camera or the
  * sender put into the file (location, names, comments) is stored. ImageIO works on in-memory streams
@@ -81,10 +82,10 @@ object MenuPhoto {
   /** The re-encoded JPEG, or null for anything that is not an acceptable JPEG or PNG. */
   internal fun reencode(bytes: ByteArray): ByteArray? {
     val format = formatOf(bytes) ?: return null
-    if (format == Format.Jpeg && !JpegCheck.acceptable(bytes)) return null
+    val frame = if (format == Format.Jpeg) JpegCheck.inspect(bytes) ?: return null else null
     val reader = ImageIO.getImageReadersByFormatName(format.reader).asSequence().firstOrNull() ?: return null
     return try {
-      val decoded = decode(reader, bytes) ?: return null
+      val decoded = decode(reader, bytes, frame) ?: return null
       val orientation = if (format == Format.Jpeg) ExifOrientation.read(bytes) else 1
       encode(orient(decoded, orientation))
     } catch (e: Exception) {
@@ -95,12 +96,14 @@ object MenuPhoto {
     }
   }
 
-  private fun decode(reader: ImageReader, bytes: ByteArray): BufferedImage? {
+  /** [frame]: the checked JPEG frame; the decoder must report the same size, or the file is refused. */
+  private fun decode(reader: ImageReader, bytes: ByteArray, frame: JpegCheck.Frame?): BufferedImage? {
     MemoryCacheImageInputStream(ByteArrayInputStream(bytes)).use { input ->
       reader.setInput(input, true, true)
       val width = reader.getWidth(0).toLong()
       val height = reader.getHeight(0).toLong()
       if (width <= 0 || height <= 0 || width > MAX_SOURCE_EDGE || height > MAX_SOURCE_EDGE || width * height > MAX_PIXELS) return null
+      if (frame != null && (frame.width.toLong() != width || frame.height.toLong() != height)) return null
       // CMYK (and YCCK, read as CMYK) is refused: the JDK has no colour conversion for it.
       val type = reader.getRawImageType(0) ?: reader.getImageTypes(0).asSequence().firstOrNull() ?: return null
       if (type.colorModel.colorSpace.type == ColorSpace.TYPE_CMYK) return null
@@ -164,61 +167,88 @@ object MenuPhoto {
 }
 
 /**
- * A JPEG's structure before decoding, in one linear pass: walks the marker segments; after each start of
- * scan (SOS) skips the entropy-coded data to the next marker (a 0xFF not followed by 0x00, a restart
- * marker or fill). Refuses more than [MAX_SCANS] scans and a progressive frame (SOF2, SOF6, SOF10,
- * SOF14) whose width x height x components exceeds [MAX_PROGRESSIVE_SAMPLES]; a malformed segment
- * length is refused too. A truncated file passes here and is left to the decoder. Never throws.
+ * A JPEG's structure before decoding, in one strict linear pass, so that what is checked is what the
+ * decoder decodes. After SOI only allowlisted segments may follow, each at a marker: APPn, COM, DQT,
+ * DHT, DRI, exactly one frame header SOF0/SOF1/SOF2 (width and height above 0, one to four components,
+ * a consistent length), then SOS (after the SOF, with a consistent length), after each of which the
+ * entropy-coded data is skipped up to the next marker (0xFF not followed by 0x00, a restart marker or
+ * fill). Anything else is refused: a byte other than 0xFF where a marker belongs, marker 0x00 (a
+ * pseudo-segment libjpeg would skip while resyncing), a second SOI, a second SOF, a restart marker or
+ * TEM between segments, any other SOF type or marker, and a segment length past the end of the data
+ * before the first SOS. EOI, or the end of the data, is accepted only after a SOF and an SOS; what
+ * follows the first EOI (trailing data) is never decoded as image 0. Refused as well: more than
+ * [MAX_SCANS] scans, and width x height x components above [MAX_BUFFERED_SAMPLES] when the decoder must
+ * buffer every coefficient: a progressive frame, or a sequential one whose first scan carries fewer
+ * components than the frame (several scans). Returns the frame, or null. Never throws.
  */
 internal object JpegCheck {
   const val MAX_SCANS = 64
-  const val MAX_PROGRESSIVE_SAMPLES = 36_000_000L
+  const val MAX_BUFFERED_SAMPLES = 36_000_000L
+
+  /** The one frame header of an accepted JPEG. */
+  data class Frame(val width: Int, val height: Int, val components: Int, val progressive: Boolean)
+
+  fun acceptable(b: ByteArray): Boolean = inspect(b) != null
 
   private fun u8(b: ByteArray, i: Int): Int = b[i].toInt() and 0xFF
 
-  fun acceptable(b: ByteArray): Boolean {
+  private fun u16(b: ByteArray, i: Int): Int = (u8(b, i) shl 8) or u8(b, i + 1)
+
+  private val plainSegments = (0xE0..0xEF).toSet() + setOf(0xFE, 0xDB, 0xC4, 0xDD)
+
+  fun inspect(b: ByteArray): Frame? {
     val n = b.size
-    if (n < 2 || u8(b, 0) != 0xFF || u8(b, 1) != 0xD8) return false
+    if (n < 4 || u8(b, 0) != 0xFF || u8(b, 1) != 0xD8) return null
     var i = 2
+    var frame: Frame? = null
     var scans = 0
-    while (i + 1 < n) {
-      if (u8(b, i) != 0xFF) return false
+    while (true) {
+      if (i >= n) return frame.takeIf { scans > 0 }
+      if (u8(b, i) != 0xFF) return null
+      // Fill bytes before a marker.
+      while (i + 1 < n && u8(b, i + 1) == 0xFF) i++
+      if (i + 1 >= n) return frame.takeIf { scans > 0 }
       val marker = u8(b, i + 1)
-      when {
-        marker == 0xFF -> { i++; continue }
-        marker == 0xD9 -> return true
-        marker == 0xD8 || marker == 0x01 || marker in 0xD0..0xD7 -> { i += 2; continue }
-      }
-      if (i + 3 >= n) return true
-      val length = (u8(b, i + 2) shl 8) or u8(b, i + 3)
-      if (length < 2) return false
+      if (marker == 0xD9) return frame.takeIf { scans > 0 }
+      if (marker != 0xDA && marker !in plainSegments && marker !in 0xC0..0xC2) return null
+      if (i + 4 > n) return frame.takeIf { scans > 0 }
+      val length = u16(b, i + 2)
       val end = i + 2 + length
-      if (marker in 0xC0..0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC) {
-        if (i + 9 >= n) return true
-        val height = ((u8(b, i + 5) shl 8) or u8(b, i + 6)).toLong()
-        val width = ((u8(b, i + 7) shl 8) or u8(b, i + 8)).toLong()
-        val components = u8(b, i + 9).toLong()
-        val progressive = marker == 0xC2 || marker == 0xC6 || marker == 0xCA || marker == 0xCE
-        if (progressive && width * height * components > MAX_PROGRESSIVE_SAMPLES) return false
-      }
-      if (end > n) return true
-      if (marker != 0xDA) {
-        i = end
-        continue
-      }
-      if (++scans > MAX_SCANS) return false
-      // Entropy-coded data: up to the next real marker.
-      var j = end
-      while (j + 1 < n) {
-        if (u8(b, j) == 0xFF) {
-          val next = u8(b, j + 1)
-          if (next != 0x00 && next != 0xFF && next !in 0xD0..0xD7) break
+      if (length < 2) return null
+      if (end > n) return if (scans > 0) frame else null
+      when (marker) {
+        in 0xC0..0xC2 -> {
+          if (frame != null || length < 8) return null
+          val height = u16(b, i + 5)
+          val width = u16(b, i + 7)
+          val components = u8(b, i + 9)
+          if (width == 0 || height == 0 || components !in 1..4 || length != 8 + 3 * components) return null
+          frame = Frame(width, height, components, progressive = marker == 0xC2)
         }
-        j++
+        0xDA -> {
+          val f = frame ?: return null
+          if (length < 3) return null
+          val scanComponents = u8(b, i + 4)
+          if (scanComponents !in 1..f.components || length != 6 + 2 * scanComponents) return null
+          if (++scans > MAX_SCANS) return null
+          val buffered = f.progressive || (scans == 1 && scanComponents < f.components)
+          if (buffered && f.width.toLong() * f.height * f.components > MAX_BUFFERED_SAMPLES) return null
+          // Entropy-coded data: up to the next real marker.
+          var j = end
+          while (j + 1 < n) {
+            if (u8(b, j) == 0xFF) {
+              val next = u8(b, j + 1)
+              if (next != 0x00 && next !in 0xD0..0xD7) break
+            }
+            j++
+          }
+          if (j + 1 >= n) return f
+          i = j
+          continue
+        }
       }
-      i = j
+      i = end
     }
-    return true
   }
 }
 

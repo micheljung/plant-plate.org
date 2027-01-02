@@ -90,18 +90,54 @@ object Images {
 
   /**
    * A synthetic JPEG: SOI, a frame header [sof] (0xC0 baseline, 0xC2 progressive) of [w] x [h] with
-   * [components], then [scans] minimal SOS segments each followed by one byte of entropy data, then EOI.
-   * It holds no decodable picture: only the structure checks see it.
+   * [components], then [scans] minimal SOS segments over [scanComponents] components (by default all of
+   * them, one interleaved scan) each followed by one byte of entropy data, then EOI. It holds no decodable
+   * picture: only the structure checks see it.
    */
-  fun jpegStructure(sof: Int, w: Int, h: Int, components: Int = 3, scans: Int = 1): ByteArray {
+  fun jpegStructure(sof: Int, w: Int, h: Int, components: Int = 3, scans: Int = 1, scanComponents: Int = components): ByteArray {
     val out = ByteArrayOutputStream()
     out.write(byteArrayOf(0xFF.toByte(), 0xD8.toByte()))
+    out.write(jpegFrame(sof, w, h, components))
+    repeat(scans) { out.write(jpegScan(scanComponents)) }
+    out.write(byteArrayOf(0xFF.toByte(), 0xD9.toByte()))
+    return out.toByteArray()
+  }
+
+  /** A frame header segment (SOF) of [w] x [h] with [components]. */
+  fun jpegFrame(sof: Int, w: Int, h: Int, components: Int = 3): ByteArray {
+    val out = ByteArrayOutputStream()
     val frame = 8 + 3 * components
     out.write(byteArrayOf(0xFF.toByte(), sof.toByte(), (frame shr 8).toByte(), frame.toByte(), 8, (h shr 8).toByte(), h.toByte(), (w shr 8).toByte(), w.toByte(), components.toByte()))
     repeat(components) { out.write(byteArrayOf((it + 1).toByte(), 0x11, 0)) }
-    repeat(scans) { out.write(byteArrayOf(0xFF.toByte(), 0xDA.toByte(), 0, 8, 1, 1, 0, 0, 0x3F, 0, 0x12)) }
-    out.write(byteArrayOf(0xFF.toByte(), 0xD9.toByte()))
     return out.toByteArray()
+  }
+
+  /** A start-of-scan segment over [components] components and one byte of entropy data. */
+  fun jpegScan(components: Int): ByteArray {
+    val out = ByteArrayOutputStream()
+    val length = 6 + 2 * components
+    out.write(byteArrayOf(0xFF.toByte(), 0xDA.toByte(), (length shr 8).toByte(), length.toByte(), components.toByte()))
+    repeat(components) { out.write(byteArrayOf((it + 1).toByte(), 0)) }
+    out.write(byteArrayOf(0, 0x3F, 0, 0x12))
+    return out.toByteArray()
+  }
+
+  /**
+   * A phone-style JPEG: [jpeg] with an EXIF APP1 segment (orientation 1) that embeds a whole JPEG
+   * thumbnail (its own SOI ... EOI) after the IFD, and trailing bytes after the EOI.
+   */
+  fun withThumbnailAndTrailer(jpeg: ByteArray): ByteArray {
+    val thumbnail = jpeg(halves(16, 8))
+    val tiff = ByteArrayOutputStream()
+    fun u16(v: Int) = tiff.write(byteArrayOf((v shr 8).toByte(), v.toByte()))
+    fun u32(v: Int) = tiff.write(byteArrayOf((v shr 24).toByte(), (v shr 16).toByte(), (v shr 8).toByte(), v.toByte()))
+    tiff.write("MM".toByteArray()); u16(42); u32(8)
+    u16(1); u16(0x0112); u16(3); u32(1); u16(1); u16(0); u32(0)
+    tiff.write(thumbnail)
+    val payload = "Exif".toByteArray() + byteArrayOf(0, 0) + tiff.toByteArray()
+    val length = payload.size + 2
+    val app1 = byteArrayOf(0xFF.toByte(), 0xE1.toByte(), (length shr 8).toByte(), length.toByte()) + payload
+    return jpeg.copyOfRange(0, 2) + app1 + jpeg.copyOfRange(2, jpeg.size) + "TRAILER\u0000\u00ff\u00d8".toByteArray(Charsets.ISO_8859_1)
   }
 
   /** A minimal GIF (magic bytes `GIF89a`). */

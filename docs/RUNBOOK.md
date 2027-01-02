@@ -96,10 +96,13 @@ is overwritten or rotated: keep backup rotation at or below `PHOTO_RETENTION_DAY
 so half the container RAM is heap and half is left for native memory. Give the container at least
 **768 MiB**. Uploads hold at most `UPLOAD_CONCURRENCY` (4) bodies of up to `UPLOAD_MAX_BYTES` (about
 21 MiB together) and decode at most two photos at a time: two concurrent 24-megapixel decodes needed
-48 to 64 MiB of heap in a measurement. A progressive JPEG keeps all of its coefficients in native
-memory, so progressive files are limited to 36 M samples (width x height x components, a 12 MP
-colour photo, about 36 MB native per decode); a JPEG with more than 64 scans, an edge above 12000 px
-or more than 24 MP is refused from its headers before decoding. Stop the app first, then
+48 to 64 MiB of heap in a measurement. A progressive JPEG (and a sequential one in several scans)
+keeps all of its coefficients in native memory, 2 bytes per sample, so such files are limited to 36 M
+samples (width x height x components, a 12 MP colour photo): about 72 MB native per decode, 144 MB for
+two. With 768 MiB that leaves about 240 MB of the native half for the JVM itself (metaspace, code,
+threads, buffers); in the measurement a JVM doing two 24 MP progressive decodes peaked at about 266 MB
+resident in total. A JPEG whose markers are not in the expected order, with more than 64 scans, an
+edge above 12000 px or more than 24 MP is refused from its headers before decoding. Stop the app first, then
 copy with a throwaway container that has the `sqlite3` CLI (the app image does not):
 
 ```bash
@@ -162,8 +165,9 @@ one of `UPLOAD_CONCURRENCY` slots (503 after 2 s) and the body is read into memo
 (408 for a slower body).
 
 A photo is recognised by its magic bytes (never the file name or declared type), refused above 24
-megapixels or with an edge above 12000 px from its header (a JPEG also with more than 64 scans, or
-progressive above 36 M samples, from one pass over its markers), decoded subsampled to at most 2000 px on the longest edge, turned upright
+megapixels or with an edge above 12000 px from its header (a JPEG also, from one strict pass over its
+markers, with any unexpected segment, a second image header, more than 64 scans, or, if progressive or
+sequential in several scans, above 36 M samples), decoded subsampled to at most 2000 px on the longest edge, turned upright
 by its EXIF orientation, flattened on white and re-encoded as JPEG without any metadata, in memory
 only. At most two photos are decoded at a time; a request that gets no slot within 10 s answers 503
 and stores nothing. ImageIO refuses some files (CMYK, unusual encodings); the error page suggests a
