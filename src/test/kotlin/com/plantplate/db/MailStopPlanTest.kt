@@ -1,5 +1,6 @@
 package com.plantplate.db
 
+import java.io.File
 import java.nio.file.Files
 import java.sql.DriverManager
 import kotlin.test.AfterTest
@@ -7,9 +8,10 @@ import kotlin.test.Test
 import kotlin.test.assertTrue
 
 /**
- * The stop rule's lookups use indexes: SQLite pushes `m.recipient_id = <outer>` into every branch of the
- * `mail_stopped` view, so each correlated check is a few index searches, never a scan of `submission` or
- * `recipient`. The probes have the correlation shapes of the queries that use the view (Outbox.sq, Request.sq).
+ * The stop rule's lookups use indexes: every query that uses the `mail_stopped` view, read verbatim
+ * from its `.sq` file, is planned by SQLite with `m.recipient_id = <outer>` pushed into each branch of
+ * the view, so the check is a search of the `submission(recipient_id)` unique index and the recipient
+ * primary key, never a scan of `submission` or `recipient`.
  */
 class MailStopPlanTest {
   private val dir = Files.createTempDirectory("plant-plate-plan").toFile()
@@ -20,28 +22,39 @@ class MailStopPlanTest {
     dir.deleteRecursively()
   }
 
-  private val stopped = "SELECT 1 FROM mail_stopped m WHERE m.recipient_id = "
+  private val sqDir = File("src/main/sqldelight/com/plantplate/db")
 
-  private val probes = mapOf(
-    "claim" to "UPDATE outbox SET status = 'sending' WHERE id = 1 AND status = 'queued' AND NOT EXISTS ($stopped outbox.recipient_id)",
-    "selectDueRestaurant" to "SELECT o.id FROM outbox o WHERE o.id = 1 AND NOT EXISTS ($stopped o.recipient_id)",
-    "skipStopped" to "UPDATE outbox SET status = 'skipped' WHERE kind = 'restaurant' AND status = 'queued' AND EXISTS ($stopped outbox.recipient_id)",
-    "enqueueRestaurantMail" to "SELECT q.id FROM request q WHERE q.id = 1 AND NOT EXISTS ($stopped q.recipient_id)",
-    "wipeDone" to "UPDATE request SET email_enc = NULL WHERE id = 1 AND EXISTS ($stopped request.recipient_id)",
+  /** The statement labelled [label] in [file]: from the line after `label:` to the first `;`, comments removed. */
+  private fun statement(file: String, label: String): String {
+    val lines = sqDir.resolve(file).readLines()
+    val start = lines.indexOfFirst { it.trim() == "$label:" }
+    check(start >= 0) { "$label not in $file" }
+    val body = lines.drop(start + 1).map { it.substringBefore("--") }.joinToString("\n")
+    return body.substringBefore(";")
+  }
+
+  private val queries = mapOf(
+    "enqueueRestaurantMail" to statement("Outbox.sq", "enqueueRestaurantMail"),
+    "selectDueRestaurant" to statement("Outbox.sq", "selectDueRestaurant"),
+    "claim" to statement("Outbox.sq", "claim"),
+    "skipStopped" to statement("Outbox.sq", "skipStopped"),
+    "selectUnenqueued" to statement("Request.sq", "selectUnenqueued"),
+    "wipeDone" to statement("Request.sq", "wipeDone"),
   )
 
   @Test
-  fun everyStopCheckSearchesIndexesOnly() {
+  fun everyStopRuleQuerySearchesTheRecipientIdUniqueIndex() {
     Database.open(path).close()
     DriverManager.getConnection("jdbc:sqlite:$path").use { c ->
-      for ((name, sql) in probes) {
-        val plan = c.createStatement().use { s ->
-          s.executeQuery("EXPLAIN QUERY PLAN $sql").use { rs -> buildList { while (rs.next()) add(rs.getString(4)) } }
+      for ((name, sql) in queries) {
+        assertTrue("mail_stopped" in sql, name)
+        val plan = c.prepareStatement("EXPLAIN QUERY PLAN $sql").use { s ->
+          for (i in 1..s.parameterMetaData.parameterCount) s.setNull(i, java.sql.Types.NULL)
+          s.executeQuery().use { rs -> buildList { while (rs.next()) add(rs.getString(4)) } }
         }
-        assertTrue(plan.none { it.startsWith("SCAN") }, "$name: $plan")
-        for (branch in listOf("SEARCH submission USING", "SEARCH s USING", "SEARCH r USING INTEGER PRIMARY KEY", "SEARCH recipient USING INTEGER PRIMARY KEY")) {
-          assertTrue(plan.any { it.startsWith(branch) }, "$name: $branch in $plan")
-        }
+        assertTrue(plan.any { Regex("""SEARCH \w+ USING (COVERING )?INDEX sqlite_autoindex_submission_1 \(recipient_id=\?\)""").matches(it) }, "$name: $plan")
+        assertTrue(plan.any { Regex("""SEARCH (recipient|r) USING INTEGER PRIMARY KEY \(rowid=\?\)""").matches(it) }, "$name: $plan")
+        assertTrue(plan.none { Regex("""SCAN (submission|recipient|sub|s|r|m)\b.*""").matches(it) }, "$name: $plan")
       }
     }
   }
