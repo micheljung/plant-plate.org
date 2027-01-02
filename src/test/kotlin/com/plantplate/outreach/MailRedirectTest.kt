@@ -65,7 +65,7 @@ class MailRedirectTest {
   /** The confirm and upload tokens are random per run; everything else in a body must match. */
   private fun OutgoingMail.comparable(): OutgoingMail {
     fun strip(s: String) = s.replace(Regex("""/(request/confirm|upload)/[A-Za-z0-9_-]+"""), "/$1/TOKEN")
-    return copy(to = "", textBody = strip(textBody), htmlBody = strip(htmlBody))
+    return copy(to = "", subject = subject.removePrefix("[to: $visitor] ").removePrefix("[to: $restaurant] "), textBody = strip(textBody), htmlBody = strip(htmlBody))
   }
 
   @Test
@@ -98,6 +98,13 @@ class MailRedirectTest {
       val restaurantMail = redirected.mails[1]
       if (reply) assertEquals(visitor, restaurantMail.replyTo) else assertNull(restaurantMail.replyTo)
     }
+  }
+
+  @Test
+  fun theSubjectNamesTheOriginalRecipient() {
+    val plain = flow(reply = true)
+    val redirected = flow(reply = true, "MAIL_REDIRECT_TO" to redirect)
+    assertEquals(plain.mails.map { "[to: ${it.to}] ${it.subject}" }, redirected.mails.map { it.subject })
   }
 
   @Test

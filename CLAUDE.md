@@ -18,7 +18,7 @@ With JavaScript and browser storage the visitor may instead put up to 10 places 
 mails; off: the pick shows the count and "requests are paused", `/request` and the link answer 503
 and store nothing) and `SENDING_ENABLED` (restaurant mails only; the RUNBOOK legal gate comes first).
 `MAIL_REDIRECT_TO` (optional, not a gate; `RedirectingMailer`, applied in the `OutreachWorker` constructor) sends
-every mail to one address for end-to-end tests and records plain `sent` (RUNBOOK env table).
+every mail to one address for end-to-end tests, prefixes the original recipient to the subject, and records plain `sent` (RUNBOOK env table).
 There is no flag for the lookup: it is always on, `LOOKUP_GLOBAL_PER_HOUR=0` pauses it.
 While the visitor types a name, a first-party script asks our server (`POST /suggest`) for
 suggestions from Photon (komoot, OSM data; the browser never contacts Photon; with `TILES_BASE_URL` the browser does contact the tile host for the hero map, and `/privacy` names that host); a pick posts its OSM
