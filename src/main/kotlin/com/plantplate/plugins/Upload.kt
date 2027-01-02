@@ -23,12 +23,18 @@ import io.micrometer.core.instrument.MeterRegistry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.html.*
 import kotlinx.io.readByteArray
 import java.net.URI
 
 /** Longest note a business may leave, after trimming and stripping control characters. */
 const val MAX_NOTE_LENGTH = 500
+
+/** How long an upload waits for one of the `UPLOAD_CONCURRENCY` slots before it is answered 503. */
+private val SLOT_WAIT = 2.seconds
 
 /** The `newUploadToken` format: 16 random bytes, base64url without padding. */
 internal val TOKEN_FORMAT = Regex("^[A-Za-z0-9_-]{22}$")
@@ -57,8 +63,10 @@ internal val UploadHeaders = createRouteScopedPlugin("UploadHeaders") {
  *
  * `POST` checks, in order: the per-IP [UploadRateLimit], same origin, the token (a read-only lookup,
  * before any byte of the body is read; the neutral page otherwise), a `Content-Length` above
- * `UPLOAD_MAX_BYTES` (413), then reads the body into memory up to `UPLOAD_MAX_BYTES` also without a
- * `Content-Length` (413 beyond), parses the multipart body from memory, then the honeypot, the fields
+ * `UPLOAD_MAX_BYTES` (413), then takes one of `UPLOAD_CONCURRENCY` process-wide slots (503 after
+ * [SLOT_WAIT]; so at most that many bodies sit in memory), reads the body into memory up to
+ * `UPLOAD_MAX_BYTES` also without a `Content-Length` (413 beyond) within `UPLOAD_READ_TIMEOUT_SECONDS`
+ * (408 for a slower body), and holds the slot until its response, parses the multipart body from memory, then the honeypot, the fields
  * (400 with the form again), the photo (400 when it cannot be read, 503 when no decode slot frees up
  * in time, nothing stored), and stores one pending submission, replacing a pending or rejected one.
  * A submission stops no mail by itself; only for a restaurant that may have read the old mail text
@@ -75,6 +83,7 @@ fun Application.configureUpload(
 ) {
   val publicHost = URI(config.publicBaseUrl).host.lowercase()
   val maxBytes = config.uploadMaxBytes
+  val slots = Semaphore(config.uploadConcurrency)
   fun counted(outcome: String) = Counter.builder("upload").tag("outcome", outcome).register(registry).increment()
 
   routing {
@@ -108,56 +117,73 @@ fun Application.configureUpload(
           }
           // 3. The size: a declared one first, then the bytes actually read (chunked bodies too).
           val declared = call.request.headers[HttpHeaders.ContentLength]?.toLongOrNull()
-          val body = if (declared != null && declared > maxBytes) null else call.receiveChannel().readRemaining(maxBytes + 1).readByteArray()
-          if (body == null || body.size > maxBytes) {
+          if (declared != null && declared > maxBytes) {
             counted("too_large")
             return@post call.respondHtml(HttpStatusCode.PayloadTooLarge) { tooLargePage(ui) }
           }
-          val fields = parseUpload(body, call.request.headers[HttpHeaders.ContentType], maxBytes)
-          // 4. Honeypot, first among the form checks: a bot gets the thanks page and nothing happens.
-          if (fields != null && !fields.values["website"].isNullOrEmpty()) return@post call.respondHtml { uploadThanksPage(ui) }
-          // 5. The fields: on any error the form again, the entered values kept (never the photo).
-          val form = UploadForm(
-            confirmed = !fields?.values["offer_confirmed"].isNullOrEmpty(),
-            menuUrl = fields?.values["menu_url"]?.trim().orEmpty(),
-            note = cleanNote(fields?.values["note"]),
-          )
-          val photo = fields?.photo?.takeIf { it.isNotEmpty() }
-          val menuUrl = form.menuUrl.takeIf { it.isNotEmpty() }?.let { storableUrl(it) }
-          val valid = fields != null && form.confirmed && (form.menuUrl.isEmpty() || menuUrl != null) &&
-            form.note.length <= MAX_NOTE_LENGTH && (menuUrl != null || photo != null)
-          if (!valid) {
-            counted("invalid")
-            return@post call.respondHtml(HttpStatusCode.BadRequest) {
-              uploadFormPage(ui, token, uploadable, form.copy(error = UploadError.Fields))
-            }
+          if (withTimeoutOrNull(SLOT_WAIT) { slots.acquire() } == null) {
+            counted("busy")
+            return@post call.respondHtml(HttpStatusCode.ServiceUnavailable) { statusPage(ui, unavailableView(ui)) }
           }
-          // 6. The photo: re-encoded without metadata under the global decode limit.
-          val stored = photo?.let {
-            when (val result = MenuPhoto.process(it)) {
-              is MenuPhoto.Result.Ok -> result.jpeg
-              MenuPhoto.Result.Invalid -> {
-                counted("photo_invalid")
-                return@post call.respondHtml(HttpStatusCode.BadRequest) {
-                  uploadFormPage(ui, token, uploadable, form.copy(error = UploadError.Photo))
+          // The slot is held until the response: at most UPLOAD_CONCURRENCY bodies (and their photos) in memory.
+          try {
+            val body = withTimeoutOrNull(config.uploadReadTimeout.toMillis()) { call.receiveChannel().readRemaining(maxBytes + 1).readByteArray() }
+            if (body == null) {
+              counted("timeout")
+              return@post call.respondHtml(HttpStatusCode.RequestTimeout) { slowUploadPage(ui) }
+            }
+            if (body.size > maxBytes) {
+              counted("too_large")
+              return@post call.respondHtml(HttpStatusCode.PayloadTooLarge) { tooLargePage(ui) }
+            }
+            val fields = parseUpload(body, call.request.headers[HttpHeaders.ContentType], maxBytes)
+            // 4. Honeypot, first among the form checks: a bot gets the thanks page and nothing happens.
+            if (fields != null && !fields.values["website"].isNullOrEmpty()) return@post call.respondHtml { uploadThanksPage(ui) }
+            // 5. The fields: on any error the form again, the entered values kept (never the photo).
+            val form = UploadForm(
+              confirmed = !fields?.values["offer_confirmed"].isNullOrEmpty(),
+              menuUrl = fields?.values["menu_url"]?.trim().orEmpty(),
+              note = cleanNote(fields?.values["note"]),
+            )
+            val photo = fields?.photo?.takeIf { it.isNotEmpty() }
+            val menuUrl = form.menuUrl.takeIf { it.isNotEmpty() }?.let { storableUrl(it) }
+            val valid = fields != null && form.confirmed && (form.menuUrl.isEmpty() || menuUrl != null) &&
+              form.note.length <= MAX_NOTE_LENGTH && (menuUrl != null || photo != null)
+            if (!valid) {
+              counted("invalid")
+              return@post call.respondHtml(HttpStatusCode.BadRequest) {
+                uploadFormPage(ui, token, uploadable, form.copy(error = UploadError.Fields))
+              }
+            }
+            // 6. The photo: re-encoded without metadata under the global decode limit.
+            val stored = photo?.let {
+              when (val result = MenuPhoto.process(it)) {
+                is MenuPhoto.Result.Ok -> result.jpeg
+                MenuPhoto.Result.Invalid -> {
+                  counted("photo_invalid")
+                  return@post call.respondHtml(HttpStatusCode.BadRequest) {
+                    uploadFormPage(ui, token, uploadable, form.copy(error = UploadError.Photo))
+                  }
+                }
+                MenuPhoto.Result.Busy -> {
+                  counted("busy")
+                  return@post call.respondHtml(HttpStatusCode.ServiceUnavailable) { statusPage(ui, unavailableView(ui)) }
                 }
               }
-              MenuPhoto.Result.Busy -> {
-                counted("busy")
-                return@post call.respondHtml(HttpStatusCode.ServiceUnavailable) { statusPage(ui, unavailableView(ui)) }
-              }
             }
+            // 7. One statement; false when an approval came first.
+            if (!submissions.submit(token, menuUrl, form.note.takeIf { it.isNotEmpty() }, stored)) {
+              counted("neutral")
+              return@post call.respondHtml { neutralUploadPage(ui) }
+            }
+            counted(if (uploadable.status == null) "submitted" else "resubmitted")
+            // Stops the queued mails of a restaurant the submission stops (mail_stopped: the old promise);
+            // the claim re-checks it, Maintenance repeats this after a crash.
+            outbox.skipStopped()
+            call.respondHtml { uploadThanksPage(ui) }
+          } finally {
+            slots.release()
           }
-          // 7. One statement; false when an approval came first.
-          if (!submissions.submit(token, menuUrl, form.note.takeIf { it.isNotEmpty() }, stored)) {
-            counted("neutral")
-            return@post call.respondHtml { neutralUploadPage(ui) }
-          }
-          counted(if (uploadable.status == null) "submitted" else "resubmitted")
-          // Stops the queued mails of a restaurant the submission stops (mail_stopped: the old promise);
-          // the claim re-checks it, Maintenance repeats this after a crash.
-          outbox.skipStopped()
-          call.respondHtml { uploadThanksPage(ui) }
         }
       }
     }
@@ -344,6 +370,15 @@ private fun HTML.tooLargePage(ui: UiLang) = statusPage(
   message = ui.t(
     de = "Das Foto darf höchstens 5 MB gross sein. Bitte verkleinern Sie es oder geben Sie einen Link zur Speisekarte an.",
     en = "The photo may be at most 5 MB. Please make it smaller or add a link to your menu instead.",
+  ),
+)
+
+private fun HTML.slowUploadPage(ui: UiLang) = statusPage(
+  ui, Status.Warn,
+  title = ui.t(de = "Zeitüberschreitung", en = "Upload too slow"),
+  message = ui.t(
+    de = "Das Hochladen hat zu lange gedauert. Bitte versuchen Sie es noch einmal oder geben Sie einen Link zur Speisekarte an.",
+    en = "The upload took too long. Please try again, or add a link to your menu instead.",
   ),
 )
 

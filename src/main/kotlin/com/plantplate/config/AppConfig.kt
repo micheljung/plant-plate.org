@@ -73,6 +73,10 @@ data class AppConfig(
   val photoRetention: Duration,
   /** `UPLOAD_MAX_BYTES`: the largest upload request body (the whole multipart body, photo and fields). */
   val uploadMaxBytes: Long,
+  /** `UPLOAD_CONCURRENCY`: upload POSTs whose body is read at a time, process-wide; a further one waits briefly, then 503. */
+  val uploadConcurrency: Int,
+  /** `UPLOAD_READ_TIMEOUT_SECONDS`: the longest an upload body may take to arrive (slow senders get 408). */
+  val uploadReadTimeout: Duration,
   val smtp: SmtpConfig,
   val rateLimitPerHour: Int,
   val dailyQueueCap: Int,
@@ -340,6 +344,8 @@ data class AppConfig(
         notifyRetention = Duration.ofDays(int("NOTIFY_RETENTION_DAYS", 365).toLong()),
         photoRetention = Duration.ofDays(int("PHOTO_RETENTION_DAYS", 30).toLong()),
         uploadMaxBytes = int("UPLOAD_MAX_BYTES", 5 * 1024 * 1024 + 64 * 1024).toLong(),
+        uploadConcurrency = int("UPLOAD_CONCURRENCY", 4),
+        uploadReadTimeout = seconds("UPLOAD_READ_TIMEOUT_SECONDS", 30),
         smtp = SmtpConfig(
           host = smtpHost,
           port = int("SMTP_PORT", 587),

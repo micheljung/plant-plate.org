@@ -26,6 +26,8 @@ be >= 1 (except `LOOKUP_GLOBAL_PER_HOUR` and `SUGGEST_GLOBAL_PER_HOUR`, which ma
 | `NOTIFY_RETENTION_DAYS` | `365` | no | The longest a visitor address kept for a notification waits for the restaurant to be listed; then it is deleted. |
 | `PHOTO_RETENTION_DAYS` | `30` | no | The longest a menu photo of a still pending submission is kept (maintenance action `expire_photos`); a decision deletes it at once. |
 | `UPLOAD_MAX_BYTES` | `5308416` (5 MiB + 64 KiB) | no | The largest upload request body, photo and fields together, with or without `Content-Length`; larger answers 413. |
+| `UPLOAD_CONCURRENCY` | `4` | no | Upload POSTs handled at a time, process-wide (from reading the body to the response); a further one waits 2 s for a slot, then answers 503 without its body being read. Bounds the upload bodies held in memory. |
+| `UPLOAD_READ_TIMEOUT_SECONDS` | `30` | no | The longest an upload body may take to arrive; a slower one answers 408 and frees its slot. |
 | `LIST_UNSUBSCRIBE_ENABLED` | `false` | no | `true` adds `List-Unsubscribe: <$PUBLIC_BASE_URL/optout/<token>>` and the RFC 8058 `List-Unsubscribe-Post: List-Unsubscribe=One-Click` header to restaurant mails, and lets `POST /optout/<token>` accept that one-click body from another origin. **Enable only after DKIM signing of the `SMTP_FROM` domain is verified** (without it mail clients ignore the one-click header). Never set under `MAIL_REDIRECT_TO`. |
 | `SMTP_HOST` | empty | if either flag | SMTP server. |
 | `SMTP_PORT` | `587` | no | SMTP port. |
@@ -92,9 +94,12 @@ is overwritten or rotated: keep backup rotation at or below `PHOTO_RETENTION_DAY
 
 **Memory.** The start script runs the JVM headless with `-XX:MaxRAMPercentage=50` (`build.gradle.kts`),
 so half the container RAM is heap and half is left for native memory. Give the container at least
-**768 MiB**: two concurrent 24-megapixel photo decodes (the most the app runs) needed 48 to 64 MiB of
-heap in a measurement, and a progressive JPEG keeps its coefficients in native memory (about 70 MB per
-decode). Stop the app first, then
+**768 MiB**. Uploads hold at most `UPLOAD_CONCURRENCY` (4) bodies of up to `UPLOAD_MAX_BYTES` (about
+21 MiB together) and decode at most two photos at a time: two concurrent 24-megapixel decodes needed
+48 to 64 MiB of heap in a measurement. A progressive JPEG keeps all of its coefficients in native
+memory, so progressive files are limited to 36 M samples (width x height x components, a 12 MP
+colour photo, about 36 MB native per decode); a JPEG with more than 64 scans, an edge above 12000 px
+or more than 24 MP is refused from its headers before decoding. Stop the app first, then
 copy with a throwaway container that has the `sqlite3` CLI (the app image does not):
 
 ```bash
@@ -151,11 +156,14 @@ does. Only a named recipient (confirmed by a visitor) whose mail may have been d
 `failed` with `post_data`/`interrupted`) and whose answer is not approved gets the form; every other
 link shows one neutral page. A pending answer is replaced by the next upload ("a new upload replaces
 the one under review", `revision` + 1), a rejected one may be sent again ("not accepted yet"); an
-approved one is final. The token is checked before any byte of the body is read; the body is read
-into memory up to `UPLOAD_MAX_BYTES` (413 beyond, also without `Content-Length`).
+approved one is final. The token is checked before any byte of the body is read; then the upload takes
+one of `UPLOAD_CONCURRENCY` slots (503 after 2 s) and the body is read into memory up to
+`UPLOAD_MAX_BYTES` (413 beyond, also without `Content-Length`) within `UPLOAD_READ_TIMEOUT_SECONDS`
+(408 for a slower body).
 
 A photo is recognised by its magic bytes (never the file name or declared type), refused above 24
-megapixels from its header, decoded subsampled to at most 2000 px on the longest edge, turned upright
+megapixels or with an edge above 12000 px from its header (a JPEG also with more than 64 scans, or
+progressive above 36 M samples, from one pass over its markers), decoded subsampled to at most 2000 px on the longest edge, turned upright
 by its EXIF orientation, flattened on white and re-encoded as JPEG without any metadata, in memory
 only. At most two photos are decoded at a time; a request that gets no slot within 10 s answers 503
 and stores nothing. ImageIO refuses some files (CMYK, unusual encodings); the error page suggests a
@@ -164,7 +172,8 @@ decision or after `PHOTO_RETENTION_DAYS`.
 
 `POST` is limited per client like `POST /request` (`RATE_LIMIT_PER_HOUR`).
 Metric: `upload_total{outcome}` (`form`, `neutral`, `submitted`, `resubmitted`, `invalid`,
-`photo_invalid`, `too_large`, `busy`, `forbidden`). Watch `too_large`, `photo_invalid` and `busy`.
+`photo_invalid`, `too_large`, `busy`, `timeout`, `forbidden`). Watch `too_large`, `photo_invalid`,
+`busy` and `timeout`.
 
 ## Opt-out
 
@@ -419,7 +428,7 @@ restaurants that never submitted.
 
 The metric `maintenance_rows_total{action="skip_answered"}` is now `skip_stopped`; update dashboards
 and alerts. New: `expire_photos`, `upload_total` outcomes `resubmitted`, `photo_invalid`, `too_large`,
-`busy` (`duplicate` is gone), `optout_total`, and the gauges `submission_oldest_pending_seconds` and
+`busy`, `timeout` (`duplicate` is gone), `optout_total`, and the gauges `submission_oldest_pending_seconds` and
 `recipients_stopped{reason}`.
 
 ### Upgrade note: the visitor intake

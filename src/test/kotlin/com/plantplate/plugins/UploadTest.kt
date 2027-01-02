@@ -8,6 +8,7 @@ import com.plantplate.support.TestModule
 import com.plantplate.support.confirmAndComplete
 import com.plantplate.support.requestAndConfirm
 import com.plantplate.support.install
+import com.plantplate.support.submitUpload
 import com.plantplate.support.intake
 import com.plantplate.support.lookup
 import com.plantplate.support.lookupIdIn
@@ -19,6 +20,10 @@ import io.ktor.server.testing.*
 import com.plantplate.support.Images
 import io.ktor.http.content.*
 import io.ktor.utils.io.*
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import java.util.concurrent.atomic.AtomicLong
 import java.io.File
@@ -448,6 +453,64 @@ class UploadTest {
     assertTrue("No confirmation is possible through this link." in approved && checkbox !in approved)
     assertTrue("No confirmation is possible through this link." in post(token).bodyAsText())
     assertEquals("approved", submissions().single()[0])
+  }
+
+  /** A body that sends [head] bytes, then waits for [release] before the rest: a slow sender. */
+  private fun stalled(bytes: ByteArray, head: Int, release: CompletableDeferred<Unit>) = object : OutgoingContent.WriteChannelContent() {
+    override val contentType = ContentType.MultiPart.FormData.withParameter("boundary", "zq8")
+    override val contentLength: Long? = null
+    override suspend fun writeTo(channel: ByteWriteChannel) {
+      channel.writeFully(bytes, 0, head)
+      channel.flush()
+      release.await()
+      channel.writeFully(bytes, head, bytes.size)
+      channel.flush()
+    }
+  }
+
+  /** With every upload slot taken by a slow body, a further upload gets 503 before its body is read; then slots free up. */
+  @Test
+  fun aFurtherUploadWaitsBrieflyForASlotThenGets503() {
+    TestModule("UPLOAD_CONCURRENCY" to "1", "RATE_LIMIT_PER_HOUR" to "100").use { m ->
+      testApplication {
+        install(m)
+        val token = m.seed.sent("info@zq8.ch", business = Business("node/1", "Zq8 Gasthaus", "Zürich", null)).upload_token
+        val other = m.seed.sent("other@zq8.ch", business = Business("node/2", "Zq8 Other", "Zürich", null)).upload_token
+        val release = CompletableDeferred<Unit>()
+        val body = ("--zq8\r\nContent-Disposition: form-data; name=\"offer_confirmed\"\r\n\r\nyes\r\n" +
+          "--zq8\r\nContent-Disposition: form-data; name=\"menu_url\"\r\n\r\nhttps://zq8.ch/menu\r\n--zq8--\r\n").toByteArray()
+        coroutineScope {
+          val slow = async { client.post("/upload/$token") { setBody(stalled(body, 10, release)) } }
+          delay(500)
+          val written = AtomicLong()
+          val busy = client.post("/upload/$other") { setBody(chunked(bigBody(1_000_000), written)) }
+          assertEquals(HttpStatusCode.ServiceUnavailable, busy.status)
+          assertUploadHeaders(busy)
+          release.complete(Unit)
+          assertEquals(HttpStatusCode.OK, slow.await().status)
+        }
+        assertEquals(HttpStatusCode.OK, client.submitUpload("/upload/$other", listOf("offer_confirmed" to "yes", "menu_url" to "https://zq8.ch/menu")).status, "the slot is free again")
+        assertEquals(2, m.submissions.listPending(10).size)
+      }
+    }
+  }
+
+  @Test
+  fun aBodySlowerThanTheReadTimeoutGets408AndStoresNothing() {
+    TestModule("UPLOAD_READ_TIMEOUT_SECONDS" to "1").use { m ->
+      testApplication {
+        install(m)
+        val token = m.seed.sent("info@zq8.ch", business = Business("node/1", "Zq8 Gasthaus", "Zürich", null)).upload_token
+        val release = CompletableDeferred<Unit>()
+        val response = client.post("/upload/$token") { setBody(stalled(bigBody(1000), 10, release)) }
+        release.complete(Unit)
+        assertEquals(HttpStatusCode.RequestTimeout, response.status)
+        assertTrue("The upload took too long." in response.bodyAsText())
+        assertTrue(m.submissions.listPending(10).isEmpty())
+        // The slot was released: a normal upload still works.
+        assertEquals(HttpStatusCode.OK, client.submitUpload("/upload/$token", listOf("offer_confirmed" to "yes", "menu_url" to "https://zq8.ch/menu")).status)
+      }
+    }
   }
 
   @Test

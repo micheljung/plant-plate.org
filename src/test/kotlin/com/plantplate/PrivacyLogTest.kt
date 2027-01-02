@@ -605,7 +605,7 @@ class PrivacyLogTest {
     }
     assertTrue("upload_total" in metrics, "outcome counters exist")
     val outcomes = Regex("upload_total\\{[^}]*outcome=\"([^\"]+)\"").findAll(metrics).map { it.groupValues[1] }.toSet()
-    val allowed = setOf("form", "neutral", "forbidden", "invalid", "photo_invalid", "too_large", "busy", "submitted", "resubmitted")
+    val allowed = setOf("form", "neutral", "forbidden", "invalid", "photo_invalid", "too_large", "busy", "timeout", "submitted", "resubmitted")
     assertTrue(outcomes.isNotEmpty() && allowed.containsAll(outcomes), outcomes.toString())
     val optOutOutcomes = Regex("optout_total\\{[^}]*outcome=\"([^\"]+)\"").findAll(metrics).map { it.groupValues[1] }.toSet()
     assertEquals(setOf("page", "neutral", "done", "forbidden"), optOutOutcomes)
