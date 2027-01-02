@@ -1,5 +1,7 @@
 package com.plantplate.plugins
 
+import com.plantplate.support.approve
+import com.plantplate.support.reject
 import com.plantplate.support.submitUpload
 import com.plantplate.support.TestModule
 import com.plantplate.support.confirmRequest
@@ -79,10 +81,10 @@ class NoVeganOnPublicPagesTest {
       bodies["upload-photo-invalid $lang"] = client.submitUpload(upload, listOf("offer_confirmed" to "yes"), photo = byteArrayOf(1, 2, 3))
       bodies["upload-thanks $lang"] = client.submitUpload(upload, listOf("offer_confirmed" to "yes", "menu_url" to "https://linde.example/menu"))
       bodies["upload-pending $lang"] = client.get(upload)
-      assertTrue(t.submissions.reject(t.submissions.listPending(10).single { it.name == "Linde $lang" }.id))
+      assertTrue(t.submissions.reject(t.submissions.listPending(10).single { it.name == "Linde $lang" }))
       bodies["upload-rejected $lang"] = client.get(upload)
       assertTrue(client.submitUpload(upload, listOf("offer_confirmed" to "yes", "menu_url" to "https://linde.example/menu")).status == HttpStatusCode.OK)
-      assertTrue(t.submissions.approve(t.submissions.listPending(10).single { it.name == "Linde $lang" }.id))
+      assertTrue(t.submissions.approve(t.submissions.listPending(10).single { it.name == "Linde $lang" }))
       bodies["upload-neutral $lang"] = client.get(upload)
       // The opt-out pages: the button and the done page.
       bodies["optout $lang"] = client.get("/optout/${row.upload_token}$q")
@@ -92,7 +94,7 @@ class NoVeganOnPublicPagesTest {
     bodies["/tips/en"] = client.get("/tips/en")
     bodies["upload-unknown"] = client.get("/upload/bogus")
     // The public lists, each with a listed business.
-    for (submission in t.submissions.listPending(10)) assertTrue(t.submissions.approve(submission.id))
+    for (submission in t.submissions.listPending(10)) assertTrue(t.submissions.approve(submission))
     t.sentBusiness("owner@silent.ch", "Silent Garden", website = "https://silent.example/")
     t.clock.advance(Duration.ofDays(30))
     t.osmListings.upsert("node/901", "CH", "Imported Yes", "Bern", "https://imported-yes.example/", "yes", 1)

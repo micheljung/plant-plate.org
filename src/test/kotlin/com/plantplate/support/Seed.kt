@@ -157,3 +157,12 @@ suspend fun RequestRepository.confirmAndComplete(token: String): Confirmation {
   confirmation.requestId?.let { completeConfirmed(it) }
   return confirmation
 }
+
+/** Approves the pending submission [p] in the revision it was listed with, as the admin form does. */
+suspend fun com.plantplate.outreach.SubmissionRepository.approve(p: com.plantplate.outreach.PendingSubmission): Boolean = approve(p.id, p.revision)
+
+/** Rejects the pending submission [p] in the revision it was listed with, as the admin form does. */
+suspend fun com.plantplate.outreach.SubmissionRepository.reject(p: com.plantplate.outreach.PendingSubmission): Boolean = reject(p.id, p.revision)
+
+/** A stand-in photo as a submission's proof, for tests that go through the repository (never decoded). */
+val PROOF_PHOTO: ByteArray get() = byteArrayOf(1, 2, 3)

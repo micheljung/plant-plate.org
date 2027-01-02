@@ -1,5 +1,7 @@
 package com.plantplate.plugins
 
+import com.plantplate.support.PROOF_PHOTO
+import com.plantplate.support.approve
 import com.plantplate.discovery.Country
 import com.plantplate.outreach.TerminalFailure
 import com.plantplate.support.MAP_SCRIPT_TAGS
@@ -286,8 +288,8 @@ class LandingPageTest {
   fun countersShowSentCatalogueAndNoReactionAndLinkTheLists() = testApplication {
     install(t)
     val approved = t.sentBusiness("a@zq8-approved.ch", "Approved")
-    assertTrue(t.submissions.submit(approved.upload_token, null, null))
-    assertTrue(t.submissions.approve(t.submissions.listPending(1).single().id))
+    assertTrue(t.submissions.submit(approved.upload_token, null, null, photo = PROOF_PHOTO))
+    assertTrue(t.submissions.approve(t.submissions.listPending(1).single()))
     t.sentBusiness("b@zq8-silent.ch", "Silent")
     t.sentBusiness("c@zq8-legacy.ch", name = null)
     t.clock.advance(Duration.ofDays(30))
@@ -359,8 +361,8 @@ class LandingPageTest {
     assertEquals(listOf(0L, 0L, 0L), legend(empty).map { it.first })
 
     val approved = t.sentBusiness("a@zq8-approved.ch", "Approved")
-    assertTrue(t.submissions.submit(approved.upload_token, null, null))
-    assertTrue(t.submissions.approve(t.submissions.listPending(1).single().id))
+    assertTrue(t.submissions.submit(approved.upload_token, null, null, photo = PROOF_PHOTO))
+    assertTrue(t.submissions.approve(t.submissions.listPending(1).single()))
     t.sentBusiness("b@zq8-silent.ch", "Silent")
     t.sentBusiness("c@zq8-legacy.ch", name = null)
     t.clock.advance(Duration.ofDays(30))

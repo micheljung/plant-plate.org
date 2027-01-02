@@ -1,5 +1,8 @@
 package com.plantplate.plugins
 
+import com.plantplate.support.PROOF_PHOTO
+import com.plantplate.support.approve
+import com.plantplate.support.reject
 import com.plantplate.outreach.Business
 import com.plantplate.outreach.QueueResult
 import com.plantplate.outreach.TerminalFailure
@@ -41,11 +44,11 @@ class NoReactionTest {
   /** A sent business with a submission, left pending or decided as [decision]. */
   private suspend fun submitted(address: String, name: String, decision: String?) {
     val row = t.sentBusiness(address, name)
-    assertTrue(t.submissions.submit(row.upload_token, null, null))
-    val id = t.submissions.listPending(100).single { it.name == name }.id
+    assertTrue(t.submissions.submit(row.upload_token, null, null, photo = PROOF_PHOTO))
+    val pending = t.submissions.listPending(100).single { it.name == name }
     when (decision) {
-      "approved" -> assertTrue(t.submissions.approve(id))
-      "rejected" -> assertTrue(t.submissions.reject(id))
+      "approved" -> assertTrue(t.submissions.approve(pending))
+      "rejected" -> assertTrue(t.submissions.reject(pending))
     }
   }
 

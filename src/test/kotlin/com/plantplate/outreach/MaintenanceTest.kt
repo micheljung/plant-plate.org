@@ -1,5 +1,7 @@
 package com.plantplate.outreach
 
+import com.plantplate.support.PROOF_PHOTO
+import com.plantplate.support.approve
 import com.plantplate.support.testRequests
 import app.cash.sqldelight.db.QueryResult
 import com.plantplate.config.Secret
@@ -108,14 +110,14 @@ class MaintenanceTest {
     clock.advance(Duration.ofMinutes(1))
     anotherRequest(db, clock, "info@a.ch")
     val submissions = SubmissionRepository(db, clock)
-    assertTrue(submissions.submit(row.upload_token, null, null))
+    assertTrue(submissions.submit(row.upload_token, null, null, photo = PROOF_PHOTO))
 
     // A pending proof stops nothing.
     maintenance(db).runOnce(startup = true)
     assertEquals(listOf("sent", "queued"), outbox(db).restaurantMails(row.id).map { it.status })
     assertEquals(0.0, rows("skip_stopped"))
 
-    assertTrue(submissions.approve(submissions.listPending(1).single().id))
+    assertTrue(submissions.approve(submissions.listPending(1).single()))
     maintenance(db).runOnce(startup = true)
     assertEquals(listOf("sent", "skipped"), outbox(db).restaurantMails(row.id).map { it.status })
     assertEquals(1.0, rows("skip_stopped"))

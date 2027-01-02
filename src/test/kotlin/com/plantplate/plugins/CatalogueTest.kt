@@ -1,5 +1,8 @@
 package com.plantplate.plugins
 
+import com.plantplate.support.PROOF_PHOTO
+import com.plantplate.support.approve
+import com.plantplate.support.reject
 import com.plantplate.support.anotherRequest
 import com.plantplate.outreach.Business
 import com.plantplate.outreach.TerminalFailure
@@ -33,11 +36,12 @@ class CatalogueTest {
   /** A sent, named business with a submission decided as [decision] (null: stays pending). */
   private suspend fun submitted(address: String, name: String, decision: String?, menuUrl: String? = null): Long {
     val row = t.sentBusiness(address, name)
-    assertTrue(t.submissions.submit(row.upload_token, menuUrl, "a note"))
-    val id = t.submissions.listPending(100).single { it.name == name }.id
+    // Without a menu link a photo is the proof (an approval needs one).
+    assertTrue(t.submissions.submit(row.upload_token, menuUrl, "a note", photo = if (menuUrl == null) PROOF_PHOTO else null))
+    val pending = t.submissions.listPending(100).single { it.name == name }
     when (decision) {
-      "approved" -> assertTrue(t.submissions.approve(id))
-      "rejected" -> assertTrue(t.submissions.reject(id))
+      "approved" -> assertTrue(t.submissions.approve(pending))
+      "rejected" -> assertTrue(t.submissions.reject(pending))
     }
     return row.id
   }
@@ -84,7 +88,7 @@ class CatalogueTest {
     install(t)
     val row = t.sentBusiness("zq8a@approved.ch", "Approved Place", website = "javascript:alert(1)")
     assertTrue(t.submissions.submit(row.upload_token, "ftp://approved.ch/menu", null))
-    assertTrue(t.submissions.approve(t.submissions.listPending(1).single().id))
+    assertTrue(t.submissions.approve(t.submissions.listPending(1).single()))
     val body = client.get("/catalogue").bodyAsText()
     assertEquals(listOf("Approved Place"), names(body))
     assertFalse("javascript:" in body)
@@ -116,8 +120,8 @@ class CatalogueTest {
     install(t)
     // The upload rule accepts failed/post_data rows (the mail may have arrived); once approved they list.
     val row = t.seed.failed("zq8@failed.ch", TerminalFailure.PostData, business = Business("node/9", "Failed Place", null, null))
-    assertTrue(t.submissions.submit(row.upload_token, null, null))
-    assertTrue(t.submissions.approve(t.submissions.listPending(1).single().id))
+    assertTrue(t.submissions.submit(row.upload_token, null, null, photo = PROOF_PHOTO))
+    assertTrue(t.submissions.approve(t.submissions.listPending(1).single()))
     val body = client.get("/catalogue").bodyAsText()
     assertEquals(listOf("Failed Place"), names(body))
     assertFalse("–" in body.substringAfter("vg-listing"), "a missing city renders nothing")
@@ -153,8 +157,8 @@ class CatalogueTest {
   fun anOwnerEntryHidesTheSamePlaceInTheOsmSection() = testApplication {
     install(t)
     val row = t.seed.sent("zq8@dup.ch", business = Business("node/5", "Dup Place", "Bern", null))
-    assertTrue(t.submissions.submit(row.upload_token, null, null))
-    assertTrue(t.submissions.approve(t.submissions.listPending(10).single().id))
+    assertTrue(t.submissions.submit(row.upload_token, null, null, photo = PROOF_PHOTO))
+    assertTrue(t.submissions.approve(t.submissions.listPending(10).single()))
     imported(5, "yes", "Dup Place")
     imported(6, "yes", "Other Imported")
     val body = client.get("/catalogue").bodyAsText()
@@ -187,8 +191,8 @@ class CatalogueTest {
   private suspend fun approvedChain(address: String, name: String, firstRef: String, firstCity: String, vararg more: Pair<String, String>): Long {
     val row = t.seed.sent(address, business = Business(firstRef, name, firstCity, web))
     for ((ref, city) in more) t.seed.enqueue(address, business = Business(ref, name, city, web))
-    assertTrue(t.submissions.submit(row.upload_token, null, null))
-    assertTrue(t.submissions.approve(t.submissions.listPending(100).single { it.name == name }.id))
+    assertTrue(t.submissions.submit(row.upload_token, null, null, photo = PROOF_PHOTO))
+    assertTrue(t.submissions.approve(t.submissions.listPending(100).single { it.name == name }))
     return row.id
   }
 

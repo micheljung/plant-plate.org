@@ -1,5 +1,7 @@
 package com.plantplate.plugins
 
+import com.plantplate.support.PROOF_PHOTO
+import com.plantplate.support.approve
 import com.plantplate.outreach.Business
 import com.plantplate.support.TestModule
 import com.plantplate.support.anotherRequest
@@ -43,8 +45,8 @@ class MapCountsTest {
     assertTrue(anotherRequest(t.db, t.clock, "b@two.ch") != null) // two requests
     t.seed.sent("c@listed.ch", business = business("relation/333", "Listed"))
     val listed = t.seed.recipient("c@listed.ch")
-    assertTrue(t.submissions.submit(listed.upload_token, null, "note"))
-    assertTrue(t.submissions.approve(t.submissions.listPending(10).single().id))
+    assertTrue(t.submissions.submit(listed.upload_token, null, "note", photo = PROOF_PHOTO))
+    assertTrue(t.submissions.approve(t.submissions.listPending(10).single()))
     t.seed.sent("d@gone.ch", business = business("node/4", "Gone"))
     assertTrue(t.repo.delist(t.seed.recipient("d@gone.ch").id))
     t.seed.sent("e@admin.ch") // admin-queued, nameless

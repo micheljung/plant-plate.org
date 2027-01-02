@@ -1,5 +1,6 @@
 package com.plantplate.db
 
+import com.plantplate.support.PROOF_PHOTO
 import com.plantplate.support.testRequests
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.plantplate.outreach.Business
@@ -514,7 +515,7 @@ class MigrationTest {
       val answered = seed.sent("a@restaurant.ch", business = Business("node/1", "Answered", "Bern", null))
       seed.sent("b@restaurant.ch", business = Business("node/2", "Silent", "Bern", null))
       seed.queued("c@restaurant.ch", business = Business("node/3", "Queued", "Bern", null))
-      assertTrue(SubmissionRepository(db, clock).submit(answered.upload_token, null, "a note"))
+      assertTrue(SubmissionRepository(db, clock).submit(answered.upload_token, null, "a note", photo = PROOF_PHOTO))
       // The old rule: a further confirm of the answered restaurant got no restaurant mail.
       db.driver.execute(
         null,

@@ -1,5 +1,7 @@
 package com.plantplate.outreach
 
+import com.plantplate.support.approve
+import com.plantplate.support.reject
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.plantplate.db.Database
 import com.plantplate.support.testRequests
@@ -341,10 +343,10 @@ class RecipientRepositoryTest {
       assertTrue(submissions.submit(repo.tokenOf(address), "https://menu.ch/", null), address)
     }
     val pending = submissions.listPending(50).associateBy { it.name }
-    assertTrue(submissions.approve(assertNotNull(pending["Listed"]).id))
-    assertTrue(submissions.approve(assertNotNull(pending["Delisted"]).id))
-    assertTrue(submissions.approve(assertNotNull(pending["Failed"]).id))
-    assertTrue(submissions.reject(assertNotNull(pending["Rejected"]).id))
+    assertTrue(submissions.approve(assertNotNull(pending["Listed"])))
+    assertTrue(submissions.approve(assertNotNull(pending["Delisted"])))
+    assertTrue(submissions.approve(assertNotNull(pending["Failed"])))
+    assertTrue(submissions.reject(assertNotNull(pending["Rejected"])))
     assertTrue(repo.delist(repo.idOf("delisted@d.ch")))
     // A delisted non-responder, so delisting is checked on both lists.
     repo.sent("silentdelisted@i.ch", "Silent Delisted")

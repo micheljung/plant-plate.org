@@ -29,6 +29,9 @@ data class PendingSubmission(
   val hasPhoto: Boolean = false,
   val revision: Long = 0,
 ) {
+  /** A menu URL or a photo is still there: only then can it be approved (an expired photo leaves none). */
+  val hasProof: Boolean get() = menuUrl != null || hasPhoto
+
   override fun toString(): String = "PendingSubmission(id=$id)"
 }
 
@@ -72,11 +75,14 @@ class SubmissionRepository(
   suspend fun pendingPhoto(id: Long, revision: Long? = null): ByteArray? =
     db.io { queries.pendingPhoto(id, revision).executeAsOneOrNull() }
 
-  /** `pending` -> `approved` in [revision] (null: any); false if unknown, already decided or replaced meanwhile. */
-  suspend fun approve(id: Long, revision: Long? = null): Boolean = decide(id, "approved", revision)
+  /**
+   * `pending` -> `approved` in [revision]; false if unknown, already decided, replaced meanwhile or
+   * without a proof left (no menu URL, photo expired).
+   */
+  suspend fun approve(id: Long, revision: Long): Boolean = decide(id, "approved", revision)
 
-  /** `pending` -> `rejected` in [revision] (null: any); false if unknown, already decided or replaced meanwhile. */
-  suspend fun reject(id: Long, revision: Long? = null): Boolean = decide(id, "rejected", revision)
+  /** `pending` -> `rejected` in [revision]; false if unknown, already decided or replaced meanwhile. */
+  suspend fun reject(id: Long, revision: Long): Boolean = decide(id, "rejected", revision)
 
   /** Deletes the photos of submissions pending since before `PHOTO_RETENTION_DAYS`; returns their number. */
   suspend fun expirePhotos(): Long =
@@ -88,6 +94,6 @@ class SubmissionRepository(
     return ((clock.millis() - oldest) / 1000).coerceAtLeast(0)
   }
 
-  private suspend fun decide(id: Long, status: String, revision: Long?): Boolean =
+  private suspend fun decide(id: Long, status: String, revision: Long): Boolean =
     db.io { queries.decide(status = status, now = clock.millis(), id = id, revision = revision).value == 1L }
 }

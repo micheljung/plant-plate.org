@@ -1,5 +1,6 @@
 package com.plantplate.plugins
 
+import com.plantplate.support.approve
 import com.plantplate.discovery.Country
 import com.plantplate.discovery.OsmPlace
 import com.plantplate.discovery.OsmRef
@@ -175,10 +176,10 @@ class NoThirdPartyAssetsTest {
     assertTrue("name=\"offer_confirmed\"" in bodies.getValue("upload-form"))
     assertTrue("alert-danger" in bodies.getValue("upload-invalid"))
     // The public lists, with outgoing website and menu links.
-    assertTrue(t.submissions.approve(t.submissions.listPending(1).single().id))
+    assertTrue(t.submissions.approve(t.submissions.listPending(1).single()))
     val listed = t.sentBusiness("owner@listed.ch", "Listed", website = "https://listed.example/")
     assertTrue(t.submissions.submit(listed.upload_token, "https://listed.example/menu", null))
-    assertTrue(t.submissions.approve(t.submissions.listPending(1).single().id))
+    assertTrue(t.submissions.approve(t.submissions.listPending(1).single()))
     t.sentBusiness("owner@silent.ch", "Silent", website = "https://silent.example/")
     t.clock.advance(Duration.ofDays(30))
     bodies["catalogue"] = client.get("/catalogue").bodyAsText()

@@ -1,5 +1,7 @@
 package com.plantplate.plugins
 
+import com.plantplate.support.PROOF_PHOTO
+import com.plantplate.support.approve
 import com.plantplate.discovery.AddressHit
 import com.plantplate.discovery.DiscoveryException
 import com.plantplate.discovery.GlobalBudgetExhausted
@@ -271,8 +273,8 @@ class LookupResolveTest {
     }
     assertTrue(CONFIRMED_TEXT in requestAndConfirm(t, assertNotNull(lookupIdIn(resolve(osm = "N1").bodyAsText()))).bodyAsText())
     t.seed.send("info@x.ch")
-    assertTrue(t.submissions.submit(t.seed.recipient("info@x.ch").upload_token, null, null))
-    t.submissions.approve(assertNotNull(t.submissions.listPending(10).single()).id)
+    assertTrue(t.submissions.submit(t.seed.recipient("info@x.ch").upload_token, null, null, photo = PROOF_PHOTO))
+    t.submissions.approve(assertNotNull(t.submissions.listPending(10).single()))
 
     // One visitor (two spellings of one address) asks for node/2 and node/3 before confirming either.
     assertEquals(HttpStatusCode.OK, request(assertNotNull(lookupIdIn(resolve(osm = "N2").bodyAsText())), email = "zq7chain@mailbox.ch").status)

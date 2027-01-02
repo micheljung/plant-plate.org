@@ -121,21 +121,37 @@ class SubmissionRepositoryTest {
   fun onlyAPendingSubmissionIsDecided() = runBlocking<Unit> {
     for (address in listOf("a@a.ch", "b@a.ch")) {
       sent(address)
-      assertTrue(submissions.submit(tokenOf(address), null, null))
+      assertTrue(submissions.submit(tokenOf(address), "https://hiltl.ch/menu", null))
     }
     val (first, second) = submissions.listPending(50).map { it.id }
-    assertTrue(submissions.approve(first))
-    assertFalse(submissions.approve(first))
-    assertFalse(submissions.reject(first))
+    assertTrue(submissions.approve(first, 0))
+    assertFalse(submissions.approve(first, 0))
+    assertFalse(submissions.reject(first, 0))
     assertEquals(listOf(second), submissions.listPending(50).map { it.id })
-    assertTrue(submissions.reject(second))
-    assertFalse(submissions.approve(second))
-    assertFalse(submissions.approve(9999))
+    assertTrue(submissions.reject(second, 0))
+    assertFalse(submissions.approve(second, 0))
+    assertFalse(submissions.approve(9999, 0))
     assertEquals(emptyList(), submissions.listPending(50))
     // An approved submission closes its token; a rejected one may submit again.
     assertNull(submissions.findUploadable(tokenOf("a@a.ch")))
     assertFalse(submissions.submit(tokenOf("a@a.ch"), null, null))
     assertEquals("rejected", assertNotNull(submissions.findUploadable(tokenOf("b@a.ch"))).status)
+  }
+
+  /** An approval needs a proof still there: not a note alone, not a photo that expired. */
+  @Test
+  fun aSubmissionWithoutAProofLeftCannotBeApproved() = runBlocking<Unit> {
+    val retained = SubmissionRepository(db, clock, Duration.ofDays(2))
+    for (address in listOf("note@a.ch", "photo@a.ch")) sent(address)
+    assertTrue(retained.submit(tokenOf("note@a.ch"), null, "only a note"))
+    assertTrue(retained.submit(tokenOf("photo@a.ch"), null, null, photo = byteArrayOf(1)))
+    clock.advance(Duration.ofDays(2).plusMillis(1))
+    assertEquals(1L, retained.expirePhotos())
+    for (pending in retained.listPending(50)) {
+      assertFalse(pending.hasProof)
+      assertFalse(retained.approve(pending.id, pending.revision), "no proof left")
+      assertTrue(retained.reject(pending.id, pending.revision), "a rejection stays possible")
+    }
   }
 
   @Test
@@ -144,7 +160,7 @@ class SubmissionRepositoryTest {
     for (address in listOf("old@a.ch", "new@a.ch", "decided@a.ch")) sent(address)
     assertTrue(retained.submit(tokenOf("old@a.ch"), null, null, photo = byteArrayOf(1)))
     assertTrue(retained.submit(tokenOf("decided@a.ch"), null, null, photo = byteArrayOf(2)))
-    assertTrue(retained.reject(retained.listPending(50)[1].id), "decided: the decision already deleted its photo")
+    assertTrue(retained.reject(retained.listPending(50)[1].id, 0), "decided: the decision already deleted its photo")
     clock.advance(Duration.ofDays(2).plusMillis(1))
     assertTrue(retained.submit(tokenOf("new@a.ch"), null, null, photo = byteArrayOf(3)))
     assertEquals(1L, retained.expirePhotos())

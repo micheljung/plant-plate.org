@@ -1,5 +1,6 @@
 package com.plantplate.plugins
 
+import com.plantplate.support.approve
 import com.plantplate.discovery.DiscoveryException
 import com.plantplate.discovery.Country
 import com.plantplate.discovery.OsmPlace
@@ -130,7 +131,7 @@ class VisitorCookieTest {
         // The public lists, empty and with rows.
         responses += client.get("/catalogue")
         responses += client.get("/no-reaction?page=2")
-        assertTrue(t.submissions.approve(t.submissions.listPending(1).single().id))
+        assertTrue(t.submissions.approve(t.submissions.listPending(1).single()))
         t.sentBusiness("owner@silent.ch", "Silent")
         t.clock.advance(java.time.Duration.ofDays(30))
         responses += client.get("/catalogue")

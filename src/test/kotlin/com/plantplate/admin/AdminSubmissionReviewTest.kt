@@ -1,5 +1,6 @@
 package com.plantplate.admin
 
+import com.plantplate.support.PROOF_PHOTO
 import com.plantplate.discovery.Country
 import com.plantplate.discovery.TaggedPlace
 import com.plantplate.outreach.Business
@@ -57,7 +58,8 @@ class AdminSubmissionReviewTest {
   /** A sent business with a pending submission; returns the submission id. */
   private suspend fun Admin.pendingSubmission(address: String, name: String, menuUrl: String? = null, note: String? = null): Long {
     val row = t.sentBusiness(address, name, city = "Bern", website = "https://$name.example/".lowercase().replace(" ", "-"))
-    assertTrue(t.submissions.submit(row.upload_token, menuUrl, note))
+    // Without a menu link a photo is the proof (an approval needs one).
+    assertTrue(t.submissions.submit(row.upload_token, menuUrl, note, photo = if (menuUrl == null) PROOF_PHOTO else null))
     return t.submissions.listPending(100).single { it.name == name }.id
   }
 
@@ -100,7 +102,7 @@ class AdminSubmissionReviewTest {
     for (action in listOf("approve", "reject")) {
       val again = post("/admin/submissions/$id/$action")
       assertEquals(HttpStatusCode.Conflict, again.status, action)
-      assertTrue("This submission is no longer pending." in again.bodyAsText())
+      assertTrue("This submission is no longer pending, was replaced or has no proof left." in again.bodyAsText())
     }
     assertEquals(HttpStatusCode.Conflict, post("/admin/submissions/999/approve").status)
     assertEquals(HttpStatusCode.NotFound, post("/admin/submissions/x/approve").status)
@@ -181,6 +183,26 @@ class AdminSubmissionReviewTest {
     assertEquals(0L, stored, "no photo left after the decisions")
   }
 
+  /** A pending submission whose photo expired (and that has no menu link) offers no Approve, and the route refuses one. */
+  @Test
+  fun aSubmissionWithoutAProofLeftCannotBeApproved() = withAdmin(setup = {
+    // Before the login: moving the clock later would end the admin session.
+    val row = sentBusiness("zq8@noproof.ch", "No Proof Place")
+    assertTrue(submissions.submit(row.upload_token, null, "a note", photo = com.plantplate.support.Images.jpeg()))
+    clock.advance(config.photoRetention.plusMillis(1))
+  }) {
+    // The startup maintenance deleted the photo.
+    val pending = t.submissions.listPending(1).single()
+    assertFalse(pending.hasProof)
+    val card = get("/admin").bodyAsText().substringAfter("id=\"submissions\"").substringBefore("</table>")
+    assertTrue("No Proof Place" in card && "No proof left" in card, card)
+    assertFalse("/admin/submissions/${pending.id}/approve" in card)
+    assertTrue("/admin/submissions/${pending.id}/reject" in card, "it can still be rejected")
+    assertEquals(HttpStatusCode.Conflict, post("/admin/submissions/${pending.id}/approve").status)
+    assertEquals(listOf(pending.id), t.submissions.listPending(10).map { it.id }, "still pending")
+    assertEquals(HttpStatusCode.SeeOther, post("/admin/submissions/${pending.id}/reject").status)
+  }
+
   @Test
   fun thePhotoRouteAnswers404OnceThePhotoExpired() = withAdmin(setup = {
     // Before the login: moving the clock later would end the admin session.
@@ -248,7 +270,7 @@ class AdminSubmissionReviewTest {
   @Test
   fun delistedApprovedBusinessLeavesTheCatalogue() = withAdmin {
     val id = pendingSubmission("zq8@third.ch", "Third Place")
-    assertTrue(t.submissions.approve(id))
+    assertTrue(t.submissions.approve(id, 0))
     assertEquals(listOf("Third Place"), names(client.get("/catalogue").bodyAsText()))
     val action = formAction(get("/admin/listings?q=Third").bodyAsText(), "/admin/listings/\\d+/delist")
     assertEquals(HttpStatusCode.SeeOther, post(action).status)

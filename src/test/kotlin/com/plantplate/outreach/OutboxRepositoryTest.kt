@@ -1,5 +1,8 @@
 package com.plantplate.outreach
 
+import com.plantplate.support.PROOF_PHOTO
+import com.plantplate.support.approve
+import com.plantplate.support.reject
 import com.plantplate.support.testRequests
 import com.plantplate.db.Database
 import com.plantplate.db.DatabaseClosedException
@@ -251,7 +254,7 @@ class OutboxRepositoryTest {
     assertTrue(submissions.submit(row.upload_token, "https://a.ch/menu", null))
     assertEquals(listOf(queued), due())
     assertEquals(0L, outbox.skipStopped())
-    assertTrue(submissions.reject(submissions.listPending(1).single().id))
+    assertTrue(submissions.reject(submissions.listPending(1).single()))
     assertEquals(0L, outbox.skipStopped())
     assertTrue(outbox.claim(queued) && outbox.markSent(queued))
     clock.advance(Duration.ofMinutes(1))
@@ -262,7 +265,7 @@ class OutboxRepositoryTest {
   fun anApprovedSubmissionStopsQueuedAndFutureMails() = runBlocking<Unit> {
     val (row, queued) = sentAndQueued("info@a.ch")
     assertTrue(submissions.submit(row.upload_token, "https://a.ch/menu", null))
-    assertTrue(submissions.approve(submissions.listPending(1).single().id))
+    assertTrue(submissions.approve(submissions.listPending(1).single()))
 
     // Neither selected nor claimable; skipStopped then skips the row, and no new mail is enqueued.
     assertTrue(due().isEmpty())
@@ -290,11 +293,11 @@ class OutboxRepositoryTest {
     val (row, queued) = sentAndQueued("info@a.ch")
     execute("UPDATE recipient SET old_promise_at = 1 WHERE id = ${row.id}")
     assertEquals(listOf(queued), due(), "no submission yet: still mailed")
-    assertTrue(submissions.submit(row.upload_token, null, "a note"))
+    assertTrue(submissions.submit(row.upload_token, null, "a note", photo = PROOF_PHOTO))
     assertTrue(due().isEmpty())
     assertFalse(outbox.claim(queued))
     assertEquals(1L, outbox.skipStopped())
-    assertTrue(submissions.reject(submissions.listPending(1).single().id))
+    assertTrue(submissions.reject(submissions.listPending(1).single()))
     assertNull(anotherRequest("info@a.ch"), "a rejected submission still stops it")
   }
 

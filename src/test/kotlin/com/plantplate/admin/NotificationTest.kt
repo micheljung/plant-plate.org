@@ -1,5 +1,6 @@
 package com.plantplate.admin
 
+import com.plantplate.support.PROOF_PHOTO
 import com.plantplate.outreach.Business
 import com.plantplate.outreach.OutreachWorker
 import com.plantplate.support.CookieJar
@@ -75,7 +76,7 @@ class NotificationTest {
     val recipient = assertNotNull(t.repo.findByAddress(restaurant))
     // Sends the confirm mails and the first restaurant mail (the others wait for the throttle).
     worker().processDue()
-    assertTrue(t.submissions.submit(recipient.upload_token, null, null))
+    assertTrue(t.submissions.submit(recipient.upload_token, null, null, photo = PROOF_PHOTO))
     return recipient.id to ids
   }
 

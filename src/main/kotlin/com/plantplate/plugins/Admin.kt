@@ -59,7 +59,8 @@ private val whenFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm 'UTC'").w
  *   split into "looks safe" and "needs review" by [ReviewHeuristic];
  * - `POST /admin/candidates/{id}/approve|ignore|edit` and `POST /admin/jobs/{id}/approve-safe`;
  * - `POST /admin/submissions/{id}/approve|reject`: one conditional statement each, 409 unless pending in
- *   the revision the form showed (field `revision`; a replacement in between changes it);
+ *   the revision the form showed (field `revision`; a replacement in between changes it), and for an
+ *   approval unless a proof is left (a menu URL or an unexpired photo; the card then offers no Approve);
  * - `GET /admin/submissions/{id}/photo?rev=`: the stored menu photo of a pending submission (`image/jpeg`,
  *   inline, never cached), 404 once decided, expired or replaced;
  * - `POST /admin/osm-import`: queues an OSM import (one at a time) and nudges the worker; the dashboard shows
@@ -651,9 +652,14 @@ private fun FlowContent.submissionsCard(ui: UiLang, session: AdminSession, pendi
                 }
                 td(classes = "vg-actions") {
                   div(classes = "d-flex flex-wrap gap-1") {
-                    adminPostForm(ui.href("/admin/submissions/${s.id}/approve"), session) {
-                      hiddenInput(name = "revision") { value = s.revision.toString() }
-                      button(type = ButtonType.submit, classes = "btn btn-sm btn-success") { +ui.t(de = "Freigeben", en = "Approve") }
+                    // Nothing to approve once neither a menu link nor a photo is left (the photo expired).
+                    if (s.hasProof) {
+                      adminPostForm(ui.href("/admin/submissions/${s.id}/approve"), session) {
+                        hiddenInput(name = "revision") { value = s.revision.toString() }
+                        button(type = ButtonType.submit, classes = "btn btn-sm btn-success") { +ui.t(de = "Freigeben", en = "Approve") }
+                      }
+                    } else {
+                      span(classes = "small text-body-secondary align-self-center") { +ui.t(de = "Kein Nachweis mehr", en = "No proof left") }
                     }
                     adminPostForm(ui.href("/admin/submissions/${s.id}/reject"), session) {
                       hiddenInput(name = "revision") { value = s.revision.toString() }
@@ -773,7 +779,12 @@ private fun HTML.listingsPage(ui: UiLang, session: AdminSession, q: String?, row
 private fun HTML.submissionNotPendingPage(ui: UiLang, session: AdminSession) =
   adminPage(ui.t(de = "Bereits entschieden", en = "Already decided"), ui, navEnd = { adminNav(session, ui) }) {
     h1 { +ui.t(de = "Bereits entschieden", en = "Already decided") }
-    p(classes = "alert alert-warning") { +ui.t(de = "Diese Einreichung ist nicht mehr offen.", en = "This submission is no longer pending.") }
+    p(classes = "alert alert-warning") {
+      +ui.t(
+        de = "Diese Einreichung ist nicht mehr offen, wurde ersetzt oder hat keinen Nachweis mehr.",
+        en = "This submission is no longer pending, was replaced or has no proof left.",
+      )
+    }
     backToDashboard(ui)
   }
 

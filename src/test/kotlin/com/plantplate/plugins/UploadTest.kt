@@ -1,5 +1,7 @@
 package com.plantplate.plugins
 
+import com.plantplate.support.approve
+import com.plantplate.support.reject
 import com.plantplate.discovery.OsmPlace
 import com.plantplate.discovery.OsmRef
 import com.plantplate.outreach.Business
@@ -167,7 +169,7 @@ class UploadTest {
     install(t)
     val approved = sent("used@zq8.ch")
     assertEquals(HttpStatusCode.OK, post(approved).status)
-    assertTrue(t.submissions.approve(t.submissions.listPending(1).single().id))
+    assertTrue(t.submissions.approve(t.submissions.listPending(1).single()))
     val tokens = listOf(
       "abc",
       "A".repeat(23),
@@ -441,14 +443,14 @@ class UploadTest {
     assertEquals(listOf(listOf("pending", "https://zq8.ch/new", null)), submissions())
     assertNull(storedPhoto(), "the replaced photo is gone")
 
-    assertTrue(t.submissions.reject(t.submissions.listPending(1).single().id))
+    assertTrue(t.submissions.reject(t.submissions.listPending(1).single()))
     val rejectedPage = client.get("/upload/$token").bodyAsText()
     assertTrue("We could not accept your last submission yet." in rejectedPage && checkbox in rejectedPage)
     assertEquals(HttpStatusCode.OK, post(token, menuUrl = "https://zq8.ch/third").status)
     assertEquals(2L, revision())
     assertEquals("pending", submissions().single()[0])
 
-    assertTrue(t.submissions.approve(t.submissions.listPending(1).single().id))
+    assertTrue(t.submissions.approve(t.submissions.listPending(1).single()))
     val approved = client.get("/upload/$token").bodyAsText()
     assertTrue("No confirmation is possible through this link." in approved && checkbox !in approved)
     assertTrue("No confirmation is possible through this link." in post(token).bodyAsText())

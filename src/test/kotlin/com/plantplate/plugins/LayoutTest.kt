@@ -1,5 +1,6 @@
 package com.plantplate.plugins
 
+import com.plantplate.support.approve
 import com.plantplate.discovery.Country
 import com.plantplate.discovery.OsmPlace
 import com.plantplate.support.submitUpload
@@ -172,7 +173,7 @@ class LayoutTest {
       check("upload-pending", client.get(upload), HttpStatusCode.OK, Nav.Public)
       check("upload-neutral", client.get("/upload/bogus"), HttpStatusCode.OK, Nav.Public)
       // The public lists, each with a row: the submission approved, the second row mailed 30 days ago.
-      assertTrue(t.submissions.approve(t.submissions.listPending(1).single().id))
+      assertTrue(t.submissions.approve(t.submissions.listPending(1).single()))
       t.seed.send("b@restaurant.ch")
       t.clock.advance(java.time.Duration.ofDays(30))
       check("catalogue", client.get("/catalogue"), HttpStatusCode.OK, Nav.Public)

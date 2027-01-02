@@ -1,5 +1,7 @@
 package com.plantplate.outreach
 
+import com.plantplate.support.PROOF_PHOTO
+import com.plantplate.support.approve
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
@@ -271,9 +273,9 @@ class VisitorMailWorkerTest {
       val recipient = assertNotNull(t.repo.findByAddress(restaurant))
       val mail = t.outbox.restaurantMails(recipient.id).single().id
       assertTrue(t.outbox.claim(mail) && t.outbox.markSent(mail))
-      assertTrue(t.submissions.submit(recipient.upload_token, null, null))
+      assertTrue(t.submissions.submit(recipient.upload_token, null, null, photo = PROOF_PHOTO))
     }
-    for (s in t.submissions.listPending(10)) assertTrue(t.submissions.approve(s.id))
+    for (s in t.submissions.listPending(10)) assertTrue(t.submissions.approve(s))
     // Only the confirm mails are due so far; send them first.
     worker().processDue()
     t.mailer.sent.clear()

@@ -68,11 +68,13 @@ pendingPhoto:
 SELECT photo FROM submission
 WHERE id = :id AND status = 'pending' AND photo IS NOT NULL AND (:revision IS NULL OR revision = :revision);
 
--- Only a pending submission can be decided, and only in the revision the admin saw (NULL: any); the
--- decision deletes the photo in the same statement.
+-- Only a pending submission can be decided, and only in the revision the admin saw; an approval also
+-- needs a proof still there (a menu URL or a photo not yet expired). The decision deletes the photo in
+-- the same statement.
 decide:
 UPDATE submission SET status = :status, decided_at = :now, photo = NULL
-WHERE id = :id AND status = 'pending' AND (:revision IS NULL OR revision = :revision);
+WHERE id = :id AND status = 'pending' AND revision = :revision
+  AND (:status <> 'approved' OR menu_url IS NOT NULL OR photo IS NOT NULL);
 
 -- PHOTO_RETENTION_DAYS: the photo of a submission still pending since before :cutoff is deleted.
 expirePhotos:

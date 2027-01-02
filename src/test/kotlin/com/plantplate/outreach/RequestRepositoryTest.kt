@@ -1,5 +1,7 @@
 package com.plantplate.outreach
 
+import com.plantplate.support.PROOF_PHOTO
+import com.plantplate.support.approve
 import com.plantplate.support.testRequests
 import com.plantplate.config.Secret
 import com.plantplate.db.Database
@@ -316,8 +318,8 @@ class RequestRepositoryTest {
     requests.confirmAndComplete(assertNotNull(requests.intake("v@mailbox.ch", "info@a.ch")))
     val recipient = assertNotNull(repo.findByAddress("info@a.ch"))
     send(outbox.restaurantMails(recipient.id).single().id)
-    assertTrue(submissions.submit(recipient.upload_token, null, null))
-    assertTrue(submissions.approve(submissions.listPending(1).single().id))
+    assertTrue(submissions.submit(recipient.upload_token, null, null, photo = PROOF_PHOTO))
+    assertTrue(submissions.approve(submissions.listPending(1).single()))
 
     val token = assertNotNull(requests.intake("w@mailbox.ch", "info@a.ch", reply = true))
     val id = requestId(token)
@@ -335,7 +337,7 @@ class RequestRepositoryTest {
     requests.confirmAndComplete(assertNotNull(requests.intake("v@mailbox.ch", "info@a.ch")))
     val recipient = assertNotNull(repo.findByAddress("info@a.ch"))
     send(outbox.restaurantMails(recipient.id).single().id)
-    assertTrue(submissions.submit(recipient.upload_token, null, null))
+    assertTrue(submissions.submit(recipient.upload_token, null, null, photo = PROOF_PHOTO))
 
     val token = assertNotNull(requests.intake("w@mailbox.ch", "info@a.ch", reply = true))
     val id = requestId(token)
@@ -357,8 +359,8 @@ class RequestRepositoryTest {
     send(outbox.restaurantMails(recipient.id).single().id)
     assertEquals(0, requests.wipeDone())
 
-    assertTrue(submissions.submit(recipient.upload_token, null, null))
-    assertTrue(submissions.approve(submissions.listPending(10).single().id))
+    assertTrue(submissions.submit(recipient.upload_token, null, null, photo = PROOF_PHOTO))
+    assertTrue(submissions.approve(submissions.listPending(10).single()))
     assertEquals(1, requests.enqueueNotifications())
     assertEquals(0, requests.enqueueNotifications(), "idempotent")
     assertEquals(0, requests.wipeDone(), "notify mail queued")
@@ -388,8 +390,8 @@ class RequestRepositoryTest {
     val first = outbox.restaurantMails(recipient.id).single().id
     assertTrue(outbox.claim(first))
     assertTrue(outbox.markFailed(first, TerminalFailure.PostData))
-    assertTrue(submissions.submit(recipient.upload_token, null, null))
-    assertTrue(submissions.approve(submissions.listPending(10).single().id))
+    assertTrue(submissions.submit(recipient.upload_token, null, null, photo = PROOF_PHOTO))
+    assertTrue(submissions.approve(submissions.listPending(10).single()))
     // An unconfirmed consenting request of the same restaurant.
     assertNotNull(requests.intake("w@mailbox.ch", "info@a.ch", notify = true))
     assertEquals(0, requests.enqueueNotifications())
@@ -407,8 +409,8 @@ class RequestRepositoryTest {
     requests.confirmAndComplete(token)
     val recipient = assertNotNull(repo.findByAddress("info@a.ch"))
     send(outbox.restaurantMails(recipient.id).single().id)
-    assertTrue(submissions.submit(recipient.upload_token, null, null))
-    assertTrue(submissions.approve(submissions.listPending(10).single().id))
+    assertTrue(submissions.submit(recipient.upload_token, null, null, photo = PROOF_PHOTO))
+    assertTrue(submissions.approve(submissions.listPending(10).single()))
     assertEquals(1, requests.enqueueNotifications())
     assertEquals(0, requests.skipNotifyDelisted())
     assertTrue(repo.delist(recipient.id))

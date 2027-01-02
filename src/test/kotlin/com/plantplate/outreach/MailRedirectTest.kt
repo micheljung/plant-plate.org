@@ -1,5 +1,7 @@
 package com.plantplate.outreach
 
+import com.plantplate.support.PROOF_PHOTO
+import com.plantplate.support.approve
 import app.cash.sqldelight.db.QueryResult
 import com.plantplate.mail.OutgoingMail
 import com.plantplate.support.TestModule
@@ -39,8 +41,8 @@ class MailRedirectTest {
       t.worker().processDue()
       val recipient = assertNotNull(t.repo.findByAddress(restaurant))
       val uploadable = t.submissions.findUploadable(recipient.upload_token) != null
-      assertTrue(t.submissions.submit(recipient.upload_token, null, null))
-      assertTrue(t.submissions.approve(t.submissions.listPending(10).single().id))
+      assertTrue(t.submissions.submit(recipient.upload_token, null, null, photo = PROOF_PHOTO))
+      assertTrue(t.submissions.approve(t.submissions.listPending(10).single()))
       assertEquals(1L, t.requests.enqueueNotifications())
       t.worker().processDue()
       Run(t.mailer.sent.toList(), outboxRows(t), t.outbox.countSendCapSince(0, MailKind.entries.toSet()), uploadable)

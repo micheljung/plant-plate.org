@@ -1,5 +1,7 @@
 package com.plantplate.plugins
 
+import com.plantplate.support.PROOF_PHOTO
+import com.plantplate.support.approve
 import com.plantplate.discovery.DiscoveryException
 import com.plantplate.discovery.OsmPlace
 import com.plantplate.discovery.OsmRef
@@ -231,8 +233,8 @@ class LookupTest {
     assertTrue("placeholder=\"your e-mail address\"" in body)
     // A restaurant already in the catalogue: nothing to notify about, so (b) is not offered.
     val row = t.seed.sent("zq7kontakt@foo.ch", business = Business("node/1", "Hiltl", null, null))
-    assertTrue(t.submissions.submit(row.upload_token, null, null))
-    t.submissions.approve(assertNotNull(t.submissions.listPending(10).single()).id)
+    assertTrue(t.submissions.submit(row.upload_token, null, null, photo = PROOF_PHOTO))
+    t.submissions.approve(assertNotNull(t.submissions.listPending(10).single()))
     val listed = lookup(osm = "N1").bodyAsText()
     assertTrue("name=\"reply\"" in listed && "name=\"notify\"" !in listed, listed)
   }
