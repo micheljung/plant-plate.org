@@ -7,7 +7,7 @@ import kotlin.test.assertTrue
 
 /**
  * The restaurant mail's copy: the approved German baseline verbatim, its faithful English translation,
- * the "wir Gäste" variant without a guest behind it, the count line only from two requests, the upload
+ * the draft "wir Gäste" variant (awaiting sign-off) without a guest behind it, the count line only from two requests, the upload
  * paragraph only for a named recipient, and none of the old promises.
  */
 class TemplateCopyTest {
@@ -52,7 +52,7 @@ class TemplateCopyTest {
   }
 
   @Test
-  fun theGermanAdminMailIsTheApprovedVariantVerbatim() {
+  fun theGermanAdminMailIsTheDraftVariantVerbatim() {
     val mail = text(GermanAdminTemplate)
     assertEquals("Ein pflanzliches Gericht auf Ihrer Karte?", mail.subject)
     assertEquals(

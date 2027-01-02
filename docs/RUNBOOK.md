@@ -183,7 +183,11 @@ upload token). `GET` shows one button and never writes (an unknown token gets th
 restaurant mails and answers the same "no further mails" page for every well-formed token. An opted-out
 restaurant is never mailed again, is not listed (unless an earlier approval listed it) and is left off
 `/no-reaction`; its requests still count, and its upload link still works. There is no undo in the UI
-(clear `opted_out_at` by hand only on the restaurant's own request). With `LIST_UNSUBSCRIBE_ENABLED` the
+(clear `opted_out_at` by hand only on the restaurant's own request). Clearing it queues one restaurant
+mail for every request confirmed while it was opted out (those got no mail): the periodic reconcile
+picks up the ones of the last 7 days, the next start all of them, subject to the throttle and caps.
+Check `SELECT count(*) FROM request WHERE recipient_id = <id> AND confirmed_at IS NOT NULL AND id NOT IN
+(SELECT request_id FROM outbox WHERE kind = 'restaurant')` first. With `LIST_UNSUBSCRIBE_ENABLED` the
 mail also carries the RFC 8058 headers and the POST accepts `List-Unsubscribe=One-Click` (urlencoded
 or multipart) from another origin. Metric: `optout_total{outcome}` (`page`, `neutral`, `done`,
 `forbidden`).
@@ -414,10 +418,11 @@ restaurants that never submitted.
    queued restaurant mails, and record how many restaurants will get `old_promise_at`:
    `sqlite3 <copy> "SELECT count(DISTINCT recipient_id) FROM outbox WHERE kind = 'restaurant' AND (status IN ('sent','sending') OR (status = 'failed' AND failure_kind IN ('post_data','interrupted')))"`.
    (`sending` rows become `failed/interrupted` at the start anyway.)
-2. **First start of v7 with `SENDING_ENABLED=false`.** Check `/admin` (queued mails per kind),
-   `recipients_stopped{reason="old_promise"}` and `SELECT count(*) FROM recipient WHERE old_promise_at
-   IS NOT NULL` (equal to the number from step 1), and that no new restaurant mail was queued for an
-   old-promise restaurant with a submission. Re-sign the [legal gate](#legal-gate-before-sending_enabledtrue)
+2. **First start of v7 with `SENDING_ENABLED=false`.** Check `/admin` (queued mails per kind) and
+   `SELECT count(*) FROM recipient WHERE old_promise_at IS NOT NULL`: it must equal the number from step
+   1. (The gauge `recipients_stopped{reason="old_promise"}` is smaller: it counts only old-promise
+   restaurants that also have a submission, the ones actually stopped.) Check that no new restaurant
+   mail was queued for an old-promise restaurant with a submission. Re-sign the [legal gate](#legal-gate-before-sending_enabledtrue)
    for the new text, then enable sending.
 3. **Rollback**: set `SENDING_ENABLED=false` **before** starting a v6 binary and keep it off until a
    fixed v7 binary runs again. Restoring the step-1 copy loses every opt-out since the deploy: first

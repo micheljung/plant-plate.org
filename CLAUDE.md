@@ -263,8 +263,8 @@ and records nothing. The `/privacy` page states which mode is active.
 ## Outreach e-mail template
 
 The outreach e-mail is data in `outreach/template/`: `GermanTemplate` (the approved guest baseline, verbatim,
-authoritative), `GermanAdminTemplate` (the approved "wir Gäste" variant for a mail without a guest: admin approval,
-nameless legacy request) and `EnglishTemplate`/`EnglishAdminTemplate` (faithful translations, same paragraph/part structure, checked by
+authoritative), `GermanAdminTemplate` (the "wir Gäste" variant for a mail without a guest: admin approval,
+nameless legacy request; a draft awaiting the user's sign-off, not approved copy) and `EnglishTemplate`/`EnglishAdminTemplate` (faithful translations, same paragraph/part structure, checked by
 `TemplateParityTest`, which also checks the visitor mails: `GermanConfirmTemplate`/`EnglishConfirmTemplate`
 (`{{Bestätigungs-URL}}`, `{{Gültigkeit}}`; no restaurant name) and `GermanNotifyTemplate`/`EnglishNotifyTemplate`
 (`{{Restaurantname}}` as plain text, at most 80 characters, control characters and braces stripped)). `TemplateRenderer.render(template, values)` substitutes the
