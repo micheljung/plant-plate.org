@@ -38,14 +38,15 @@ SELECT 'restaurant', q.id, r.id, r.status, r.failure_kind, r.attempts, r.next_at
 FROM recipient r JOIN request q ON q.recipient_id = r.id AND q.origin = 'legacy'
 WHERE NOT EXISTS (SELECT 1 FROM outbox o WHERE o.recipient_id = r.id);
 
--- The restaurant mail of a confirmed, linked request; nothing once the restaurant has a submission or
--- a pre_data_permanent restaurant mail, and nothing on a repeat (one restaurant mail per request).
+-- The restaurant mail of a confirmed, linked request; nothing once the restaurant's mail is stopped
+-- (mail_stopped) or it has a pre_data_permanent restaurant mail, and nothing on a repeat (one restaurant
+-- mail per request).
 enqueueRestaurantMail:
 INSERT INTO outbox (kind, request_id, recipient_id, status, attempts, next_attempt_at, created_at, updated_at)
 SELECT 'restaurant', q.id, q.recipient_id, 'queued', 0, :now, :now, :now
 FROM request q
 WHERE q.id = :requestId AND q.confirmed_at IS NOT NULL AND q.recipient_id IS NOT NULL
-  AND NOT EXISTS (SELECT 1 FROM submission s WHERE s.recipient_id = q.recipient_id)
+  AND NOT EXISTS (SELECT 1 FROM mail_stopped m WHERE m.recipient_id = q.recipient_id)
   AND NOT EXISTS (
     SELECT 1 FROM outbox o
     WHERE o.recipient_id = q.recipient_id AND o.kind = 'restaurant' AND o.failure_kind = 'pre_data_permanent'
@@ -56,7 +57,7 @@ ON CONFLICT(request_id, kind) DO NOTHING;
 -- restaurant's public request count (countRequests in Request.sq) and the row's own request origin and
 -- whether it is named (a visitor or named legacy request: the guest wording) for the mail text. A restaurant is
 -- left out while throttled (a mail sending, or an attempt after :throttleSince), at :dailyCap attempts
--- since :dayStart (0 = no cap), after a pre_data_permanent restaurant mail and once it has a submission.
+-- since :dayStart (0 = no cap), after a pre_data_permanent restaurant mail and once its mail is stopped (mail_stopped).
 selectDueRestaurant:
 SELECT o.id, o.kind, o.status, o.attempts, o.recipient_id, q.language, r.address, r.upload_token, r.pixel_token,
   q.reply_consent, q.visitor_hash, q.email_enc, q.origin, (q.business_name IS NOT NULL) AS named,
@@ -80,12 +81,12 @@ WHERE o.id IN (
     SELECT count(*) FROM outbox c
     WHERE c.recipient_id = o.recipient_id AND c.kind = 'restaurant' AND c.last_attempt_at >= :dayStart
   ) < :dailyCap)
-  AND NOT EXISTS (SELECT 1 FROM submission sub WHERE sub.recipient_id = o.recipient_id)
+  AND NOT EXISTS (SELECT 1 FROM mail_stopped m WHERE m.recipient_id = o.recipient_id)
 ORDER BY o.next_attempt_at, o.id
 LIMIT :limit;
 
 -- `queued` -> `sending` in one statement; a restaurant mail re-checks the throttle, the per-restaurant
--- daily cap, pre_data_permanent and the submission, so a racing claimer or answer cannot slip through;
+-- daily cap, pre_data_permanent and mail_stopped, so a racing claimer, approval or opt-out cannot slip through;
 -- a notify mail re-checks that its restaurant is not delisted.
 claim:
 UPDATE outbox SET status = 'sending', last_attempt_at = :now, updated_at = :now
@@ -100,7 +101,7 @@ WHERE id = :id AND status = 'queued'
       SELECT count(*) FROM outbox c
       WHERE c.recipient_id = outbox.recipient_id AND c.kind = 'restaurant' AND c.last_attempt_at >= :dayStart
     ) < :dailyCap)
-    AND NOT EXISTS (SELECT 1 FROM submission sub WHERE sub.recipient_id = outbox.recipient_id)
+    AND NOT EXISTS (SELECT 1 FROM mail_stopped m WHERE m.recipient_id = outbox.recipient_id)
   ))
   AND (kind <> 'notify' OR NOT EXISTS (
     SELECT 1 FROM recipient d WHERE d.id = outbox.recipient_id AND d.delisted_at IS NOT NULL
@@ -129,11 +130,11 @@ failInterrupted:
 UPDATE outbox SET status = 'failed', failure_kind = 'interrupted', updated_at = :now
 WHERE status = 'sending';
 
--- Queued restaurant mails of a restaurant that has answered (a submission of any status) are never sent.
-skipAnswered:
+-- Queued restaurant mails of a restaurant whose mail is stopped (mail_stopped) are never sent.
+skipStopped:
 UPDATE outbox SET status = 'skipped', updated_at = :now
 WHERE kind = 'restaurant' AND status = 'queued'
-  AND EXISTS (SELECT 1 FROM submission s WHERE s.recipient_id = outbox.recipient_id);
+  AND EXISTS (SELECT 1 FROM mail_stopped m WHERE m.recipient_id = outbox.recipient_id);
 
 -- D5: attempts of :kinds that reached DATA (or might have) since :since, by last_attempt_at.
 countSendCapSince:

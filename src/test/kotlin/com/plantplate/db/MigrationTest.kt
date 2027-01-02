@@ -31,7 +31,10 @@ import kotlin.test.assertTrue
  * discovery tables (v2) and the submission table (v3) are added; v4 adds `request` and `outbox` and
  * backfills one `legacy` request and one `restaurant` mail per recipient with its send state (B1, B2),
  * then freezes queued and sending recipients as failed/internal (B3). v5 adds `osm_listing`, `osm_delisted`,
- * `import_job` and the `recipient_osm_ref` index and runs no backfill.
+ * `import_job` and the `recipient_osm_ref` index and runs no backfill. v6 adds `request.basket_hash`. v7 adds
+ * `recipient.opted_out_at`, `recipient.old_promise_at`, `submission.photo`, `submission.revision` and the
+ * `mail_stopped` view (recreated on every start) and, below v7, backfills `old_promise_at` on every recipient
+ * whose restaurant mail may have been delivered (B7).
  */
 class MigrationTest {
   private val dir = Files.createTempDirectory("plant-plate-migration").toFile()
@@ -76,16 +79,32 @@ class MigrationTest {
     )
   }
 
-  /** The recipient column names, in order, of a file created fresh by the current code. */
-  private fun freshColumns(): List<String> {
-    val freshPath = dir.resolve("fresh.db").path
-    Database.open(freshPath).close()
-    return DriverManager.getConnection("jdbc:sqlite:$freshPath").use { c ->
-      c.createStatement().use { s ->
-        s.executeQuery("PRAGMA table_info(recipient)").use { rs -> buildList { while (rs.next()) add(rs.getString("name")) } }
-      }
+  /** The [table] column names, in order, of a file created fresh by the current code. */
+  private fun freshColumns(table: String = "recipient"): List<String> = fresh { c ->
+    c.createStatement().use { s ->
+      s.executeQuery("PRAGMA table_info($table)").use { rs -> buildList { while (rs.next()) add(rs.getString("name")) } }
     }
   }
+
+  /** The `mail_stopped` view SQL of a file created fresh by the current code. */
+  private fun freshViewSql(): String? = fresh { c -> viewSql(c) }
+
+  private fun <T> fresh(block: (Connection) -> T): T {
+    val freshPath = dir.resolve("fresh.db").path
+    Database.open(freshPath).close()
+    return DriverManager.getConnection("jdbc:sqlite:$freshPath").use(block)
+  }
+
+  private fun viewSql(c: Connection = jdbc()): String? = c.use {
+    it.createStatement().use { s ->
+      s.executeQuery("SELECT sql FROM sqlite_master WHERE type = 'view' AND name = 'mail_stopped'")
+        .use { rs -> if (rs.next()) rs.getString(1) else null }
+    }
+  }
+
+  /** Addresses whose recipient carries `old_promise_at` (migration B7). */
+  private fun oldPromise(): Set<String> =
+    query("SELECT address FROM recipient WHERE old_promise_at IS NOT NULL").map { it[0] as String }.toSet()
 
   /** The v3 columns of every row, by address. */
   private fun v3Values(): Map<String, List<Any?>> = jdbc().use { c ->
@@ -147,10 +166,18 @@ class MigrationTest {
    * recipient is left queued or sending (B3 freezes those as failed/internal; their mail keeps the state).
    */
   private fun assertV4(rowsBefore: Map<String, List<Any?>>, v3Columns: Boolean = false) {
-    assertEquals(6L, userVersion())
+    assertEquals(7L, userVersion())
     assertEquals(V5_INDEXES, indexNames())
     assertEquals(freshColumns(), columnNames("recipient"), "column order equals a fresh file's")
-    assertEquals(listOf("pixel_token", "opened_at") + V3_COLUMNS, columnNames("recipient").takeLast(7))
+    assertEquals(freshColumns("submission"), columnNames("submission"), "column order equals a fresh file's")
+    assertEquals(listOf("pixel_token", "opened_at") + V3_COLUMNS + V7_COLUMNS, columnNames("recipient").takeLast(9))
+    assertEquals(freshViewSql(), viewSql(), "the stop view equals a fresh file's")
+    assertTrue(viewSql() != null)
+    // B7: every recipient whose mail may have been delivered (sent, sending, failed post_data/interrupted).
+    assertEquals(
+      rowsBefore.filterValues { it[4] in setOf("sent", "sending") || (it[4] == "failed" && it[5] in setOf("post_data", "interrupted")) }.keys,
+      oldPromise(),
+    )
     for (table in listOf("search_job", "candidate", "submission", "request", "outbox", "osm_listing", "osm_delisted", "import_job")) assertTrue(columnNames(table).isNotEmpty(), table)
     val frozen = rowsBefore.mapValues { (_, row) ->
       if (row[4] in setOf("queued", "sending")) row.toMutableList().also { it[4] = "failed"; it[5] = "internal" } else row
@@ -335,6 +362,8 @@ class MigrationTest {
       assertEquals("Failed", assertNotNull<Uploadable>(submissions.findUploadable("tok-f@v3.ch")).name)
       assertNull(submissions.findUploadable("tok-q@v3.ch"))
       assertNull(submissions.findUploadable("tok-l@v3.ch"))
+      // A pending answer may be replaced.
+      assertEquals("pending", assertNotNull<Uploadable>(submissions.findUploadable("tok-p@v3.ch")).status)
     } finally {
       db.close()
     }
@@ -406,7 +435,7 @@ class MigrationTest {
     assertEquals(4L, userVersion())
 
     openAndClose()
-    assertEquals(6L, userVersion())
+    assertEquals(7L, userVersion())
     assertEquals(outbox, query("SELECT * FROM outbox"), "live outbox rows are untouched")
     assertEquals(requests, query("SELECT * FROM request"))
     assertEquals(recipients, query("SELECT * FROM recipient"), "no backfill freezes a queued row")
@@ -434,7 +463,7 @@ class MigrationTest {
     val recipients = query("SELECT * FROM recipient")
 
     openAndClose()
-    assertEquals(6L, userVersion())
+    assertEquals(7L, userVersion())
     assertEquals(fresh, columnNames("request"), "column order equals a fresh file's")
     assertEquals("basket_hash", fresh.last())
     assertEquals(V5_INDEXES, indexNames())
@@ -447,15 +476,83 @@ class MigrationTest {
 
   /** A fresh file opens again without a migration. */
   @Test
-  fun v6FileStaysAtUserVersion6() {
+  fun v7FileStaysAtUserVersion7() {
     openAndClose()
-    assertEquals(6L, userVersion())
+    assertEquals(7L, userVersion())
     val tables = query("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
     val indexes = indexNames()
     openAndClose()
-    assertEquals(6L, userVersion())
+    assertEquals(7L, userVersion())
     assertEquals(tables, query("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"))
     assertEquals(indexes, indexNames())
+  }
+
+  /** A v7 file whose stop view is stale (an older definition) gets the current one on the next start. */
+  @Test
+  fun aStaleStopViewIsReplacedOnStart() {
+    openAndClose()
+    val current = assertNotNull(viewSql())
+    exec("DROP VIEW mail_stopped", "CREATE VIEW mail_stopped AS SELECT recipient_id, 'approved' AS reason FROM submission")
+    assertTrue(viewSql() != current)
+    openAndClose()
+    assertEquals(current, viewSql())
+    assertEquals(7L, userVersion())
+  }
+
+  /**
+   * A v6 file: a restaurant mailed under the old text that answered (pending) and got a further
+   * confirmed request without a mail (the old rule blocked it), a restaurant mailed but silent, and one
+   * whose only mail is still queued. v7 marks the first two (B7); the startup reconcile then queues no
+   * mail for the answered one, and opening twice gives the same file.
+   */
+  @Test
+  fun v6FileGetsTheOldPromiseAndQueuesNothingForAnAnsweredRestaurant() = runBlocking<Unit> {
+    val db = Database.open(path)
+    try {
+      val repo = RecipientRepository(db, clock)
+      val seed = Seed(repo, OutboxRepository(db, clock, Duration.ofSeconds(60), 10), testRequests(db, clock))
+      val answered = seed.sent("a@restaurant.ch", business = Business("node/1", "Answered", "Bern", null))
+      seed.sent("b@restaurant.ch", business = Business("node/2", "Silent", "Bern", null))
+      seed.queued("c@restaurant.ch", business = Business("node/3", "Queued", "Bern", null))
+      assertTrue(SubmissionRepository(db, clock).submit(answered.upload_token, null, "a note"))
+      // The old rule: a further confirm of the answered restaurant got no restaurant mail.
+      db.driver.execute(
+        null,
+        "INSERT INTO request (origin, recipient_id, restaurant_address, language, confirmed_at, created_at) " +
+          "VALUES ('visitor', ${answered.id}, 'a@restaurant.ch', 'de', ${clock.millis()}, ${clock.millis()})",
+        0,
+      )
+    } finally {
+      db.close()
+    }
+    exec(
+      "DROP VIEW mail_stopped",
+      "ALTER TABLE recipient DROP COLUMN old_promise_at", "ALTER TABLE recipient DROP COLUMN opted_out_at",
+      "ALTER TABLE submission DROP COLUMN revision", "ALTER TABLE submission DROP COLUMN photo",
+      "PRAGMA user_version = 6",
+    )
+    val outbox = query("SELECT * FROM outbox")
+
+    openAndClose()
+    assertEquals(7L, userVersion())
+    assertEquals(setOf("a@restaurant.ch", "b@restaurant.ch"), oldPromise())
+    assertEquals(freshColumns(), columnNames("recipient"))
+    assertEquals(freshColumns("submission"), columnNames("submission"))
+    assertEquals(freshViewSql(), viewSql())
+    val recipients = query("SELECT * FROM recipient")
+    val submissions = query("SELECT * FROM submission")
+    openAndClose()
+    assertEquals(recipients, query("SELECT * FROM recipient"), "a second open changes nothing")
+    assertEquals(submissions, query("SELECT * FROM submission"))
+    assertEquals(outbox, query("SELECT * FROM outbox"))
+
+    val reopened = Database.open(path)
+    try {
+      assertEquals(0L, testRequests(reopened, clock).reconcileConfirmed(startup = true), "no mail for the answered restaurant")
+    } finally {
+      reopened.close()
+    }
+    assertEquals(outbox, query("SELECT * FROM outbox"))
   }
 
   private companion object {
@@ -486,6 +583,8 @@ class MigrationTest {
     )
 
     val V3_COLUMNS = listOf("osm_ref", "business_name", "business_city", "business_website", "delisted_at")
+
+    val V7_COLUMNS = listOf("opted_out_at", "old_promise_at")
 
     val V3_INDEXES = setOf(
       "recipient_status_next_attempt",

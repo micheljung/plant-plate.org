@@ -106,7 +106,7 @@ class AdminSubmissionReviewTest {
   }
 
   @Test
-  fun rejectKeepsTheBusinessOffBothListsAndCsrfIsRequired() = withAdmin {
+  fun rejectKeepsTheBusinessOffTheCatalogueAndCsrfIsRequired() = withAdmin {
     val id = pendingSubmission("zq8@second.ch", "Second Place")
     for (csrf in listOf(null, csrf.reversed())) {
       assertEquals(HttpStatusCode.Forbidden, post("/admin/submissions/$id/approve", csrf).status)
@@ -120,7 +120,8 @@ class AdminSubmissionReviewTest {
     assertTrue(t.submissions.listPending(10).isEmpty())
     t.clock.advance(Duration.ofDays(31))
     assertEquals(emptyList(), names(client.get("/catalogue").bodyAsText()))
-    assertEquals(emptyList(), names(client.get("/no-reaction").bodyAsText()), "a rejected business does not return to /no-reaction")
+    // A rejected proof is no answer: the business returns to /no-reaction.
+    assertEquals(listOf("Second Place"), names(client.get("/no-reaction").bodyAsText()))
   }
 
   @Test

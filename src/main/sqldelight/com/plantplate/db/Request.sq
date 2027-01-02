@@ -71,7 +71,7 @@ selectUnenqueued:
 SELECT q.id FROM request q
 WHERE q.confirmed_at >= :since AND q.recipient_id IS NOT NULL
   AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.request_id = q.id AND o.kind = 'restaurant')
-  AND NOT EXISTS (SELECT 1 FROM submission s WHERE s.recipient_id = q.recipient_id)
+  AND NOT EXISTS (SELECT 1 FROM mail_stopped m WHERE m.recipient_id = q.recipient_id)
   AND NOT EXISTS (
     SELECT 1 FROM outbox o
     WHERE o.recipient_id = q.recipient_id AND o.kind = 'restaurant' AND o.failure_kind = 'pre_data_permanent'
@@ -219,7 +219,7 @@ DELETE FROM request WHERE confirmed_at IS NULL AND expires_at <= :now;
 
 -- The visitor address is no longer needed: its confirm mail is done (for a basket member the lead's,
 -- also once the lead is purged), a Reply-To consent's restaurant
--- mail is done (or will never be sent: the restaurant answered or failed permanently before DATA),
+-- mail is done (or will never be sent: the restaurant's mail is stopped or failed permanently before DATA),
 -- and a notify consent's mail is done (or the restaurant is delisted).
 wipeDone:
 UPDATE request SET email_enc = NULL
@@ -241,7 +241,7 @@ WHERE email_enc IS NOT NULL
     OR (
       NOT EXISTS (SELECT 1 FROM outbox o WHERE o.request_id = request.id AND o.kind = 'restaurant')
       AND (
-        EXISTS (SELECT 1 FROM submission s WHERE s.recipient_id = request.recipient_id)
+        EXISTS (SELECT 1 FROM mail_stopped m WHERE m.recipient_id = request.recipient_id)
         OR EXISTS (
           SELECT 1 FROM outbox p
           WHERE p.recipient_id = request.recipient_id AND p.kind = 'restaurant' AND p.failure_kind = 'pre_data_permanent'

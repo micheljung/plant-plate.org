@@ -311,7 +311,26 @@ class RequestRepositoryTest {
   }
 
   @Test
-  fun aSubmissionWipesTheReplyToAddressOfARequestThatGetsNoMail() = runBlocking<Unit> {
+  fun anApprovalWipesTheReplyToAddressOfARequestThatGetsNoMail() = runBlocking<Unit> {
+    val requests = requests()
+    requests.confirmAndComplete(assertNotNull(requests.intake("v@mailbox.ch", "info@a.ch")))
+    val recipient = assertNotNull(repo.findByAddress("info@a.ch"))
+    send(outbox.restaurantMails(recipient.id).single().id)
+    assertTrue(submissions.submit(recipient.upload_token, null, null))
+    assertTrue(submissions.approve(submissions.listPending(1).single().id))
+
+    val token = assertNotNull(requests.intake("w@mailbox.ch", "info@a.ch", reply = true))
+    val id = requestId(token)
+    sendConfirm(id)
+    requests.confirmAndComplete(token)
+    assertNull(mail(id, MailKind.Restaurant))
+    requests.wipeDone()
+    assertNull(requests.emailEnc(id))
+  }
+
+  /** A pending proof stops no mail, so a Reply-To address waits for its restaurant mail. */
+  @Test
+  fun aPendingSubmissionKeepsTheReplyToAddressForItsMail() = runBlocking<Unit> {
     val requests = requests()
     requests.confirmAndComplete(assertNotNull(requests.intake("v@mailbox.ch", "info@a.ch")))
     val recipient = assertNotNull(repo.findByAddress("info@a.ch"))
@@ -322,9 +341,9 @@ class RequestRepositoryTest {
     val id = requestId(token)
     sendConfirm(id)
     requests.confirmAndComplete(token)
-    assertNull(mail(id, MailKind.Restaurant))
+    assertNotNull(mail(id, MailKind.Restaurant))
     requests.wipeDone()
-    assertNull(requests.emailEnc(id))
+    assertNotNull(requests.emailEnc(id))
   }
 
   @Test

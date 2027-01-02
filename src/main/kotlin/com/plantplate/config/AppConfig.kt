@@ -69,6 +69,8 @@ data class AppConfig(
   val maxUnconfirmedPerAddress: Int,
   /** `NOTIFY_RETENTION_DAYS`: the longest a consent-(b) address is kept waiting for a listing. */
   val notifyRetention: Duration,
+  /** `PHOTO_RETENTION_DAYS`: the longest a menu photo of a still pending submission is kept. */
+  val photoRetention: Duration,
   val smtp: SmtpConfig,
   val rateLimitPerHour: Int,
   val dailyQueueCap: Int,
@@ -328,6 +330,7 @@ data class AppConfig(
         visitorMailDailyCap = int("VISITOR_MAIL_DAILY_CAP", 200),
         maxUnconfirmedPerAddress = int("MAX_UNCONFIRMED_PER_ADDRESS", 3),
         notifyRetention = Duration.ofDays(int("NOTIFY_RETENTION_DAYS", 365).toLong()),
+        photoRetention = Duration.ofDays(int("PHOTO_RETENTION_DAYS", 30).toLong()),
         smtp = SmtpConfig(
           host = smtpHost,
           port = int("SMTP_PORT", 587),

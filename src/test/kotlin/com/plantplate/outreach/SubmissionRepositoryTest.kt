@@ -11,13 +11,14 @@ import java.time.Duration
 import java.time.Instant
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** Submissions at the SQL level: the uploadable rule, one submission per recipient, decisions from `pending` only. */
+/** Submissions at the SQL level: the uploadable rule, one row per recipient (replaced until approved), decisions from `pending` in the named revision, photo expiry. */
 class SubmissionRepositoryTest {
   private val dir = Files.createTempDirectory("plant-plate-submission").toFile()
   private val path = dir.resolve("test.db").path
@@ -78,20 +79,42 @@ class SubmissionRepositoryTest {
     assertEquals(3L, submissionCount())
   }
 
+  /** A pending answer is replaced by the next upload (revision + 1), and so is a rejected one; an approved one is final. */
   @Test
-  fun aTokenSubmitsOnce() = runBlocking<Unit> {
+  fun aPendingOrRejectedAnswerIsReplacedAndAnApprovedOneIsFinal() = runBlocking<Unit> {
     sent("sent@a.ch")
     val token = tokenOf("sent@a.ch")
-    assertTrue(submissions.submit(token, "https://hiltl.ch/menu", "Zq8note"))
-    assertNull(submissions.findUploadable(token), "used")
-    clock.advance(Duration.ofMinutes(1))
-    assertFalse(submissions.submit(token, "https://other.ch/", "other"))
-    assertEquals(1L, submissionCount())
-    val pending = submissions.listPending(50).single()
+    val id = assertNotNull(repo.findByAddress("sent@a.ch")).id
+    assertTrue(submissions.submit(token, "https://hiltl.ch/menu", "Zq8note", photo = byteArrayOf(9)))
+    assertEquals(Uploadable(id, "Hiltl", "pending", 0), submissions.findUploadable(token))
+    var pending = submissions.listPending(50).single()
     assertEquals(
-      PendingSubmission(pending.id, "Hiltl", "Zürich", "https://hiltl.ch/", "https://hiltl.ch/menu", "Zq8note", clock.millis() - 60_000),
+      PendingSubmission(pending.id, "Hiltl", "Zürich", "https://hiltl.ch/", "https://hiltl.ch/menu", "Zq8note", clock.millis(), true, 0),
       pending,
     )
+    assertContentEquals(byteArrayOf(9), submissions.pendingPhoto(pending.id))
+
+    clock.advance(Duration.ofMinutes(1))
+    assertTrue(submissions.submit(token, null, null, photo = byteArrayOf(7)))
+    assertEquals(1L, submissionCount(), "one row per recipient")
+    pending = submissions.listPending(50).single()
+    assertEquals(listOf<Any?>(null, null, true, 1L), listOf(pending.menuUrl, pending.note, pending.hasPhoto, pending.revision))
+    assertContentEquals(byteArrayOf(7), submissions.pendingPhoto(pending.id, revision = 1))
+    assertNull(submissions.pendingPhoto(pending.id, revision = 0), "the replaced revision's photo is gone")
+    // A decision naming the old revision changes nothing.
+    assertFalse(submissions.reject(pending.id, revision = 0))
+    assertTrue(submissions.reject(pending.id, revision = 1))
+    assertNull(submissions.pendingPhoto(pending.id), "the decision deletes the photo")
+    assertEquals(Uploadable(id, "Hiltl", "rejected", 1), submissions.findUploadable(token))
+
+    clock.advance(Duration.ofMinutes(1))
+    assertTrue(submissions.submit(token, "https://hiltl.ch/menu2", null))
+    pending = submissions.listPending(50).single()
+    assertEquals(listOf<Any?>("https://hiltl.ch/menu2", false, 2L), listOf(pending.menuUrl, pending.hasPhoto, pending.revision))
+    assertTrue(submissions.approve(pending.id, revision = 2))
+    assertNull(submissions.findUploadable(token), "approved: final")
+    assertFalse(submissions.submit(token, "https://other.ch/", "other"))
+    assertEquals(1L, submissionCount())
   }
 
   @Test
@@ -109,9 +132,24 @@ class SubmissionRepositoryTest {
     assertFalse(submissions.approve(second))
     assertFalse(submissions.approve(9999))
     assertEquals(emptyList(), submissions.listPending(50))
-    // A rejected submission keeps its token used.
-    assertNull(submissions.findUploadable(tokenOf("b@a.ch")))
-    assertFalse(submissions.submit(tokenOf("b@a.ch"), null, null))
+    // An approved submission closes its token; a rejected one may submit again.
+    assertNull(submissions.findUploadable(tokenOf("a@a.ch")))
+    assertFalse(submissions.submit(tokenOf("a@a.ch"), null, null))
+    assertEquals("rejected", assertNotNull(submissions.findUploadable(tokenOf("b@a.ch"))).status)
+  }
+
+  @Test
+  fun onlyPhotosPendingPastTheRetentionExpire() = runBlocking<Unit> {
+    val retained = SubmissionRepository(db, clock, Duration.ofDays(2))
+    for (address in listOf("old@a.ch", "new@a.ch", "decided@a.ch")) sent(address)
+    assertTrue(retained.submit(tokenOf("old@a.ch"), null, null, photo = byteArrayOf(1)))
+    assertTrue(retained.submit(tokenOf("decided@a.ch"), null, null, photo = byteArrayOf(2)))
+    assertTrue(retained.reject(retained.listPending(50)[1].id), "decided: the decision already deleted its photo")
+    clock.advance(Duration.ofDays(2).plusMillis(1))
+    assertTrue(retained.submit(tokenOf("new@a.ch"), null, null, photo = byteArrayOf(3)))
+    assertEquals(1L, retained.expirePhotos())
+    assertEquals(0L, retained.expirePhotos())
+    assertEquals(listOf(false, true), retained.listPending(50).map { it.hasPhoto }, "old expired, new kept")
   }
 
   @Test

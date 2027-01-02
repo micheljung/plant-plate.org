@@ -50,7 +50,7 @@ class MaintenanceTest {
   private fun requests(db: Database) =
     RequestRepository(db, clock, VisitorCrypto(Secret(TEST_VISITOR_DATA_KEY), Secret(TEST_VISITOR_HASH_KEY)))
 
-  private fun maintenance(db: Database) = Maintenance(requests(db), outbox(db), registry)
+  private fun maintenance(db: Database) = Maintenance(requests(db), outbox(db), registry, SubmissionRepository(db, clock))
 
   private fun count(db: Database, sql: String): Long =
     db.driver.executeQuery(null, sql, { c -> QueryResult.Value(if (c.next().value) c.getLong(0)!! else 0L) }, 0).value
@@ -101,7 +101,7 @@ class MaintenanceTest {
   }
 
   @Test
-  fun queuedMailsOfAnAnsweredRestaurantAreSkippedAndNotReEnqueued() = runBlocking<Unit> {
+  fun queuedMailsOfAStoppedRestaurantAreSkippedAndNotReEnqueued() = runBlocking<Unit> {
     val db = open()
     val seed = seed(db)
     val row = seed.sent("info@a.ch", business = Business("node/1", "A", null, null))
@@ -110,12 +110,37 @@ class MaintenanceTest {
     val submissions = SubmissionRepository(db, clock)
     assertTrue(submissions.submit(row.upload_token, null, null))
 
+    // A pending proof stops nothing.
+    maintenance(db).runOnce(startup = true)
+    assertEquals(listOf("sent", "queued"), outbox(db).restaurantMails(row.id).map { it.status })
+    assertEquals(0.0, rows("skip_stopped"))
+
+    assertTrue(submissions.approve(submissions.listPending(1).single().id))
     maintenance(db).runOnce(startup = true)
     assertEquals(listOf("sent", "skipped"), outbox(db).restaurantMails(row.id).map { it.status })
-    assertEquals(1.0, rows("skip_answered"))
+    assertEquals(1.0, rows("skip_stopped"))
     maintenance(db).runOnce(startup = true)
     assertEquals(2, outbox(db).restaurantMails(row.id).size)
     assertEquals(0.0, rows("adopt"))
+  }
+
+  @Test
+  fun photosOfSubmissionsPendingPastTheRetentionAreDeleted() = runBlocking<Unit> {
+    val db = open()
+    val seed = seed(db)
+    val row = seed.sent("info@a.ch", business = Business("node/1", "A", null, null))
+    val submissions = SubmissionRepository(db, clock)
+    assertTrue(submissions.submit(row.upload_token, null, null, photo = byteArrayOf(1, 2, 3)))
+    clock.advance(Duration.ofDays(30))
+    maintenance(db).runOnce(startup = false)
+    assertEquals(0.0, rows("expire_photos"), "not older than the retention yet")
+    assertTrue(submissions.listPending(1).single().hasPhoto)
+    clock.advance(Duration.ofMillis(1))
+    maintenance(db).runOnce(startup = false)
+    assertEquals(1.0, rows("expire_photos"))
+    val pending = submissions.listPending(1).single()
+    assertEquals(false, pending.hasPhoto)
+    assertNull(submissions.pendingPhoto(pending.id))
   }
 
   /** A crash right after the confirm UPDATE: no recipient yet. The request is still linked, counted and mailed. */

@@ -119,7 +119,7 @@ fun Route.configureAdminReview(
   }
 
   route("/submissions/{id}") {
-    for ((action, decide) in listOf<Pair<String, suspend (Long) -> Boolean>>("approve" to submissions::approve, "reject" to submissions::reject)) {
+    for ((action, decide) in listOf<Pair<String, suspend (Long) -> Boolean>>("approve" to { submissions.approve(it) }, "reject" to { submissions.reject(it) })) {
       post("/$action") {
         val ui = call.uiLang()
         val id = call.parameters["id"]?.toLongOrNull()
@@ -128,9 +128,12 @@ fun Route.configureAdminReview(
         if (!decide(id)) {
           return@post call.respondHtml(HttpStatusCode.Conflict) { submissionNotPendingPage(ui, call.adminSession) }
         }
-        // An approval lists the restaurant: queue the notify mails of its consenting visitors
-        // (idempotent; Maintenance repeats it after a crash).
-        if (action == "approve") requests.enqueueNotifications()
+        // An approval lists the restaurant and stops its mail: skip its queued restaurant mails and queue
+        // the notify mails of its consenting visitors (both idempotent; Maintenance repeats them after a crash).
+        if (action == "approve") {
+          outbox.skipStopped()
+          requests.enqueueNotifications()
+        }
         call.seeOther(ui, "/admin")
       }
     }

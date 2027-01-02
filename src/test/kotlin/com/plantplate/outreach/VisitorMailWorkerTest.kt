@@ -310,7 +310,7 @@ class VisitorMailWorkerTest {
       requests.confirmAndComplete(token)
       requests.confirmAndComplete(broken)
       execute("UPDATE request SET email_enc = 'AQ==' WHERE id = ${id(broken)}")
-      val maintenance = Maintenance(requests, t.outbox, registry)
+      val maintenance = Maintenance(requests, t.outbox, registry, t.submissions)
       maintenance.runOnce(startup = true)
       worker().processDue()
       maintenance.runOnce(startup = false)

@@ -236,20 +236,66 @@ class OutboxRepositoryTest {
 
   // --- stop on answer and on pre_data_permanent ----------------------------------------------
 
-  @Test
-  fun aSubmissionStopsQueuedAndFutureMails() = runBlocking<Unit> {
-    val row = seed.sent("info@a.ch", business = Business("node/1", "A", null, null))
+  /** A sent restaurant mail plus one more queued for a further request; returns the recipient and the queued mail id. */
+  private suspend fun sentAndQueued(address: String): Pair<com.plantplate.db.Recipient, Long> {
+    val row = seed.sent(address, business = Business("node/1", "A", null, null))
     clock.advance(Duration.ofMinutes(1))
-    val queued = checkNotNull(anotherRequest("info@a.ch"))
-    assertTrue(submissions.submit(row.upload_token, null, null))
+    return row to checkNotNull(anotherRequest(address))
+  }
 
-    // The claim refuses at once; skipAnswered then skips the row, and no new mail is enqueued.
+  private fun execute(sql: String) = db.driver.execute(null, sql, 0)
+
+  @Test
+  fun aPendingOrRejectedSubmissionStopsNoMail() = runBlocking<Unit> {
+    val (row, queued) = sentAndQueued("info@a.ch")
+    assertTrue(submissions.submit(row.upload_token, "https://a.ch/menu", null))
+    assertEquals(listOf(queued), due())
+    assertEquals(0L, outbox.skipStopped())
+    assertTrue(submissions.reject(submissions.listPending(1).single().id))
+    assertEquals(0L, outbox.skipStopped())
+    assertTrue(outbox.claim(queued) && outbox.markSent(queued))
+    clock.advance(Duration.ofMinutes(1))
+    assertTrue(anotherRequest("info@a.ch") != null, "a further request is still mailed")
+  }
+
+  @Test
+  fun anApprovedSubmissionStopsQueuedAndFutureMails() = runBlocking<Unit> {
+    val (row, queued) = sentAndQueued("info@a.ch")
+    assertTrue(submissions.submit(row.upload_token, "https://a.ch/menu", null))
+    assertTrue(submissions.approve(submissions.listPending(1).single().id))
+
+    // Neither selected nor claimable; skipStopped then skips the row, and no new mail is enqueued.
     assertTrue(due().isEmpty())
     assertFalse(outbox.claim(queued))
-    assertEquals(1L, outbox.skipAnswered())
+    assertEquals(1L, outbox.skipStopped())
     assertEquals("skipped", outbox.restaurantMails(row.id).last().status)
-    assertEquals(0L, outbox.skipAnswered())
+    assertEquals(0L, outbox.skipStopped())
     assertNull(anotherRequest("info@a.ch"))
+  }
+
+  @Test
+  fun anOptOutStopsQueuedAndFutureMailsWithoutASubmission() = runBlocking<Unit> {
+    val (row, queued) = sentAndQueued("info@a.ch")
+    assertTrue(repo.optOut(row.upload_token))
+    assertFalse(repo.optOut(row.upload_token), "a repeat changes nothing")
+    assertTrue(due().isEmpty())
+    assertFalse(outbox.claim(queued))
+    assertEquals(1L, outbox.skipStopped())
+    assertNull(anotherRequest("info@a.ch"))
+  }
+
+  /** A restaurant mailed under the old text (old_promise_at, migration B7) is stopped by any submission. */
+  @Test
+  fun anOldPromiseRecipientIsStoppedByAnySubmissionAlsoAfterTheUpgrade() = runBlocking<Unit> {
+    val (row, queued) = sentAndQueued("info@a.ch")
+    execute("UPDATE recipient SET old_promise_at = 1 WHERE id = ${row.id}")
+    assertEquals(listOf(queued), due(), "no submission yet: still mailed")
+    assertTrue(submissions.submit(row.upload_token, null, "a note"))
+    assertTrue(due().isEmpty())
+    assertFalse(outbox.claim(queued))
+    assertEquals(1L, outbox.skipStopped())
+    assertTrue(submissions.reject(submissions.listPending(1).single().id))
+    assertNull(anotherRequest("info@a.ch"), "a rejected submission still stops it")
   }
 
   @Test

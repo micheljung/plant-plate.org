@@ -1,7 +1,9 @@
--- A business's answer to its mail (schema v3): it confirms that it offers clearly labelled vegan
--- options, optionally with a menu URL or a short note. One submission per recipient (UNIQUE), so a
--- token is used once; an admin approves or rejects it. Nothing about the submitter is stored. All
--- times are epoch millis UTC.
+-- A business's answer to its mail (schema v3): it confirms that it offers clearly labelled plant-based
+-- dishes, with a menu URL or a photo of the menu (photo, schema v7) and an optional short note. One row
+-- per recipient (UNIQUE): a pending or rejected answer is replaced by the next upload through the same
+-- token (revision + 1), an approved one is final. An admin approves or rejects it; the decision and
+-- PHOTO_RETENTION_DAYS delete the photo. Nothing about the submitter is stored. photo and revision were
+-- added in schema v7 by ALTER TABLE and stay the last columns in that order. All times are epoch millis UTC.
 CREATE TABLE IF NOT EXISTS submission (
   id INTEGER PRIMARY KEY,
   recipient_id INTEGER NOT NULL UNIQUE REFERENCES recipient(id),
@@ -9,15 +11,34 @@ CREATE TABLE IF NOT EXISTS submission (
   note TEXT,
   status TEXT NOT NULL CHECK (status IN ('pending','approved','rejected')),
   created_at INTEGER NOT NULL,
-  decided_at INTEGER
+  decided_at INTEGER,
+  photo BLOB,
+  revision INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS submission_status ON submission(status, created_at);
 
 -- Read-only check for the upload page: a named recipient one of whose restaurant mails may have been
--- delivered (sent, or failed at or after DATA) and that has no submission yet.
+-- delivered (sent, or failed at or after DATA) and whose answer is not approved; with the status and
+-- revision of its answer (NULL: none yet).
 findUploadable:
-SELECT r.id, r.business_name
+SELECT r.id, r.business_name, s.status, s.revision
+FROM recipient r LEFT JOIN submission s ON s.recipient_id = r.id
+WHERE r.upload_token = :token
+  AND r.business_name IS NOT NULL
+  AND EXISTS (
+    SELECT 1 FROM outbox o
+    WHERE o.recipient_id = r.id AND o.kind = 'restaurant'
+      AND (o.status = 'sent' OR (o.status = 'failed' AND o.failure_kind IN ('post_data','interrupted')))
+  )
+  AND (s.status IS NULL OR s.status <> 'approved');
+
+-- One statement: a pending submission for an uploadable recipient, or the replacement of its pending or
+-- rejected one (pending again, undecided, revision + 1); 0 rows for an unknown token, a non-uploadable
+-- row or an approved answer.
+upsertSubmission:
+INSERT INTO submission (recipient_id, menu_url, note, photo, status, created_at)
+SELECT r.id, :menuUrl, :note, :photo, 'pending', :now
 FROM recipient r
 WHERE r.upload_token = :token
   AND r.business_name IS NOT NULL
@@ -26,40 +47,38 @@ WHERE r.upload_token = :token
     WHERE o.recipient_id = r.id AND o.kind = 'restaurant'
       AND (o.status = 'sent' OR (o.status = 'failed' AND o.failure_kind IN ('post_data','interrupted')))
   )
-  AND NOT EXISTS (SELECT 1 FROM submission s WHERE s.recipient_id = r.id);
+ON CONFLICT(recipient_id) DO UPDATE SET
+  menu_url = excluded.menu_url, note = excluded.note, photo = excluded.photo, status = 'pending',
+  created_at = excluded.created_at, decided_at = NULL, revision = submission.revision + 1
+WHERE submission.status <> 'approved';
 
--- One statement: inserts a pending submission for an uploadable recipient; 0 rows for an unknown
--- token, a non-uploadable row or a resubmit.
-insertSubmission:
-INSERT INTO submission (recipient_id, menu_url, note, status, created_at)
-SELECT r.id, :menuUrl, :note, 'pending', :now
-FROM recipient r
-WHERE r.upload_token = :token
-  AND r.business_name IS NOT NULL
-  AND EXISTS (
-    SELECT 1 FROM outbox o
-    WHERE o.recipient_id = r.id AND o.kind = 'restaurant'
-      AND (o.status = 'sent' OR (o.status = 'failed' AND o.failure_kind IN ('post_data','interrupted')))
-  )
-ON CONFLICT(recipient_id) DO NOTHING;
-
--- Admin review: pending submissions with the business fields and the first send date, oldest first.
+-- Admin review: pending submissions with the business fields, the first send date, whether a photo is
+-- stored (never the photo itself) and the revision the decision must name, oldest first.
 listPending:
 SELECT s.id, r.business_name, r.business_city, r.business_website, s.menu_url, s.note,
-  (SELECT min(o.sent_at) FROM outbox o WHERE o.recipient_id = r.id AND o.kind = 'restaurant') AS sent_at
+  (SELECT min(o.sent_at) FROM outbox o WHERE o.recipient_id = r.id AND o.kind = 'restaurant') AS sent_at,
+  s.photo IS NOT NULL AS has_photo, s.revision, s.created_at
 FROM submission s JOIN recipient r ON r.id = s.recipient_id
 WHERE s.status = 'pending'
 ORDER BY s.created_at, s.id
 LIMIT :limit;
 
--- Only a pending submission can be decided.
-decide:
-UPDATE submission SET status = :status, decided_at = :now
-WHERE id = :id AND status = 'pending';
+-- The photo of a pending submission, optionally only of revision :revision; none once decided or expired.
+pendingPhoto:
+SELECT photo FROM submission
+WHERE id = :id AND status = 'pending' AND photo IS NOT NULL AND (:revision IS NULL OR revision = :revision);
 
--- Read-only: whether the recipient behind the token has already submitted (a resubmit answers the
--- thanks page again; an unknown token the neutral page).
-hasSubmission:
-SELECT EXISTS (
-  SELECT 1 FROM submission s JOIN recipient r ON r.id = s.recipient_id WHERE r.upload_token = :token
-);
+-- Only a pending submission can be decided, and only in the revision the admin saw (NULL: any); the
+-- decision deletes the photo in the same statement.
+decide:
+UPDATE submission SET status = :status, decided_at = :now, photo = NULL
+WHERE id = :id AND status = 'pending' AND (:revision IS NULL OR revision = :revision);
+
+-- PHOTO_RETENTION_DAYS: the photo of a submission still pending since before :cutoff is deleted.
+expirePhotos:
+UPDATE submission SET photo = NULL
+WHERE status = 'pending' AND photo IS NOT NULL AND created_at < :cutoff;
+
+-- Gauge: the age basis of the oldest pending submission.
+oldestPendingCreatedAt:
+SELECT min(created_at) AS oldest FROM submission WHERE status = 'pending';

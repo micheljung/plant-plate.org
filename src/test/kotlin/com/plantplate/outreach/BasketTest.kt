@@ -186,7 +186,7 @@ class BasketTest {
     }
     val db = open()
     val requests = repo(db)
-    Maintenance(requests, outbox(db), SimpleMeterRegistry()).runOnce(startup = true)
+    Maintenance(requests, outbox(db), SimpleMeterRegistry(), SubmissionRepository(db, clock)).runOnce(startup = true)
     assertEquals(1L, count(db, "SELECT count(*) FROM outbox WHERE kind = 'confirm'"))
     val hash = db.driver.executeQuery(null, "SELECT confirm_hash FROM request WHERE confirm_hash IS NOT NULL", { c ->
       c.next()
@@ -210,7 +210,7 @@ class BasketTest {
     }
     val requests = repo(seed)
     assertEquals(1L, confirmed(seed))
-    Maintenance(requests, outbox(seed), SimpleMeterRegistry()).runOnce(startup = true)
+    Maintenance(requests, outbox(seed), SimpleMeterRegistry(), SubmissionRepository(seed, clock)).runOnce(startup = true)
     assertEquals(1L, restaurantMails(seed))
 
     val repeat = requests.confirmAndCompleteAll(token)

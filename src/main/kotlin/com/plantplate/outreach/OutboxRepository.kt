@@ -159,8 +159,8 @@ class OutboxRepository(
   /** Startup: every `sending` row becomes `failed/interrupted` and is never resent. */
   suspend fun failInterrupted(): Long = db.io { queries.failInterrupted(now = clock.millis()).value }
 
-  /** Queued restaurant mails of restaurants with a submission become `skipped`; returns their number. */
-  suspend fun skipAnswered(): Long = db.io { queries.skipAnswered(now = clock.millis()).value }
+  /** Queued restaurant mails of restaurants whose mail is stopped (`mail_stopped`) become `skipped`; returns their number. */
+  suspend fun skipStopped(): Long = db.io { queries.skipStopped(now = clock.millis()).value }
 
   /** D5 daily send-cap count of [kinds] since [since] (epoch millis), by `last_attempt_at`. */
   suspend fun countSendCapSince(since: Long, kinds: Set<MailKind>): Long =

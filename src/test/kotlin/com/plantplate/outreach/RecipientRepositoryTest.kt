@@ -236,7 +236,7 @@ class RecipientRepositoryTest {
     assertEquals("queued", reopened.seed.mail("info@restaurant.ch").status)
     assertEquals("en", row.language)
     assertEquals(QueueResult.AlreadyContacted, reopened.seed.enqueue("info@restaurant.ch", "de"))
-    assertEquals(6L, userVersion())
+    assertEquals(7L, userVersion())
   }
 
   @Test
@@ -281,7 +281,7 @@ class RecipientRepositoryTest {
 
     val reopened = repo(openDb())
     assertEquals(expected, indexNames())
-    assertEquals(6L, userVersion())
+    assertEquals(7L, userVersion())
     assertNotNull(reopened.findByAddress("info@restaurant.ch"))
     // The re-run adopted nothing twice: still one request and one restaurant mail.
     assertEquals(1, reopened.outbox.restaurantMails(reopened.idOf("info@restaurant.ch")).size)
@@ -320,8 +320,9 @@ class RecipientRepositoryTest {
 
   /**
    * The bar segments split the sent rows: replied (approved, named, not delisted), no reaction (the
-   * no-reaction list) and open (every other sent row). An approved `failed post_data` row is in the
-   * catalogue but in no segment; a queued row counts nowhere.
+   * no-reaction list: no pending or approved submission, not opted out; a rejected one counts) and open
+   * (every other sent row). An approved `failed post_data` row is in the catalogue but in no segment; a
+   * queued row counts nowhere.
    */
   @Test
   fun landingCountsAndListsFollowTheListingRules() = runBlocking<Unit> {
@@ -332,7 +333,7 @@ class RecipientRepositoryTest {
     repo.sent("listed@b.ch", "Listed") // replied
     repo.sent("nameless@c.ch", null) // open at any age
     repo.sent("delisted@d.ch", "Delisted") // approved but delisted: open
-    repo.sent("rejected@e.ch", "Rejected") // open
+    repo.sent("rejected@e.ch", "Rejected") // no reaction after 30 days
     repo.sent("pending@f.ch", "Pending") // open
     repo.seed.failed("failed@g.ch", TerminalFailure.PostData, business = Business("node/7", "Failed", null, null)) // approved: catalogue only
     repo.seed.queued("queued@h.ch", business = Business("node/8", "Queued", null, null)) // nowhere
@@ -348,10 +349,13 @@ class RecipientRepositoryTest {
     // A delisted non-responder, so delisting is checked on both lists.
     repo.sent("silentdelisted@i.ch", "Silent Delisted")
     assertTrue(repo.delist(repo.idOf("silentdelisted@i.ch")))
+    // Opted out: open at any age, never on the no-reaction list.
+    repo.sent("optout@k.ch", "Opted Out")
+    assertTrue(repo.optOut(repo.tokenOf("optout@k.ch")))
 
     val fresh = repo.landingCounts()
-    assertEquals(LandingCounts(sent = 7, catalogue = 2, noReaction = 0, replied = 1), fresh)
-    assertEquals(6L, fresh.open)
+    assertEquals(LandingCounts(sent = 8, catalogue = 2, noReaction = 0, replied = 1), fresh)
+    assertEquals(7L, fresh.open)
     assertEquals(
       listOf(Listing("Failed", null, null, "https://menu.ch/"), Listing("Listed", "Zürich", "https://listed.ch/", "https://menu.ch/")),
       repo.catalogue(0),
@@ -364,12 +368,15 @@ class RecipientRepositoryTest {
     repo.sent("young@j.ch", "Young")
     clock.advance(Duration.ofDays(5))
     val counts = repo.landingCounts()
-    assertEquals(LandingCounts(sent = 8, catalogue = 2, noReaction = 1, replied = 1), counts)
-    // Young, nameless, delisted, rejected, pending, silent delisted.
+    assertEquals(LandingCounts(sent = 9, catalogue = 2, noReaction = 2, replied = 1), counts)
+    // Young, nameless, delisted, pending, silent delisted, opted out.
     assertEquals(6L, counts.open)
     assertEquals(counts.sent, counts.replied + counts.open + counts.noReaction)
-    assertEquals(listOf(Listing("Silent", "Zürich", "https://silent.ch/", requests = 1)), repo.noReaction(0))
-    assertEquals(1L, repo.countNoReaction())
+    assertEquals(
+      listOf(Listing("Rejected", "Zürich", "https://rejected.ch/", requests = 1), Listing("Silent", "Zürich", "https://silent.ch/", requests = 1)),
+      repo.noReaction(0),
+    )
+    assertEquals(2L, repo.countNoReaction())
   }
 
   @Test

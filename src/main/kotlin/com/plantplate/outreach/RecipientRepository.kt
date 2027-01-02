@@ -97,6 +97,12 @@ class RecipientRepository(
     return io { queries.markOpened(now = clock.millis(), token = token).value == 1L }
   }
 
+  /**
+   * The restaurant behind [token] asks for no further mail (`mail_stopped`); false for an unknown token
+   * or a repeat. The caller skips its queued mails ([OutboxRepository.skipStopped]).
+   */
+  suspend fun optOut(token: String): Boolean = io { queries.optOut(now = clock.millis(), token = token).value == 1L }
+
   /** Sent, catalogue, non-responder and replied counts in one statement. */
   suspend fun landingCounts(): LandingCounts = io {
     queries.landingCounts(noReactionCutoff()).executeAsOne().let { LandingCounts(it.sent, it.catalogue, it.noReaction, it.replied) }

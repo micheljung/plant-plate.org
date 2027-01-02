@@ -70,7 +70,7 @@ class NoReactionTest {
   }
 
   @Test
-  fun anySubmissionDelistingFailureOrMissingNameKeepsABusinessOff() = testApplication {
+  fun aPendingOrApprovedSubmissionOptOutDelistingFailureOrMissingNameKeepsABusinessOff() = testApplication {
     install(t)
     t.sentBusiness("zq8a@silent.ch", "Silent Place")
     submitted("zq8b@pending.ch", "Pending Place", null)
@@ -86,15 +86,19 @@ class NoReactionTest {
     assertEquals(1, t.outbox.failInterrupted())
     // Queued but never sent.
     t.seed.queued("zq8j@queued.ch", business = Business("node/9", "Queued Place", null, null))
+    // Opted out: never mailed again, not listed, and not on the no-reaction list.
+    val optedOut = t.sentBusiness("zq8k@optout.ch", "Opted Out Place")
+    assertTrue(t.repo.optOut(optedOut.upload_token))
 
     t.clock.advance(Duration.ofDays(60))
-    assertEquals(listOf("Silent Place"), listed())
+    // A rejected proof is no answer: the business is back on the list.
+    assertEquals(listOf("Rejected Place", "Silent Place"), listed())
     val catalogue = names(client.get("/catalogue").bodyAsText())
-    assertEquals(listOf("Approved Place"), catalogue, "a rejected one is in neither list")
+    assertEquals(listOf("Approved Place"), catalogue, "pending, rejected and opted-out ones are not in the catalogue")
     val landing = client.get("/").bodyAsText()
-    assertEquals(1, landingCount(landing, "no-reaction-count"))
+    assertEquals(2, landingCount(landing, "no-reaction-count"))
     assertEquals(1, landingCount(landing, "catalogue-count"))
-    assertEquals(6, landingCount(landing, "sent-count"), "delisted and nameless rows still count as sent")
+    assertEquals(7, landingCount(landing, "sent-count"), "delisted, nameless and opted-out rows still count as sent")
   }
 
   @Test

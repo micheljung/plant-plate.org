@@ -41,11 +41,12 @@ private val UploadHeaders = createRouteScopedPlugin("UploadHeaders") {
  * The page behind a mail's `{{Upload-URL}}` (`/upload/<token>`): the business confirms that it
  * offers clearly labelled plant-based options, optionally with a menu URL (rule W) and a short note; an
  * admin then approves or rejects the submission. Only a named recipient whose mail may have been
- * delivered and that has not submitted yet gets the form ([SubmissionRepository.findUploadable]);
- * every other token (malformed, unknown, nameless, not sent, used) gets one neutral page. `GET`
+ * delivered and whose answer is not approved gets the form ([SubmissionRepository.findUploadable]);
+ * every other token (malformed, unknown, nameless, not sent, approved) gets one neutral page. `GET`
  * never writes. `POST` checks, in order: the per-IP [UploadRateLimit], same origin, the honeypot,
- * the token, the fields (400 with the form again), then inserts one pending submission; a resubmit
- * answers the thanks page and inserts nothing.
+ * the token, the fields (400 with the form again), then stores one pending submission, replacing a
+ * pending or rejected one. A submission stops no mail by itself; only for a restaurant that may have
+ * read the old mail text (`old_promise_at`) does it, so its queued mails are skipped at once.
  *
  * Metrics carry the outcome only (`upload_total{outcome}`); nothing about the token, the business or
  * the submitted values is logged.
@@ -84,14 +85,10 @@ fun Application.configureUpload(
           val params = call.receiveParameters()
           // 2. Honeypot, first among the form checks: a bot gets the thanks page and nothing happens.
           if (!params["website"].isNullOrEmpty()) return@post call.respondHtml { uploadThanksPage(ui) }
-          // 3. The token: a used one answers the thanks page again, any other the neutral page.
+          // 3. The token: any token without a form gets the neutral page.
           val token = call.parameters["token"]?.takeIf { TOKEN_FORMAT.matches(it) }
           val uploadable = token?.let { submissions.findUploadable(it) }
           if (token == null || uploadable == null) {
-            if (token != null && submissions.hasSubmission(token)) {
-              counted("duplicate")
-              return@post call.respondHtml { uploadThanksPage(ui) }
-            }
             counted("neutral")
             return@post call.respondHtml { neutralUploadPage(ui) }
           }
@@ -109,12 +106,15 @@ fun Application.configureUpload(
               uploadFormPage(ui, token, uploadable.name, form.copy(invalid = true))
             }
           }
-          // 5. One statement; false when a concurrent submit came first.
-          val inserted = submissions.submit(token, menuUrl, form.note.takeIf { it.isNotEmpty() })
-          counted(if (inserted) "submitted" else "duplicate")
-          // The restaurant has answered: its queued restaurant mails are never sent (the claim
-          // re-checks it, Maintenance repeats this after a crash).
-          if (inserted) outbox.skipAnswered()
+          // 5. One statement; false when an approval came first.
+          if (!submissions.submit(token, menuUrl, form.note.takeIf { it.isNotEmpty() })) {
+            counted("neutral")
+            return@post call.respondHtml { neutralUploadPage(ui) }
+          }
+          counted("submitted")
+          // Stops the queued mails of a restaurant the submission stops (mail_stopped: the old promise);
+          // the claim re-checks it, Maintenance repeats this after a crash.
+          outbox.skipStopped()
           call.respondHtml { uploadThanksPage(ui) }
         }
       }

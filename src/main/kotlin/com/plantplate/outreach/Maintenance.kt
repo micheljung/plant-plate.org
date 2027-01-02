@@ -17,16 +17,18 @@ class Maintenance(
   private val requests: RequestRepository,
   private val outbox: OutboxRepository,
   private val registry: MeterRegistry,
+  private val submissions: SubmissionRepository,
 ) {
   /**
-   * In this order: link and enqueue confirmed requests; skip queued restaurant mails of restaurants that have answered; purge expired unconfirmed requests;
+   * In this order: link and enqueue confirmed requests; skip queued restaurant mails of restaurants whose
+   * mail is stopped (`mail_stopped`); purge expired unconfirmed requests;
    * add missing confirm mails; queue notifications of listed restaurants; skip those of delisted
-   * ones; then delete the confirm tokens and visitor addresses no mail needs any more, and addresses
-   * past `NOTIFY_RETENTION_DAYS`.
+   * ones; then delete the confirm tokens and visitor addresses no mail needs any more, addresses
+   * past `NOTIFY_RETENTION_DAYS` and menu photos past `PHOTO_RETENTION_DAYS`.
    */
   suspend fun runOnce(startup: Boolean) {
     count("reconcile_confirmed", requests.reconcileConfirmed(startup))
-    count("skip_answered", outbox.skipAnswered())
+    count("skip_stopped", outbox.skipStopped())
     count("purge_expired", requests.purgeExpired())
     count("reconcile_unconfirmed", requests.reconcileUnconfirmed())
     count("enqueue_notifications", requests.enqueueNotifications())
@@ -34,6 +36,7 @@ class Maintenance(
     count("wipe_confirm_tokens", requests.wipeConfirmTokens())
     count("wipe_done", requests.wipeDone())
     count("wipe_expired_consent", requests.wipeExpiredConsent())
+    count("expire_photos", submissions.expirePhotos())
   }
 
   suspend fun run(interval: Duration) {

@@ -111,8 +111,9 @@ class UploadTest {
   @Test
   fun everyOtherTokenGetsOneNeutralPage() = testApplication {
     install(t)
-    val used = sent("used@zq8.ch")
-    assertEquals(HttpStatusCode.OK, post(used).status)
+    val approved = sent("used@zq8.ch")
+    assertEquals(HttpStatusCode.OK, post(approved).status)
+    assertTrue(t.submissions.approve(t.submissions.listPending(1).single().id))
     val tokens = listOf(
       "abc",
       "A".repeat(23),
@@ -122,7 +123,7 @@ class UploadTest {
       queue("queued@zq8.ch"),
       queue("sending@zq8.ch").also { t.outbox.claim(t.seed.mail("sending@zq8.ch").id) },
       queue("exhausted@zq8.ch").also { t.seed.fail("exhausted@zq8.ch", TerminalFailure.RetryExhausted) },
-      used,
+      approved,
     )
     var neutral: ByteArray? = null
     for (token in tokens) {
@@ -158,20 +159,24 @@ class UploadTest {
     assertTrue(submissions().isEmpty())
   }
 
+  /** A restaurant mailed under the old text (old_promise_at) that submits has its queued mails skipped at once; any other keeps them. */
   @Test
-  fun aSubmissionSkipsTheRestaurantsQueuedMailsAtOnce() = testApplication {
+  fun aSubmissionSkipsQueuedMailsOnlyOfAnOldPromiseRestaurant() = testApplication {
     install(t)
-    val token = sent("info@zq8.ch")
-    val queuedMail = checkNotNull(t.requests.intake("v@mailbox.ch", "info@zq8.ch"))
-      .let { t.requests.confirmAndComplete(it) }
-    assertNotNull(queuedMail.requestId)
-    assertEquals(listOf("sent", "queued"), t.outbox.restaurantMails(t.seed.recipient("info@zq8.ch").id).map { it.status })
-    assertEquals(HttpStatusCode.OK, post(token).status)
-    assertEquals(listOf("sent", "skipped"), t.outbox.restaurantMails(t.seed.recipient("info@zq8.ch").id).map { it.status })
+    for ((address, oldPromise) in listOf("info@zq8.ch" to false, "old@zq8.ch" to true)) {
+      val token = sent(address)
+      val queuedMail = checkNotNull(t.requests.intake("v-$address", address)).let { t.requests.confirmAndComplete(it) }
+      assertNotNull(queuedMail.requestId)
+      if (oldPromise) t.db.driver.execute(null, "UPDATE recipient SET old_promise_at = 1 WHERE address = '$address'", 0)
+      assertEquals(listOf("sent", "queued"), t.outbox.restaurantMails(t.seed.recipient(address).id).map { it.status })
+      assertEquals(HttpStatusCode.OK, post(token).status)
+      val expected = if (oldPromise) "skipped" else "queued"
+      assertEquals(listOf("sent", expected), t.outbox.restaurantMails(t.seed.recipient(address).id).map { it.status }, address)
+    }
   }
 
   @Test
-  fun postInsertsOnePendingSubmissionAndAResubmitNothing() = testApplication {
+  fun postStoresOnePendingSubmissionAndAResubmitReplacesIt() = testApplication {
     install(t)
     val token = sent("info@zq8.ch")
     val response = post(token, menuUrl = "  https://zq8.ch/menu  ", note = "  Zq8note\u0007 line\r\nnext \u0000 ")
@@ -184,9 +189,9 @@ class UploadTest {
     val again = post(token, menuUrl = "https://other.example/")
     assertEquals(HttpStatusCode.OK, again.status)
     assertContentEquals(thanks, again.bodyAsBytes())
-    assertEquals(1, submissions().size)
-    // The token is used: the form is gone.
-    assertFalse(checkbox in client.get("/upload/$token").bodyAsText())
+    assertEquals(listOf(listOf("pending", "https://other.example/", null)), submissions(), "replaced, one row")
+    // While it is pending, the form stays.
+    assertTrue(checkbox in client.get("/upload/$token").bodyAsText())
 
     // Menu URL and note are optional.
     val bare = sent("bare@zq8.ch")

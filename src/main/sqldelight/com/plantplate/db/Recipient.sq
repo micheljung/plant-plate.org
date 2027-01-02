@@ -1,8 +1,10 @@
 -- All times are epoch millis UTC. Every statement is IF NOT EXISTS so that Schema.create is
 -- re-runnable on a partly created file (see Database.open). pixel_token and opened_at were added
 -- in schema v2, osm_ref, business_name, business_city, business_website and delisted_at in schema v3,
--- all by ALTER TABLE: they are nullable, stay the last columns and keep the order of the ALTERs
--- (Database.ensureSchema). The business columns are set only by a visitor confirm.
+-- opted_out_at and old_promise_at in schema v7, all by ALTER TABLE: they are nullable, stay the last columns and keep the order of the ALTERs
+-- (Database.ensureSchema). The business columns are set only by a visitor confirm. opted_out_at: the
+-- restaurant asked for no further mail (/optout); old_promise_at: it may have read the pre-v7 mail text,
+-- so any submission stops its mail (migration B7, the mail_stopped view).
 -- Since schema v4 a recipient is the restaurant identity only: its mails are outbox rows. The send
 -- columns (status, failure_kind, attempts, next_attempt_at, updated_at, sent_at) are frozen: new rows
 -- carry the filler status 'failed', failure_kind 'internal', next_attempt_at = created_at, inert to a
@@ -27,7 +29,9 @@ CREATE TABLE IF NOT EXISTS recipient (
   business_name TEXT,
   business_city TEXT,
   business_website TEXT,
-  delisted_at INTEGER
+  delisted_at INTEGER,
+  opted_out_at INTEGER,
+  old_promise_at INTEGER
 );
 
 CREATE INDEX IF NOT EXISTS recipient_status_next_attempt ON recipient(status, next_attempt_at);
@@ -47,6 +51,24 @@ CREATE INDEX IF NOT EXISTS recipient_osm_ref ON recipient(osm_ref);
 freezeBackfilled:
 UPDATE recipient SET status = 'failed', failure_kind = 'internal'
 WHERE status IN ('queued','sending') AND EXISTS (SELECT 1 FROM outbox o WHERE o.recipient_id = recipient.id);
+
+-- Migration B7 (Database.ensureSchema, only while user_version < 7, after the outbox backfill): every
+-- recipient one of whose restaurant mails may have been delivered under the old text (sent, sending, or
+-- failed at or after DATA) keeps the old promise "we stop after your reply". Guarded, so a re-run changes nothing.
+markOldPromise:
+UPDATE recipient SET old_promise_at = :now
+WHERE old_promise_at IS NULL
+  AND EXISTS (
+    SELECT 1 FROM outbox o
+    WHERE o.recipient_id = recipient.id AND o.kind = 'restaurant'
+      AND (o.status IN ('sent','sending') OR (o.status = 'failed' AND o.failure_kind IN ('post_data','interrupted')))
+  );
+
+-- The restaurant behind an upload token asks for no further mail (POST /optout); 0 rows for an unknown
+-- token or a repeat.
+optOut:
+UPDATE recipient SET opted_out_at = :now
+WHERE upload_token = :token AND opted_out_at IS NULL;
 
 findByAddress:
 SELECT * FROM recipient WHERE address = ?;
@@ -102,7 +124,10 @@ WHERE pixel_token = :token AND opened_at IS NULL;
 -- Landing page: restaurants mailed, catalogue entries, non-responders and replied ones in one
 -- statement. "Mailed" is a sent restaurant mail; a non-responder dates from its first one of a
 -- visitor-requested request (origin 'visitor', or 'legacy' with a business), so an old admin mail to a
--- restaurant a visitor named later never dates it. catalogue
+-- restaurant a visitor named later never dates it, and has neither opted out nor a pending or approved
+-- submission (a rejected one does not count as an answer). The non-responder predicate is its own, not
+-- mail_stopped: a pending proof is an answer although it does not stop mail, and a rejected one is none
+-- even where the old promise stops mail. catalogue
 -- and noReaction equal the row totals of listCatalogue and listNoReaction; replied is the part of the
 -- catalogue that is also mailed (a failed post_data mail can be approved, too).
 landingCounts:
@@ -116,7 +141,8 @@ SELECT
       AND (SELECT min(o.sent_at) FROM outbox o JOIN request q ON q.id = o.request_id
         WHERE o.recipient_id = r.id AND o.kind = 'restaurant' AND o.status = 'sent'
           AND (q.origin = 'visitor' OR (q.origin = 'legacy' AND q.business_name IS NOT NULL))) <= :cutoff
-      AND NOT EXISTS (SELECT 1 FROM submission s WHERE s.recipient_id = r.id)) AS noReaction,
+      AND r.opted_out_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM submission s WHERE s.recipient_id = r.id AND s.status IN ('pending','approved'))) AS noReaction,
   (SELECT count(*) FROM recipient r JOIN submission s ON s.recipient_id = r.id
     WHERE s.status = 'approved' AND r.business_name IS NOT NULL AND r.delisted_at IS NULL
       AND EXISTS (SELECT 1 FROM outbox o WHERE o.recipient_id = r.id AND o.kind = 'restaurant' AND o.status = 'sent')) AS replied;
@@ -138,8 +164,9 @@ countCatalogue:
 SELECT count(*) FROM recipient r JOIN submission s ON s.recipient_id = r.id
 WHERE s.status = 'approved' AND r.business_name IS NOT NULL AND r.delisted_at IS NULL;
 
--- Public non-responder list: named, not delisted, first visitor-requested restaurant mail (see
--- landingCounts) sent at or before the cutoff, no submission of any status. Business fields only, no dates.
+-- Public non-responder list: named, not delisted, not opted out, first visitor-requested restaurant mail
+-- (see landingCounts) sent at or before the cutoff, no pending or approved submission (its own predicate,
+-- not mail_stopped; see landingCounts). Business fields only, no dates.
 listNoReaction:
 SELECT r.business_name,
   CASE WHEN (SELECT count(DISTINCT q.osm_ref) FROM request q
@@ -154,7 +181,8 @@ WHERE r.business_name IS NOT NULL AND r.delisted_at IS NULL
   AND (SELECT min(o.sent_at) FROM outbox o JOIN request q ON q.id = o.request_id
     WHERE o.recipient_id = r.id AND o.kind = 'restaurant' AND o.status = 'sent'
       AND (q.origin = 'visitor' OR (q.origin = 'legacy' AND q.business_name IS NOT NULL))) <= :cutoff
-  AND NOT EXISTS (SELECT 1 FROM submission s WHERE s.recipient_id = r.id)
+  AND r.opted_out_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM submission s WHERE s.recipient_id = r.id AND s.status IN ('pending','approved'))
 ORDER BY r.business_name, r.id
 LIMIT :limit OFFSET :offset;
 
@@ -164,7 +192,8 @@ WHERE r.business_name IS NOT NULL AND r.delisted_at IS NULL
   AND (SELECT min(o.sent_at) FROM outbox o JOIN request q ON q.id = o.request_id
     WHERE o.recipient_id = r.id AND o.kind = 'restaurant' AND o.status = 'sent'
       AND (q.origin = 'visitor' OR (q.origin = 'legacy' AND q.business_name IS NOT NULL))) <= :cutoff
-  AND NOT EXISTS (SELECT 1 FROM submission s WHERE s.recipient_id = r.id);
+  AND r.opted_out_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM submission s WHERE s.recipient_id = r.id AND s.status IN ('pending','approved'));
 
 -- Admin Listings: named, not delisted rows, optionally filtered by a name substring (:q already
 -- escaped for %, _ and \; LIKE is ASCII case-insensitive), with the status of the latest restaurant

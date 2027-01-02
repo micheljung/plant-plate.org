@@ -1,0 +1,14 @@
+-- The one definition of "no more restaurant mail" (schema v7), used by every query that enqueues,
+-- selects, claims, skips or wipes for a restaurant mail (Outbox.sq, Request.sq). A recipient is stopped
+-- by an approved submission, by an opt-out, or, when it may have read the pre-v7 mail text (which
+-- promised to stop after any reply; old_promise_at, migration B7), by a submission of any status. A
+-- pending or rejected submission of any other recipient stops nothing. A recipient can appear more
+-- than once (one row per reason). Database.ensureSchema drops and recreates this view on every start,
+-- so a changed definition always reaches existing files.
+CREATE VIEW IF NOT EXISTS mail_stopped AS
+SELECT recipient_id, 'approved' AS reason FROM submission WHERE status = 'approved'
+UNION ALL
+SELECT s.recipient_id, 'old_promise' AS reason FROM submission s JOIN recipient r ON r.id = s.recipient_id
+WHERE r.old_promise_at IS NOT NULL
+UNION ALL
+SELECT id AS recipient_id, 'opt_out' AS reason FROM recipient WHERE opted_out_at IS NOT NULL;

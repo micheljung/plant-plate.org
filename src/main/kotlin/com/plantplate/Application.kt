@@ -140,7 +140,8 @@ fun Application.module(
   // Always, right after: finish flows a stop interrupted between their statements. A failure here
   // (e.g. a broken disk) is logged and the app still starts, so /health can report it.
   val requests = RequestRepository(database, clock, config)
-  val maintenance = Maintenance(requests, outbox, registry)
+  val submissions = SubmissionRepository(database, clock, config.photoRetention)
+  val maintenance = Maintenance(requests, outbox, registry, submissions)
   // The send queue per mail kind, read at scrape time; NaN once the database is closed.
   for (kind in MailKind.entries) {
     Gauge.builder("outbox.queued") { runCatching { outbox.queuedNow(kind).toDouble() }.getOrDefault(Double.NaN) }
@@ -166,7 +167,6 @@ fun Application.module(
   val nameLookup = NameLookup(placeSource, lookupScraper, config, GlobalBudget(config.lookupGlobalPerHour, clock), PlaceDetailsCache(clock))
   configureLookup(config, repo, requests, nameLookup, pendingLookups, registry, OsmListingRepository(database, clock))
   configureRequestConfirm(config, requests, registry)
-  val submissions = SubmissionRepository(database, clock)
   configureUpload(config, submissions, outbox, registry)
   val osmListings = OsmListingRepository(database, clock)
   configureListings(repo, osmListings)
